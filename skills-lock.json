@@ -5,22 +5,22 @@
       "source": "AndreaCovelli/my-skills",
       "sourceType": "github",
       "skillPath": "skills/gh-cli/SKILL.md",
-      "computedHash": "65b4fff2cf843c474e316a3e7d31fb3cc4da26bcaafbb4e97eda854ca8c0ba32",
-      "commit": "c3c82f75e331cf3187889edcaa245ea0d1a49d8c"
+      "computedHash": "dd7ce706a18a4f1fe9c59f154c8fdf95c830c83cfe0e94b31a66eac40ec956d4",
+      "commit": "1f2d78f260d3b36f6cd9bcea983e874b937c6d0d"
     },
     "github-actions": {
       "source": "AndreaCovelli/my-skills",
       "sourceType": "github",
       "skillPath": "skills/github-actions/SKILL.md",
-      "computedHash": "3c08e6847c27e4a2cae7ea0cde22545e6f2cb34243612f607504c12e31107f32",
-      "commit": "c3c82f75e331cf3187889edcaa245ea0d1a49d8c"
+      "computedHash": "111e8fcac07b5314e134d91cd0099967a342bdde4e61c2269880e2f9035e8801",
+      "commit": "1f2d78f260d3b36f6cd9bcea983e874b937c6d0d"
     },
     "pr-feedback": {
       "source": "AndreaCovelli/my-skills",
       "sourceType": "github",
       "skillPath": "skills/pr-feedback/SKILL.md",
-      "computedHash": "77e6508577a52af50e74a7a9f1c58c13edf2f4417344964484255f0c5a09ae50",
-      "commit": "c3c82f75e331cf3187889edcaa245ea0d1a49d8c"
+      "computedHash": "42b5809002ab56a95224c1e4b556cc77fc39381db1730c040c4e2c334152d1b5",
+      "commit": "1f2d78f260d3b36f6cd9bcea983e874b937c6d0d"
     }
   }
 }
