@@ -76,9 +76,9 @@ internal class TmuxWindowPanes(
     }
 
     /**
-     * Replaces pane [paneId]'s terminal with a blank one of [size] and writes [seed] into
-     * it. A pane captured again, as after a resize, stays the same number of rows from
-     * the bottom it was scrolled to.
+     * Replaces pane [paneId]'s terminal with a blank one of [size], keeping its Kitty
+     * images, and writes [seed] into it. A pane captured again, as after a resize, stays
+     * the same number of rows from the bottom it was scrolled to.
      */
     fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray) {
         val pane = panes[paneId] ?: return
@@ -86,7 +86,8 @@ internal class TmuxWindowPanes(
         val rowsAboveBottom = emulator.rowsAboveBottom()
         pane.passthrough.reset()
         emulator.geometry = paneGeometry(size)
-        emulator.open()
+        // The pane's programs still count on the images they sent.
+        emulator.open(carryImages = true)
         emulator.writeRemote(seed)
         emulator.drainPtyWrites()
         if (rowsAboveBottom > 0) emulator.scrollToRowsAboveBottom(rowsAboveBottom)

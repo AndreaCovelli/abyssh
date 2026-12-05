@@ -15,7 +15,8 @@ import org.junit.runner.RunWith
 /**
  * Goes back and forth between two images that don't fit in the terminal's 64 MiB together,
  * through the native library, sending what snacks.nvim sends for an image already
- * transmitted: a new placement and nothing else.
+ * transmitted: a new placement and nothing else. Also replaces the terminal, as a
+ * reconnect to tmux does, and draws an image the program never sends again.
  */
 @RunWith(AndroidJUnit4::class)
 class KittyImageRestoreTest {
@@ -65,6 +66,25 @@ class KittyImageRestoreTest {
         assertNotEquals(second.generation, restoredSecond.generation)
     }
 
+    @Test
+    fun aTerminalReplacedForTheSameSessionKeepsItsImages() {
+        // A program in tmux draws its image with placeholder cells, as snacks.nvim does.
+        transmit(FIRST, Color.RED)
+        sendCommand("a=p,U=1,i=$FIRST,p=1,c=10,r=5,q=2")
+
+        val next = bridge.nativeCreate(COLUMNS, ROWS, SCROLLBACK_BYTES)
+        try {
+            bridge.nativeResize(next, COLUMNS, ROWS, CELL_WIDTH, CELL_HEIGHT)
+            bridge.nativeCarryImages(handle, next)
+            // tmux attaches again and redraws the cells; nothing sends the image.
+            bridge.nativeWriteRemote(next, PLACEHOLDER_CELL.toByteArray())
+            val carried = ImageSnapshotReader(bridge).read(next, emptyMap()).single()
+            assertEquals(Color.RED, carried.firstPixel())
+        } finally {
+            bridge.nativeDestroy(next)
+        }
+    }
+
     private fun shownImage(): ImagePlacement = ImageSnapshotReader(bridge).read(handle, emptyMap()).single()
 
     /** A hardware bitmap can't be read, so this reads a software copy. */
@@ -111,5 +131,9 @@ class KittyImageRestoreTest {
         const val IMAGE_SIDE = 3000
         const val FIRST = 1
         const val SECOND = 2
+
+        // The top-left cell of image FIRST's placement: its ID as color 1, then the
+        // placeholder (U+10EEEE) with the diacritics for row 0 and column 0.
+        const val PLACEHOLDER_CELL = "\u001b[38;5;${FIRST}m\uDBFB\uDEEE\u0305\u0305"
     }
 }

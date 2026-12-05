@@ -725,6 +725,15 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     abyssh_destroy_terminal(handle);
 }
 
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeCarryImages(env: *c.JNIEnv, thiz: c.jobject, from: c.jlong, to: c.jlong) callconv(.c) void {
+    _ = env;
+    _ = thiz;
+    const source = abysshFromHandle(from) orelse return;
+    const target = abysshFromHandle(to) orelse return;
+    if (source == target) return;
+    kitty_image_cache.carryOver(&source.terminal, &source.image_cache, &target.terminal, &target.image_cache);
+}
+
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeWriteRemote(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, data: c.jbyteArray) callconv(.c) void {
     _ = thiz;
     if (data == null) return;

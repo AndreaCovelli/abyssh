@@ -248,14 +248,20 @@ pub const ImageCache = struct {
 
         const key = activeKey(terminal, image.id);
         self.remove(key);
-        self.makeRoom(png.len);
         var kept = image.withoutData();
         kept.animation = null;
-        self.entries.put(self.alloc, key, .{ .png = png, .image = kept, .used = self.nextUse() }) catch {
-            self.alloc.free(png);
+        self.insert(key, .{ .png = png, .image = kept, .used = self.nextUse() });
+    }
+
+    /// Files `entry`, which owns its PNG, making room for it. It frees the PNG when the
+    /// entry can't be filed.
+    fn insert(self: *ImageCache, key: Key, entry: Entry) void {
+        self.makeRoom(entry.png.len);
+        self.entries.put(self.alloc, key, entry) catch {
+            self.alloc.free(entry.png);
             return;
         };
-        self.total_bytes += png.len;
+        self.total_bytes += entry.png.len;
     }
 
     fn makeRoom(self: *ImageCache, bytes: usize) void {
@@ -354,13 +360,14 @@ pub const ImageCache = struct {
         };
     }
 
-    /// Walks the entries of the active screen. Removing the current entry is allowed.
-    const ActiveEntries = struct {
+    /// Walks the entries of one generation of a screen. Removing the current entry is
+    /// allowed.
+    const ScreenEntries = struct {
         inner: std.AutoHashMapUnmanaged(Key, Entry).Iterator,
         screen: ghostty.ScreenSet.Key,
         screen_generation: usize,
 
-        fn next(self: *ActiveEntries) ?std.AutoHashMapUnmanaged(Key, Entry).Entry {
+        fn next(self: *ScreenEntries) ?std.AutoHashMapUnmanaged(Key, Entry).Entry {
             while (self.inner.next()) |kv| {
                 if (kv.key_ptr.screen == self.screen and kv.key_ptr.screen_generation == self.screen_generation) return kv;
             }
@@ -368,15 +375,97 @@ pub const ImageCache = struct {
         }
     };
 
-    fn activeEntries(self: *ImageCache, terminal: *const Terminal) ActiveEntries {
-        const screen = terminal.screens.active_key;
+    fn screenEntries(self: *ImageCache, terminal: *const Terminal, screen: ghostty.ScreenSet.Key) ScreenEntries {
         return .{
             .inner = self.entries.iterator(),
             .screen = screen,
             .screen_generation = terminal.screens.generation(screen),
         };
     }
+
+    fn activeEntries(self: *ImageCache, terminal: *const Terminal) ScreenEntries {
+        return self.screenEntries(terminal, terminal.screens.active_key);
+    }
 };
+
+/// Moves the Kitty images of `from` into `to`, a new terminal that replaces it for the
+/// same remote session, as when a connection to tmux comes back. The programs that sent
+/// the images still run and never send them again, and tmux redraws their placeholder
+/// cells into `to`, so without this those cells show nothing.
+///
+/// Finished images move, each to the same screen, with the virtual placements their
+/// placeholder cells draw. Placements anchored to cells of `from`, and the ones relative
+/// to them, stay behind: tmux redraws its own grid. The PNGs `from_cache` keeps move to
+/// `to_cache`, so the images still come back after an eviction. Both terminals must use
+/// the caches' allocator, and `to` must hold no images yet.
+pub fn carryOver(from: *Terminal, from_cache: *ImageCache, to: *Terminal, to_cache: *ImageCache) void {
+    for (std.enums.values(ghostty.ScreenSet.Key)) |key| {
+        const source = from.screens.get(key) orelse continue;
+        const target = carryScreen(to, key) orelse continue;
+        carryImages(to_cache.alloc, to.io(), source, target);
+        carryEntries(from_cache, to_cache, from, to, key);
+    }
+}
+
+/// The screen of `to` that takes the images of screen `key`, created as switching to it
+/// would create it, or null when there is nothing to carry or it can't be created.
+fn carryScreen(to: *Terminal, key: ghostty.ScreenSet.Key) ?*ghostty.Screen {
+    const primary = to.screens.get(.primary).?;
+    if (key == .primary) return primary;
+    return to.screens.getInit(primary.io, primary.alloc, key, .{
+        .cols = to.cols,
+        .rows = to.rows,
+        .max_scrollback_bytes = 0,
+        .kitty_image_storage_limit = primary.kitty_images.total_limit,
+        .kitty_image_loading_limits = primary.kitty_images.image_limits,
+    }) catch null;
+}
+
+fn carryImages(alloc: Allocator, io: std.Io, source: *ghostty.Screen, target: *ghostty.Screen) void {
+    const from = &source.kitty_images;
+    const to = &target.kitty_images;
+    var images = from.images.iterator();
+    while (images.next()) |kv| {
+        // A pending image still waits for pixels that would go to `from`.
+        if (kv.value_ptr.data != .complete) continue;
+        var image = kv.value_ptr.*;
+        from.images.removeByPtr(kv.key_ptr);
+        from.total_bytes -= image.storageSize();
+        to.addImage(io, alloc, target, image) catch image.deinit(alloc);
+    }
+
+    var placements = from.placements.iterator();
+    while (placements.next()) |kv| {
+        const key = kv.key_ptr.*;
+        if (from.images.contains(key.image_id)) continue;
+        const placement = kv.value_ptr.*;
+        placement.deinit(source);
+        from.placements.removeByPtr(kv.key_ptr);
+        if (placement.location != .virtual or !to.images.contains(key.image_id)) continue;
+        const placement_id = switch (key.placement_id.tag) {
+            .external => key.placement_id.id,
+            .internal => 0,
+        };
+        to.addPlacement(io, alloc, target, key.image_id, placement_id, placement) catch {};
+    }
+}
+
+fn carryEntries(from_cache: *ImageCache, to_cache: *ImageCache, from: *const Terminal, to: *const Terminal, screen: ghostty.ScreenSet.Key) void {
+    const storage = &to.screens.get(screen).?.kitty_images;
+    const to_generation = to.screens.generation(screen);
+    var it = from_cache.screenEntries(from, screen);
+    while (it.next()) |kv| {
+        var key = kv.key_ptr.*;
+        var entry = kv.value_ptr.*;
+        from_cache.entries.removeByPtr(kv.key_ptr);
+        from_cache.total_bytes -= entry.png.len;
+        // A carried image was stored again, with a new transmission.
+        if (storage.imageById(key.image_id)) |image| entry.image.transmission = image.transmission;
+        key.screen_generation = to_generation;
+        to_cache.last_use = @max(to_cache.last_use, entry.used);
+        to_cache.insert(key, entry);
+    }
+}
 
 const testing = std.testing;
 const test_alloc = testing.allocator;
@@ -937,4 +1026,68 @@ test "sessions on different threads keep their own PNGs" {
     first.join();
     second.join();
     try testing.expect(!failed.load(.seq_cst));
+}
+
+test "a reconnect carries images and virtual placements to the new terminal" {
+    const old = try TestTerminal.create(test_alloc, 100_000, true);
+    defer old.destroy();
+    // tmux runs on the alternate screen; nvim draws image 1 with placeholders.
+    old.stream.nextSlice("\x1b[?1049h");
+    try old.sendPng("q=2,t=d,i=1,f=100", 65);
+    try old.send("q=2,a=p,U=1,i=1,p=1,c=10,r=5", "");
+    try old.sendPng("q=2,t=d,i=2,f=100", 66);
+    try old.send("q=2,a=p,i=2,p=1", "");
+
+    const new = try TestTerminal.create(test_alloc, 100_000, true);
+    defer new.destroy();
+    carryOver(&old.terminal, &old.cache, &new.terminal, &new.cache);
+    try testing.expectEqual(0, old.storage().images.count());
+    try testing.expectEqual(0, old.storage().placements.count());
+    try testing.expectEqual(0, old.cache.entries.count());
+
+    // tmux attaches again: it enters the alternate screen, which clears it.
+    new.stream.nextSlice("\x1b[?1049h\x1b[H\x1b[2J");
+    try testing.expectEqual(65, new.pixel(1));
+    try testing.expectEqual(1, new.storage().placements.count());
+    try testing.expect(new.storage().placements.contains(.{
+        .image_id = 1,
+        .placement_id = .{ .tag = .external, .id = 1 },
+    }));
+
+    // Image 2 had only a placement on a cell, so the clear dropped it, but it comes back.
+    try testing.expect(new.storage().imageById(2) == null);
+    try new.send("a=p,i=2,p=2", "");
+    try testing.expectEqual(66, new.pixel(2));
+}
+
+test "an image evicted before a reconnect still comes back" {
+    const old = try TestTerminal.create(test_alloc, one_image_limit, true);
+    defer old.destroy();
+    try old.sendPng("t=d,i=1,f=100", 65);
+    try old.sendPng("t=d,i=2,f=100", 66);
+    try testing.expect(old.storage().imageById(1) == null);
+
+    const new = try TestTerminal.create(test_alloc, one_image_limit, true);
+    defer new.destroy();
+    carryOver(&old.terminal, &old.cache, &new.terminal, &new.cache);
+    try testing.expectEqual(66, new.pixel(2));
+    try new.send("a=p,i=1,p=1", "");
+    try testing.expectEqual(65, new.pixel(1));
+    try testing.expect(new.storage().total_bytes <= one_image_limit);
+}
+
+test "a carried image keeps its PNG when the program sends nothing new" {
+    const old = try TestTerminal.create(test_alloc, 100_000, true);
+    defer old.destroy();
+    try old.sendPng("t=d,i=1,f=100", 65);
+
+    const new = try TestTerminal.create(test_alloc, 100_000, true);
+    defer new.destroy();
+    carryOver(&old.terminal, &old.cache, &new.terminal, &new.cache);
+    // Any change to the images drops entries whose transmission doesn't match.
+    try new.sendPng("t=d,i=2,f=100", 66);
+    try testing.expectEqual(2, new.cache.entries.count());
+    new.stream.nextSlice("\x1b[2J");
+    try new.send("a=p,i=1,p=1", "");
+    try testing.expectEqual(65, new.pixel(1));
 }
