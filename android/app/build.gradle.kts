@@ -66,7 +66,9 @@ val robolectricRuntimeJars = tasks.register<Sync>("robolectricRuntimeJars") {
 android {
     namespace = "io.github.andreacovelli.abyssh"
     compileSdk {
-        version = release(37)
+        version = release(37) {
+            minorApiLevel = 1
+        }
     }
     // Strips the native library and extracts its symbols. Keep in step with
     // NDK_VERSION in .github/workflows/release.yml and mise-tasks/check/native.

@@ -30,7 +30,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Check
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@a9310352317e707bffc0e031caf29d3c48d7eb97 # v1.1.0
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@8aafc69756399d1cc08b1ddbf79d19af74378eca # v1.1.2
         with:
           task: check:docs
           install-args: github:rvben/rumdl
@@ -48,7 +48,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Check
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@a9310352317e707bffc0e031caf29d3c48d7eb97 # v1.1.0
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@8aafc69756399d1cc08b1ddbf79d19af74378eca # v1.1.2
         with:
           # The checks build the APK without the native library, so skip Zig.
           install-args: java github:kjanat/actionlint github:rvben/rumdl
@@ -83,7 +83,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Check
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@a9310352317e707bffc0e031caf29d3c48d7eb97 # v1.1.0
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@8aafc69756399d1cc08b1ddbf79d19af74378eca # v1.1.2
         with:
           task: check:native
           # Fetch the Zig packages when a push reuses a pull request's result but the
@@ -148,7 +148,7 @@ jobs:
       - name: Look for an earlier validation
         id: earlier
         if: steps.changes.outcome == 'skipped' || steps.changes.outputs.relevant == 'true'
-        uses: AndreaCovelli/repo-baseline/.github/actions/tree-validated@a9310352317e707bffc0e031caf29d3c48d7eb97 # v1.1.0
+        uses: AndreaCovelli/repo-baseline/.github/actions/tree-validated@8aafc69756399d1cc08b1ddbf79d19af74378eca # v1.1.2
 
       - name: Decide whether to run
         id: relevant
@@ -165,9 +165,9 @@ jobs:
 
       - name: Set up locked tools
         if: steps.relevant.outputs.relevant == 'true'
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: 2026.10.14
+          version: 2026.11.14
           install_args: java zig
           cache_save: ${{ github.event_name != 'pull_request' }}
 
@@ -237,9 +237,9 @@ jobs:
           df -h /
 
       - name: Set up locked tools
-        uses: jdx/mise-action@9b200bcecbfd6303e69a4a261b2e09e3757440a7 # v5.2.0
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: 2026.10.14
+          version: 2026.11.14
           install_args: java
           cache_save: ${{ github.event_name != 'pull_request' }}
 
