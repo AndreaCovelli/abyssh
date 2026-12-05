@@ -1,26 +1,26 @@
 {
-  "version": 2,
   "skills": {
     "gh-cli": {
-      "source": "AndreaCovelli/my-skills",
-      "sourceType": "github",
+      "commit": "f73a11391d31fc03b5167b8125755b3713a32460",
+      "computedHash": "9b2c0a200f34adbb6fef354732611dc9d5ee4671481a900d974a2a9c2ba90d13",
       "skillPath": "skills/gh-cli/SKILL.md",
-      "computedHash": "dd7ce706a18a4f1fe9c59f154c8fdf95c830c83cfe0e94b31a66eac40ec956d4",
-      "commit": "1f2d78f260d3b36f6cd9bcea983e874b937c6d0d"
+      "source": "AndreaCovelli/my-skills",
+      "sourceType": "github"
     },
     "github-actions": {
-      "source": "AndreaCovelli/my-skills",
-      "sourceType": "github",
-      "skillPath": "skills/github-actions/SKILL.md",
+      "commit": "1f2d78f260d3b36f6cd9bcea983e874b937c6d0d",
       "computedHash": "111e8fcac07b5314e134d91cd0099967a342bdde4e61c2269880e2f9035e8801",
-      "commit": "1f2d78f260d3b36f6cd9bcea983e874b937c6d0d"
+      "skillPath": "skills/github-actions/SKILL.md",
+      "source": "AndreaCovelli/my-skills",
+      "sourceType": "github"
     },
     "pr-feedback": {
-      "source": "AndreaCovelli/my-skills",
-      "sourceType": "github",
-      "skillPath": "skills/pr-feedback/SKILL.md",
+      "commit": "1f2d78f260d3b36f6cd9bcea983e874b937c6d0d",
       "computedHash": "42b5809002ab56a95224c1e4b556cc77fc39381db1730c040c4e2c334152d1b5",
-      "commit": "1f2d78f260d3b36f6cd9bcea983e874b937c6d0d"
+      "skillPath": "skills/pr-feedback/SKILL.md",
+      "source": "AndreaCovelli/my-skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
