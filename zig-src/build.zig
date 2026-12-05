@@ -248,6 +248,11 @@ pub fn build(b: *std.Build) void {
 
             jni_step.dependOn(&copy_to_jni_libs.step);
         }
+    } else {
+        // Fail rather than build nothing, which would leave a stale library in jniLibs.
+        const no_ndk = b.addFail("set ANDROID_NDK_HOME or ANDROID_NDK_ROOT to an installed NDK version");
+        native_step.dependOn(&no_ndk.step);
+        jni_step.dependOn(&no_ndk.step);
     }
 
     // Test: try building openssl for aarch64 android

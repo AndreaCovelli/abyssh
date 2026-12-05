@@ -65,6 +65,10 @@ data class TabSpec(
         get() =
             multiplexer?.runtimeSupported == true && transport != Transport.LocalShell
 
+    /** Whether this tab attaches to a named multiplexer session, which outlives the connection. */
+    val attachesNamedSession: Boolean
+        get() = usesRuntimeMultiplexer && !multiplexerSessionName.isNullOrBlank()
+
     /** Whether this tab attaches to tmux in control mode, where each tmux window is a tab. */
     val usesTmuxControlMode: Boolean
         get() = tmuxControlMode && multiplexer == MultiplexerType.Tmux && usesRuntimeMultiplexer
