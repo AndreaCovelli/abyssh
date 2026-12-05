@@ -109,8 +109,6 @@ Other tasks (`mise tasks ls` lists them all):
 | --- | --- |
 | `android/` | The Kotlin and Jetpack Compose app, built with Gradle |
 | `zig-src/` | The native library: the terminal engine, SSH, the local shell, and backup encryption, built with Zig |
-| `.github/workflows/` | CI checks and releases |
-| `assets/` | The logo used in this README |
 
 The native library links [libghostty-vt](https://github.com/ghostty-org/ghostty) for
 terminal emulation, and libssh2 and OpenSSL for SSH.
@@ -129,8 +127,7 @@ patch version; from 1.0 on, breaking changes bump major and `feat` bumps minor. 
 
 Signing reads the `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, and
 `KEY_PASSWORD` secrets of the `release` environment, which only `main` and `v*` tags
-can use. The workflow decodes the keystore into the runner's temporary directory and
-deletes it after the build.
+can use.
 
 To sign a release build locally, keep the keystore outside the repository and point the
 build at it:
