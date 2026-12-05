@@ -9,9 +9,8 @@ Run `mise install` once; `mise tasks ls` lists the tasks.
   everything. Markdown prose wraps at 90 columns.
 - Run `mise run check:native` after changing a bridge or Zig code.
 - `mise run native` needs `ANDROID_NDK_HOME` set to one NDK version, such as
-  `$ANDROID_HOME/ndk/28.2.13676358`; without it, it silently builds nothing. Building
-  every ABI takes several minutes; while iterating, build arm64 only with
-  `-Dtarget=aarch64-linux-android`.
+  `$ANDROID_HOME/ndk/28.2.13676358`. Building every ABI takes several minutes; while
+  iterating, build arm64 only with `-Dtarget=aarch64-linux-android`.
 - Run one Gradle build at a time.
 - Format Zig sources with `cd zig-src && zig build fmt`.
 - Release with `mise run release`. Never tag by hand.
