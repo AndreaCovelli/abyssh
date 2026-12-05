@@ -198,8 +198,7 @@ internal class SessionConnection(
         transports.closeAll()
         // A multiplexer session outlives the connection, and its programs still count on
         // the images they sent, so attaching to it again keeps them.
-        val reattaches = spec == openedSpec && spec.usesRuntimeMultiplexer && !spec.multiplexerSessionName.isNullOrBlank()
-        emulator.open(carryImages = reattaches)
+        emulator.open(carryImages = spec == openedSpec && spec.attachesNamedSession)
         openedSpec = spec
         emulator.echoPredictions.enabled = spec.transport == Transport.SSH || spec.transport == Transport.TailscaleSSH
         resizer.opened(transports.open(spec, resizer::awaitOpeningSize))

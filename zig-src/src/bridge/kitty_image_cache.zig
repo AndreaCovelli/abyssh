@@ -248,14 +248,20 @@ pub const ImageCache = struct {
 
         const key = activeKey(terminal, image.id);
         self.remove(key);
-        self.makeRoom(png.len);
         var kept = image.withoutData();
         kept.animation = null;
-        self.entries.put(self.alloc, key, .{ .png = png, .image = kept, .used = self.nextUse() }) catch {
-            self.alloc.free(png);
+        self.insert(key, .{ .png = png, .image = kept, .used = self.nextUse() });
+    }
+
+    /// Files `entry`, which owns its PNG, making room for it. It frees the PNG when the
+    /// entry can't be filed.
+    fn insert(self: *ImageCache, key: Key, entry: Entry) void {
+        self.makeRoom(entry.png.len);
+        self.entries.put(self.alloc, key, entry) catch {
+            self.alloc.free(entry.png);
             return;
         };
-        self.total_bytes += png.len;
+        self.total_bytes += entry.png.len;
     }
 
     fn makeRoom(self: *ImageCache, bytes: usize) void {
@@ -354,13 +360,14 @@ pub const ImageCache = struct {
         };
     }
 
-    /// Walks the entries of the active screen. Removing the current entry is allowed.
-    const ActiveEntries = struct {
+    /// Walks the entries of one generation of a screen. Removing the current entry is
+    /// allowed.
+    const ScreenEntries = struct {
         inner: std.AutoHashMapUnmanaged(Key, Entry).Iterator,
         screen: ghostty.ScreenSet.Key,
         screen_generation: usize,
 
-        fn next(self: *ActiveEntries) ?std.AutoHashMapUnmanaged(Key, Entry).Entry {
+        fn next(self: *ScreenEntries) ?std.AutoHashMapUnmanaged(Key, Entry).Entry {
             while (self.inner.next()) |kv| {
                 if (kv.key_ptr.screen == self.screen and kv.key_ptr.screen_generation == self.screen_generation) return kv;
             }
@@ -368,13 +375,16 @@ pub const ImageCache = struct {
         }
     };
 
-    fn activeEntries(self: *ImageCache, terminal: *const Terminal) ActiveEntries {
-        const screen = terminal.screens.active_key;
+    fn screenEntries(self: *ImageCache, terminal: *const Terminal, screen: ghostty.ScreenSet.Key) ScreenEntries {
         return .{
             .inner = self.entries.iterator(),
             .screen = screen,
             .screen_generation = terminal.screens.generation(screen),
         };
+    }
+
+    fn activeEntries(self: *ImageCache, terminal: *const Terminal) ScreenEntries {
+        return self.screenEntries(terminal, terminal.screens.active_key);
     }
 };
 
@@ -393,11 +403,7 @@ pub fn carryOver(from: *Terminal, from_cache: *ImageCache, to: *Terminal, to_cac
         const source = from.screens.get(key) orelse continue;
         const target = carryScreen(to, key) orelse continue;
         carryImages(to_cache.alloc, to.io(), source, target);
-        carryEntries(from_cache, to_cache, .{
-            .screen = key,
-            .from = from.screens.generation(key),
-            .to = to.screens.generation(key),
-        }, &target.kitty_images);
+        carryEntries(from_cache, to_cache, from, to, key);
     }
 }
 
@@ -418,16 +424,12 @@ fn carryScreen(to: *Terminal, key: ghostty.ScreenSet.Key) ?*ghostty.Screen {
 fn carryImages(alloc: Allocator, io: std.Io, source: *ghostty.Screen, target: *ghostty.Screen) void {
     const from = &source.kitty_images;
     const to = &target.kitty_images;
-    // A pending image still waits for pixels that would go to `from`.
-    var ids: std.ArrayList(u32) = .empty;
-    defer ids.deinit(alloc);
-    var images = from.images.valueIterator();
-    while (images.next()) |image| {
-        if (image.data == .complete) ids.append(alloc, image.id) catch return;
-    }
-
-    for (ids.items) |id| {
-        var image = from.images.fetchRemove(id).?.value;
+    var images = from.images.iterator();
+    while (images.next()) |kv| {
+        // A pending image still waits for pixels that would go to `from`.
+        if (kv.value_ptr.data != .complete) continue;
+        var image = kv.value_ptr.*;
+        from.images.removeByPtr(kv.key_ptr);
         from.total_bytes -= image.storageSize();
         to.addImage(io, alloc, target, image) catch image.deinit(alloc);
     }
@@ -448,33 +450,20 @@ fn carryImages(alloc: Allocator, io: std.Io, source: *ghostty.Screen, target: *g
     }
 }
 
-const CarriedScreen = struct {
-    screen: ghostty.ScreenSet.Key,
-    from: usize,
-    to: usize,
-};
-
-fn carryEntries(from: *ImageCache, to: *ImageCache, carried: CarriedScreen, storage: *const graphics.ImageStorage) void {
-    var it = from.entries.iterator();
+fn carryEntries(from_cache: *ImageCache, to_cache: *ImageCache, from: *const Terminal, to: *const Terminal, screen: ghostty.ScreenSet.Key) void {
+    const storage = &to.screens.get(screen).?.kitty_images;
+    const to_generation = to.screens.generation(screen);
+    var it = from_cache.screenEntries(from, screen);
     while (it.next()) |kv| {
-        const key = kv.key_ptr.*;
-        if (key.screen != carried.screen or key.screen_generation != carried.from) continue;
+        var key = kv.key_ptr.*;
         var entry = kv.value_ptr.*;
-        from.entries.removeByPtr(kv.key_ptr);
-        from.total_bytes -= entry.png.len;
+        from_cache.entries.removeByPtr(kv.key_ptr);
+        from_cache.total_bytes -= entry.png.len;
         // A carried image was stored again, with a new transmission.
         if (storage.imageById(key.image_id)) |image| entry.image.transmission = image.transmission;
-        to.makeRoom(entry.png.len);
-        to.entries.put(to.alloc, .{
-            .screen = key.screen,
-            .screen_generation = carried.to,
-            .image_id = key.image_id,
-        }, entry) catch {
-            to.alloc.free(entry.png);
-            continue;
-        };
-        to.total_bytes += entry.png.len;
-        to.last_use = @max(to.last_use, entry.used);
+        key.screen_generation = to_generation;
+        to_cache.last_use = @max(to_cache.last_use, entry.used);
+        to_cache.insert(key, entry);
     }
 }
 
