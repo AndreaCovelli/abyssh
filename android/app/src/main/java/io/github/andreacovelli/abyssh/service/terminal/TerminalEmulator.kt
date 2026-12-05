@@ -110,11 +110,18 @@ internal class TerminalEmulator(
 
     val isOpen: Boolean get() = handle != 0L
 
-    /** Replaces the terminal with a blank one of the current size and colors. */
-    fun open() {
+    /**
+     * Replaces the terminal with a blank one of the current size and colors. With
+     * [carryImages], the new terminal keeps the old one's Kitty images, for a remote
+     * session that outlived the old terminal, as tmux does: its programs believe the
+     * terminal still has their images, so they never send them again.
+     */
+    fun open(carryImages: Boolean = false) {
+        val created = bridge.nativeCreate(geometry.cols, geometry.rows, scrollbackLimitBytes())
+        if (carryImages && isOpen && created != 0L) bridge.nativeCarryImages(handle, created)
         destroy()
-        handle = bridge.nativeCreate(geometry.cols, geometry.rows, scrollbackLimitBytes())
-        check(handle != 0L) { "Native terminal creation failed" }
+        check(created != 0L) { "Native terminal creation failed" }
+        handle = created
         // A new terminal knows only its grid. Without the cell size its pixel size is 0,
         // so wheel events land on the first cell and Kitty images get 1-pixel cells.
         applyGeometry()

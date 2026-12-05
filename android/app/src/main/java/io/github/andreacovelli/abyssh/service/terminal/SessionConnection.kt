@@ -68,6 +68,9 @@ internal class SessionConnection(
 
     @Volatile private var reconnectJob: Job? = null
 
+    // The spec the terminal was last opened for, on the session thread.
+    private var openedSpec: TabSpec? = null
+
     private val reconnectWait = ReconnectWait()
 
     private val attempts = ReconnectAttempts()
@@ -193,7 +196,11 @@ internal class SessionConnection(
     private suspend fun open(spec: TabSpec) {
         resizer.remoteClosed()
         transports.closeAll()
-        emulator.open()
+        // A multiplexer session outlives the connection, and its programs still count on
+        // the images they sent, so attaching to it again keeps them.
+        val reattaches = spec == openedSpec && spec.usesRuntimeMultiplexer && !spec.multiplexerSessionName.isNullOrBlank()
+        emulator.open(carryImages = reattaches)
+        openedSpec = spec
         emulator.echoPredictions.enabled = spec.transport == Transport.SSH || spec.transport == Transport.TailscaleSSH
         resizer.opened(transports.open(spec, resizer::awaitOpeningSize))
     }

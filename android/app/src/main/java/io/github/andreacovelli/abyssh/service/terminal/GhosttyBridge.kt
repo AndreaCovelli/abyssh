@@ -25,6 +25,9 @@ class GhosttyBridge {
     external fun nativeCreate(cols: Int, rows: Int, maxScrollbackBytes: Int): Long
     external fun nativeDestroy(handle: Long)
 
+    // Moves the Kitty images of terminal [from] into the new terminal [to]; see TerminalEmulator.open.
+    external fun nativeCarryImages(from: Long, to: Long)
+
     // The longest side of the largest display, which caps the size of stored Kitty images.
     external fun nativeSetDisplaySide(side: Int)
     external fun nativeWriteRemote(handle: Long, data: ByteArray)
