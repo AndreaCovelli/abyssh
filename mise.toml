@@ -4,7 +4,7 @@ lockfile = true
 [tools]
 java = "temurin-21.0.13+9.0.LTS"
 zig = "0.17.0"
-"github:kjanat/actionlint" = "1.17.0"
+"github:kjanat/actionlint" = "v1.17.1"
 "github:rvben/rumdl" = "v0.3.9"
 
 # The native build needs ANDROID_NDK_HOME (or ANDROID_NDK_ROOT) set to one
