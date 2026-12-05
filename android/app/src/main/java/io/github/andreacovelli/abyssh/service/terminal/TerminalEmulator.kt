@@ -118,7 +118,7 @@ internal class TerminalEmulator(
      */
     fun open(carryImages: Boolean = false) {
         val created = bridge.nativeCreate(geometry.cols, geometry.rows, scrollbackLimitBytes())
-        if (carryImages && isOpen && created != 0L) bridge.nativeCarryImages(handle, created)
+        if (carryImages) bridge.nativeCarryImages(handle, created)
         destroy()
         check(created != 0L) { "Native terminal creation failed" }
         handle = created
