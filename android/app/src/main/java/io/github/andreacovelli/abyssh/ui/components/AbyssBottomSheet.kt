@@ -26,8 +26,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.andreacovelli.abyssh.R
@@ -102,12 +102,7 @@ fun Modifier.hiddenBehindSheet(open: Boolean): Modifier = if (open) clearAndSetS
 
 /** Title row for an [AbyssBottomSheet], with an optional subtitle and a close button. */
 @Composable
-fun AbyssSheetHeader(
-    title: String,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-) {
+fun AbyssSheetHeader(title: String, onClose: () -> Unit, modifier: Modifier = Modifier, subtitle: String? = null) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     Row(

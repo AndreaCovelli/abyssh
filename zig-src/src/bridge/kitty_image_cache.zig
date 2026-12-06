@@ -558,6 +558,7 @@ const TestTerminal = struct {
     };
 
     alloc: Allocator,
+    prev_log_level: std.log.Level,
     terminal: Terminal,
     cache: ImageCache,
     restores: bool,
@@ -567,12 +568,15 @@ const TestTerminal = struct {
 
     fn create(alloc: Allocator, limit: usize, restores: bool) !*TestTerminal {
         ghostty.sys.decode_png = testDecode;
+        const prev_log_level = testing.log_level;
         // These tests send commands Ghostty warns about on purpose.
         testing.log_level = .err;
+        errdefer testing.log_level = prev_log_level;
         const self = try alloc.create(TestTerminal);
         errdefer alloc.destroy(self);
         self.* = .{
             .alloc = alloc,
+            .prev_log_level = prev_log_level,
             .cache = .init(alloc),
             .restores = restores,
             .terminal = try .init(ghostty.TinyIo.init.io(), alloc, .{
@@ -592,11 +596,13 @@ const TestTerminal = struct {
 
     fn destroy(self: *TestTerminal) void {
         const alloc = self.alloc;
+        const prev_log_level = self.prev_log_level;
         self.stream.deinit();
         self.cache.deinit();
         self.replies.deinit(alloc);
         self.terminal.deinit(alloc);
         alloc.destroy(self);
+        testing.log_level = prev_log_level;
     }
 
     fn writePty(handler: *Handler, data: []const u8) void {

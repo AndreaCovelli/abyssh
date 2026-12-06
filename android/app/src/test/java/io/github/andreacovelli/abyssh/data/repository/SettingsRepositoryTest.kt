@@ -164,7 +164,8 @@ class SettingsRepositoryTest {
         repo.accessoryBar.setLandscapePosition(AccessoryBarPosition.Right)
         repo.accessoryBar.setPortraitPosition(AccessoryBarPosition.Top)
 
-        val expected = AccessoryBarPositions(portrait = AccessoryBarPosition.Top, landscape = AccessoryBarPosition.Right)
+        val expected =
+            AccessoryBarPositions(portrait = AccessoryBarPosition.Top, landscape = AccessoryBarPosition.Right)
         assertEquals(expected, repo.accessoryBar.positions.first())
         assertEquals(expected, newRepository().accessoryBar.positions.first())
     }

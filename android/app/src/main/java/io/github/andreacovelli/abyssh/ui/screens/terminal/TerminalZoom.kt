@@ -166,7 +166,9 @@ private class ZoomPanFling(
             do {
                 val event = awaitPointerEvent()
                 if (event.changes.count { it.pressed } > 1) multiTouch = true
-                event.changes.firstOrNull { it.id == down.id }?.let { velocity.addPosition(it.uptimeMillis, it.position) }
+                event.changes.firstOrNull {
+                    it.id == down.id
+                }?.let { velocity.addPosition(it.uptimeMillis, it.position) }
             } while (event.changes.any { it.pressed })
             if (!multiTouch) job = flingScope.fling(velocity.calculateVelocity(), size)
         }
@@ -178,7 +180,11 @@ private class ZoomPanFling(
         if (zoom.scale <= 1f || initial.getDistance() < config.minFlingVelocityPx) return null
         return launch {
             var last = Offset.Zero
-            AnimationState(Offset.VectorConverter, Offset.Zero, AnimationVector(initial.x, initial.y)).animateDecay(decay) {
+            AnimationState(
+                Offset.VectorConverter,
+                Offset.Zero,
+                AnimationVector(initial.x, initial.y),
+            ).animateDecay(decay) {
                 val moved = zoom.transform(Offset.Zero, value - last, 1f, size())
                 last = value
                 if (!moved) cancelAnimation()

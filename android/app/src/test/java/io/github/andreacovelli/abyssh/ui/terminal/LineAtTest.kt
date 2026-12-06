@@ -36,7 +36,12 @@ class LineAtTest {
         val snapshot = screen("left pane │ right pane").copy(
             panes = listOf(
                 TerminalPane(TerminalCellArea(0, 0, 10, 1), 0, appHandlesSelectionDrag = false, appTracksMouse = false),
-                TerminalPane(TerminalCellArea(12, 0, 10, 1), 0, appHandlesSelectionDrag = false, appTracksMouse = false),
+                TerminalPane(
+                    TerminalCellArea(12, 0, 10, 1),
+                    0,
+                    appHandlesSelectionDrag = false,
+                    appTracksMouse = false,
+                ),
             ),
         )
 

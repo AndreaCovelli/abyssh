@@ -34,7 +34,8 @@ class KeyboardSettings internal constructor(private val prefs: SharedPreferences
         _swipeTyping.value = enabled
     }
 
-    private val _echoPrediction = MutableStateFlow(EchoPredictionMode.fromName(prefs.getString(KEY_ECHO_PREDICTION, null)))
+    private val _echoPrediction =
+        MutableStateFlow(EchoPredictionMode.fromName(prefs.getString(KEY_ECHO_PREDICTION, null)))
 
     /** When SSH and tmux control mode tabs draw typed text before the host echoes it. */
     val echoPrediction: StateFlow<EchoPredictionMode> = _echoPrediction.asStateFlow()

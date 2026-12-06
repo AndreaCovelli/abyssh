@@ -20,9 +20,7 @@ internal sealed interface DeadKeyResult {
  * fields do: on US-International, ' then e types é. A key that doesn't combine types the
  * accent on its own and then itself.
  */
-internal class DeadKeyComposer(
-    private val compose: (accent: Int, char: Int) -> Int = KeyEvent::getDeadChar,
-) {
+internal class DeadKeyComposer(private val compose: (accent: Int, char: Int) -> Int = KeyEvent::getDeadChar) {
     private var pendingAccent = 0
 
     // Keys whose press was consumed here, so their release is consumed too.
@@ -32,7 +30,13 @@ internal class DeadKeyComposer(
      * [chord] is true while Ctrl or Meta is held, which turns a dead key back into a
      * plain key; [modifierKey] is true for Shift and the like, which keep an accent pending.
      */
-    fun onKeyDown(keyCode: Int, unicodeChar: Int, repeatCount: Int, modifierKey: Boolean, chord: Boolean): DeadKeyResult {
+    fun onKeyDown(
+        keyCode: Int,
+        unicodeChar: Int,
+        repeatCount: Int,
+        modifierKey: Boolean,
+        chord: Boolean,
+    ): DeadKeyResult {
         if (modifierKey) return DeadKeyResult.Pass
         if (chord) return flushOrPass()
         if (unicodeChar and KeyCharacterMap.COMBINING_ACCENT != 0) {

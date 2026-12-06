@@ -15,11 +15,7 @@ interface Multiplexer {
 
     fun parseSessions(output: String): List<RemoteMultiplexerSession>
 
-    fun launchCommand(
-        sessionName: String,
-        createIfMissing: Boolean,
-        trustedRemoteName: Boolean = false,
-    ): String
+    fun launchCommand(sessionName: String, createIfMissing: Boolean, trustedRemoteName: Boolean = false): String
 
     /** Ends session [sessionName] and every program in it; exits non-zero when it fails. */
     fun killSessionCommand(sessionName: String): String

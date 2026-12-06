@@ -118,6 +118,7 @@ internal class SessionTransports(
         return when (spec.transport) {
             Transport.LocalShell ->
                 geometry().also { localShell.start(it.cols, it.rows, it.screenWidth, it.screenHeight) }
+
             else -> openSsh(spec, geometry)
         }
     }
@@ -206,12 +207,15 @@ internal suspend fun readSshChannel(
                 // resizes, and disconnects a turn on the session thread.
                 yield()
             }
+
             // The native read reports a closed channel the same way as "no data
             // yet", so check EOF here; otherwise a finished shell is polled forever.
             ssh.isChannelEof() -> return true
+
             // The read may have taken in the window adjust that lets queued input
             // out; once the channel is full again, the wait returns when it frees up.
             ssh.hasPendingWrites && ssh.flushPendingWrites() -> pacer.onActivity()
+
             !outputWaiter.awaitOutput { wakeFd -> ssh.waitReadable(wakeFd, MAX_OUTPUT_WAIT_MS) } -> pacer.idle()
         }
     }

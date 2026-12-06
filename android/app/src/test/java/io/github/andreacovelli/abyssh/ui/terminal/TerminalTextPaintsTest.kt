@@ -37,7 +37,11 @@ class TerminalTextPaintsTest {
         )
         val paints = paints(faces)
 
-        mapOf(bold to faces.bold, italic to faces.italic, (bold or italic) to faces.boldItalic).forEach { (style, face) ->
+        mapOf(
+            bold to faces.bold,
+            italic to faces.italic,
+            (bold or italic) to faces.boldItalic,
+        ).forEach { (style, face) ->
             val paint = paints.forChoice(PAINT_PRIMARY, style)
             assertSame(face, paint.typeface)
             assertFalse(paint.isFakeBoldText)

@@ -34,9 +34,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import io.github.andreacovelli.abyssh.service.terminal.TerminalCellArea
 import io.github.andreacovelli.abyssh.service.terminal.TerminalMouseAction
 import io.github.andreacovelli.abyssh.service.terminal.TerminalMouseButton
-import io.github.andreacovelli.abyssh.service.terminal.TerminalCellArea
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
 import kotlin.math.abs
 import kotlin.math.round
@@ -343,7 +343,13 @@ internal class TerminalCanvasGestures(
         try {
             while (true) {
                 val timeout = selection.timeoutMs()
-                val event = if (timeout == null) awaitPointerEvent() else withTimeoutOrNull(timeout) { awaitPointerEvent() }
+                val event = if (timeout ==
+                    null
+                ) {
+                    awaitPointerEvent()
+                } else {
+                    withTimeoutOrNull(timeout) { awaitPointerEvent() }
+                }
                 if (event == null) {
                     selection.onTimeout()
                     continue
@@ -359,6 +365,7 @@ internal class TerminalCanvasGestures(
                             current.appDrag(TerminalMouseAction.Release, held.primary, pos)
                             current.callbacks.onTap()
                         }
+
                         !selection.selecting -> tap(down.position, change.uptimeMillis, held)
                     }
                     return
@@ -453,7 +460,13 @@ internal class TerminalCanvasGestures(
         try {
             while (!gesture.finished) {
                 val timeout = gesture.timeoutMs()
-                val event = if (timeout == null) awaitPointerEvent() else withTimeoutOrNull(timeout) { awaitPointerEvent() }
+                val event = if (timeout ==
+                    null
+                ) {
+                    awaitPointerEvent()
+                } else {
+                    withTimeoutOrNull(timeout) { awaitPointerEvent() }
+                }
                 if (event == null) gesture.onTimeout() else gesture.onEvent(event)
             }
         } finally {
@@ -553,7 +566,9 @@ internal class TerminalCanvasGestures(
         fun timeoutMs(): Long? = when {
             dragMode == DragMode.None && !didScroll && !didPinch && !didDragGesture ->
                 (longPressDeadline - lastEventUptime).coerceAtLeast(1L)
+
             dragMode == DragMode.ClientSelectionDrag && autoScrollDir != 0 -> AUTO_SCROLL_INTERVAL_MS
+
             else -> null
         }
 
@@ -651,6 +666,7 @@ internal class TerminalCanvasGestures(
                     val tapPos = current.toSnapshot(down.position)
                     current.callbacks.onSecondaryClick(held.secondary, tapPos.x, tapPos.y)
                 }
+
                 !didScroll && !didPinch && !didDragGesture && !stoppedFling -> tap(down.position, lastEventUptime, held)
             }
         }
@@ -794,12 +810,13 @@ private class HeldModifiers(val shift: Boolean, val alt: Boolean, val primary: I
  * Ghostty modifier bits for a mouse event: the accessory bar's [sticky] modifiers and the
  * [keyboard] keys held, with Shift only when [includeShift].
  */
-internal fun mouseModifierBits(sticky: ModifierState, keyboard: ModifierState, includeShift: Boolean): Int = ModifierState(
-    ctrl = sticky.ctrl || keyboard.ctrl,
-    alt = sticky.alt || keyboard.alt,
-    shift = includeShift && (sticky.shift || keyboard.shift),
-    cmd = sticky.cmd || keyboard.cmd,
-).terminalMods()
+internal fun mouseModifierBits(sticky: ModifierState, keyboard: ModifierState, includeShift: Boolean): Int =
+    ModifierState(
+        ctrl = sticky.ctrl || keyboard.ctrl,
+        alt = sticky.alt || keyboard.alt,
+        shift = includeShift && (sticky.shift || keyboard.shift),
+        cmd = sticky.cmd || keyboard.cmd,
+    ).terminalMods()
 
 private fun PointerKeyboardModifiers.toModifierState() = ModifierState(
     ctrl = isCtrlPressed,

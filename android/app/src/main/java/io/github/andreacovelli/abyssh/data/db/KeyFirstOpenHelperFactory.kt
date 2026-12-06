@@ -16,10 +16,8 @@ internal class KeyFirstOpenHelperFactory(
     override fun create(configuration: SupportSQLiteOpenHelper.Configuration): SupportSQLiteOpenHelper =
         Helper(delegate.create(configuration), beforeOpen)
 
-    private class Helper(
-        private val delegate: SupportSQLiteOpenHelper,
-        private val beforeOpen: () -> Unit,
-    ) : SupportSQLiteOpenHelper by delegate {
+    private class Helper(private val delegate: SupportSQLiteOpenHelper, private val beforeOpen: () -> Unit) :
+        SupportSQLiteOpenHelper by delegate {
         override val writableDatabase: SupportSQLiteDatabase
             get() {
                 beforeOpen()

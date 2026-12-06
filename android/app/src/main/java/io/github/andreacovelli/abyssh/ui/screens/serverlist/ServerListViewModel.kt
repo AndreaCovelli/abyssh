@@ -46,9 +46,7 @@ import kotlinx.coroutines.withContext
 private const val MAX_SSH_CONFIG_BYTES = 1024 * 1024
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class ServerListViewModel(
-    application: Application,
-) : AndroidViewModel(application) {
+class ServerListViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getInstance(application)
     private val hostRepository = HostRepository(db.hostProfileDao())
     private val hostOrganization = db.hostOrganizationDao()
@@ -181,10 +179,9 @@ class ServerListViewModel(
     val search: StateFlow<String> = searchQuery.asStateFlow()
 
     companion object {
-        fun factory(application: Application): ViewModelProvider.Factory =
-            viewModelFactory {
-                initializer { ServerListViewModel(application) }
-            }
+        fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
+            initializer { ServerListViewModel(application) }
+        }
     }
 }
 
@@ -196,10 +193,7 @@ class ServerListViewModel(
 data class OpenSession(val tabId: String, val label: String, val title: String?, val tmuxWindows: Int = 0)
 
 /** The open tabs shown on the server list. */
-data class OpenSessions(
-    val localShellTabs: Int = 0,
-    val sessionsByHost: Map<Long, List<OpenSession>> = emptyMap(),
-) {
+data class OpenSessions(val localShellTabs: Int = 0, val sessionsByHost: Map<Long, List<OpenSession>> = emptyMap()) {
     val hasLocalShell: Boolean get() = localShellTabs > 0
 
     fun sessionsFor(hostId: Long): List<OpenSession> = sessionsByHost[hostId].orEmpty()

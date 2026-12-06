@@ -30,11 +30,10 @@ class TerminalBarsTest {
     @get:Rule val compose = createComposeRule()
 
     // The tag may sit on the editable node or on a frame around it.
-    private fun searchField() =
-        compose.onNode(
-            hasSetTextAction() and
-                (hasTestTag("terminal_search_field") or hasAnyAncestor(hasTestTag("terminal_search_field"))),
-        )
+    private fun searchField() = compose.onNode(
+        hasSetTextAction() and
+            (hasTestTag("terminal_search_field") or hasAnyAncestor(hasTestTag("terminal_search_field"))),
+    )
 
     @Test
     fun searchBarTypesAndWalksMatches() {
@@ -45,7 +44,10 @@ class TerminalBarsTest {
             AbyssTheme {
                 TerminalSearchBar(
                     state = state,
-                    onQueryChange = { state = TerminalSearchState(it).withMatches(if (it == "abc") matches else emptyList()) },
+                    onQueryChange = {
+                        state =
+                            TerminalSearchState(it).withMatches(if (it == "abc") matches else emptyList())
+                    },
                     onOlder = { state = state.older() },
                     onNewer = { state = state.newer() },
                     onClose = { closed = true },

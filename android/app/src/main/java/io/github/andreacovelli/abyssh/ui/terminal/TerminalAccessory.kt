@@ -86,11 +86,7 @@ data class ModifierState(
     }
 }
 
-enum class TerminalSpecialKey(
-    val label: String,
-    val engineKey: Int,
-    val isRepeatable: Boolean = false,
-) {
+enum class TerminalSpecialKey(val label: String, val engineKey: Int, val isRepeatable: Boolean = false) {
     Escape("Esc", GhosttyKey.escape),
     Tab("Tab", GhosttyKey.tab),
     Enter("Enter", GhosttyKey.enter),
@@ -132,17 +128,9 @@ sealed interface AccessoryAction {
     data class JumpToPrompt(val delta: Int) : AccessoryAction
 }
 
-data class AccessoryKeyItem(
-    val id: String,
-    val label: String,
-    val action: AccessoryAction,
-)
+data class AccessoryKeyItem(val id: String, val label: String, val action: AccessoryAction)
 
-data class AccessoryKeyGroup(
-    val id: String,
-    val label: String,
-    val children: List<AccessoryKeyItem>,
-)
+data class AccessoryKeyGroup(val id: String, val label: String, val children: List<AccessoryKeyItem>)
 
 sealed interface ResolvedAccessoryEntry {
     val id: String
@@ -170,10 +158,7 @@ data class AccessoryDispatchResult(
 )
 
 object TerminalAccessoryDispatcher {
-    fun dispatch(
-        action: AccessoryAction,
-        modifierState: ModifierState,
-    ): AccessoryDispatchResult = when (action) {
+    fun dispatch(action: AccessoryAction, modifierState: ModifierState): AccessoryDispatchResult = when (action) {
         is AccessoryAction.ToggleModifier -> AccessoryDispatchResult(
             modifierState = modifierState.toggle(action.modifier),
         )
@@ -204,7 +189,11 @@ object TerminalAccessoryDispatcher {
 object TerminalAccessoryLayoutStore {
     private val catalogItems: List<AccessoryKeyItem> = listOf(
         AccessoryKeyItem("tab", "Tab", AccessoryAction.SendSpecialKey(TerminalSpecialKey.Tab)),
-        AccessoryKeyItem("enter", TerminalSpecialKey.Enter.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.Enter)),
+        AccessoryKeyItem(
+            "enter",
+            TerminalSpecialKey.Enter.label,
+            AccessoryAction.SendSpecialKey(TerminalSpecialKey.Enter),
+        ),
         AccessoryKeyItem("space", "Space", AccessoryAction.SendText(" ")),
         AccessoryKeyItem("escape", "Esc", AccessoryAction.SendSpecialKey(TerminalSpecialKey.Escape)),
         AccessoryKeyItem("ctrl", "Ctrl", AccessoryAction.ToggleModifier(TerminalModifier.Ctrl)),
@@ -212,16 +201,52 @@ object TerminalAccessoryLayoutStore {
         AccessoryKeyItem("alt", "Alt", AccessoryAction.ToggleModifier(TerminalModifier.Alt)),
         AccessoryKeyItem("shift", "Shift", AccessoryAction.ToggleModifier(TerminalModifier.Shift)),
         AccessoryKeyItem("up", TerminalSpecialKey.Up.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.Up)),
-        AccessoryKeyItem("down", TerminalSpecialKey.Down.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.Down)),
-        AccessoryKeyItem("left", TerminalSpecialKey.Left.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.Left)),
-        AccessoryKeyItem("right", TerminalSpecialKey.Right.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.Right)),
-        AccessoryKeyItem("home", TerminalSpecialKey.Home.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.Home)),
+        AccessoryKeyItem(
+            "down",
+            TerminalSpecialKey.Down.label,
+            AccessoryAction.SendSpecialKey(TerminalSpecialKey.Down),
+        ),
+        AccessoryKeyItem(
+            "left",
+            TerminalSpecialKey.Left.label,
+            AccessoryAction.SendSpecialKey(TerminalSpecialKey.Left),
+        ),
+        AccessoryKeyItem(
+            "right",
+            TerminalSpecialKey.Right.label,
+            AccessoryAction.SendSpecialKey(TerminalSpecialKey.Right),
+        ),
+        AccessoryKeyItem(
+            "home",
+            TerminalSpecialKey.Home.label,
+            AccessoryAction.SendSpecialKey(TerminalSpecialKey.Home),
+        ),
         AccessoryKeyItem("end", TerminalSpecialKey.End.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.End)),
-        AccessoryKeyItem("page_up", TerminalSpecialKey.PageUp.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.PageUp)),
-        AccessoryKeyItem("page_down", TerminalSpecialKey.PageDown.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.PageDown)),
-        AccessoryKeyItem("insert", TerminalSpecialKey.Insert.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.Insert)),
-        AccessoryKeyItem("delete", TerminalSpecialKey.Delete.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.Delete)),
-        AccessoryKeyItem("backspace", TerminalSpecialKey.Backspace.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.Backspace)),
+        AccessoryKeyItem(
+            "page_up",
+            TerminalSpecialKey.PageUp.label,
+            AccessoryAction.SendSpecialKey(TerminalSpecialKey.PageUp),
+        ),
+        AccessoryKeyItem(
+            "page_down",
+            TerminalSpecialKey.PageDown.label,
+            AccessoryAction.SendSpecialKey(TerminalSpecialKey.PageDown),
+        ),
+        AccessoryKeyItem(
+            "insert",
+            TerminalSpecialKey.Insert.label,
+            AccessoryAction.SendSpecialKey(TerminalSpecialKey.Insert),
+        ),
+        AccessoryKeyItem(
+            "delete",
+            TerminalSpecialKey.Delete.label,
+            AccessoryAction.SendSpecialKey(TerminalSpecialKey.Delete),
+        ),
+        AccessoryKeyItem(
+            "backspace",
+            TerminalSpecialKey.Backspace.label,
+            AccessoryAction.SendSpecialKey(TerminalSpecialKey.Backspace),
+        ),
         AccessoryKeyItem("minus", "-", AccessoryAction.SendText("-")),
         AccessoryKeyItem("slash", "/", AccessoryAction.SendText("/")),
         AccessoryKeyItem("f1", TerminalSpecialKey.F1.label, AccessoryAction.SendSpecialKey(TerminalSpecialKey.F1)),
@@ -283,15 +308,13 @@ object TerminalAccessoryLayoutStore {
 
     fun compositeGroups(): List<AccessoryKeyGroup> = compositeGroups
 
-    fun allCatalogEntries(): List<ResolvedAccessoryEntry> =
-        compositeGroups.map { ResolvedAccessoryEntry.Group(it) } +
-            catalogItems.map { ResolvedAccessoryEntry.Single(it) }
+    fun allCatalogEntries(): List<ResolvedAccessoryEntry> = compositeGroups.map { ResolvedAccessoryEntry.Group(it) } +
+        catalogItems.map { ResolvedAccessoryEntry.Single(it) }
 
-    fun resolveSelectedLayout(ids: List<String>): List<ResolvedAccessoryEntry> =
-        normalizeIds(ids).mapNotNull { id ->
-            catalogById[id]?.let { ResolvedAccessoryEntry.Single(it) }
-                ?: compositeGroupById[id]?.let { ResolvedAccessoryEntry.Group(it) }
-        }
+    fun resolveSelectedLayout(ids: List<String>): List<ResolvedAccessoryEntry> = normalizeIds(ids).mapNotNull { id ->
+        catalogById[id]?.let { ResolvedAccessoryEntry.Single(it) }
+            ?: compositeGroupById[id]?.let { ResolvedAccessoryEntry.Group(it) }
+    }
 
     fun normalizeIds(ids: List<String>): List<String> {
         val seen = LinkedHashSet<String>()

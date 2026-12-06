@@ -6,11 +6,11 @@ import androidx.core.content.edit
 import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalTabMode
 import io.github.andreacovelli.abyssh.ui.terminal.BuiltinShortcutStore
 import io.github.andreacovelli.abyssh.ui.terminal.TerminalAccessoryLayoutStore
-import io.github.andreacovelli.abyssh.ui.theme.AbyssFontOption
-import io.github.andreacovelli.abyssh.ui.theme.ThemeMode
 import io.github.andreacovelli.abyssh.ui.terminal.TerminalCustomActionStore
 import io.github.andreacovelli.abyssh.ui.terminal.TerminalCustomKeyGroup
 import io.github.andreacovelli.abyssh.ui.terminal.customActionsByShortcut
+import io.github.andreacovelli.abyssh.ui.theme.AbyssFontOption
+import io.github.andreacovelli.abyssh.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,7 +40,6 @@ class SettingsRepository(context: Context) {
 
     /** Where the accessory bar sits in portrait and in landscape. */
     val accessoryBar = AccessoryBarSettings(prefs)
-
 
     private val _fontName = MutableStateFlow(
         AbyssFontOption.fromId(prefs.getString(KEY_FONT, DEFAULT_FONT)).id,
@@ -303,15 +302,13 @@ class SettingsRepository(context: Context) {
         private var instance: SettingsRepository? = null
 
         fun getInstance(context: Context): SettingsRepository = instance ?: synchronized(this) {
-                instance ?: SettingsRepository(context.applicationContext).also { instance = it }
-            }
+            instance ?: SettingsRepository(context.applicationContext).also { instance = it }
+        }
 
-        private fun parseTabMode(value: String?): TerminalTabMode =
-            try {
-                TerminalTabMode.valueOf(value ?: TerminalTabMode.Classic.name)
-            } catch (_: IllegalArgumentException) {
-                TerminalTabMode.Classic
-            }
-
+        private fun parseTabMode(value: String?): TerminalTabMode = try {
+            TerminalTabMode.valueOf(value ?: TerminalTabMode.Classic.name)
+        } catch (_: IllegalArgumentException) {
+            TerminalTabMode.Classic
+        }
     }
 }

@@ -26,10 +26,12 @@ fun verifyThen(
     requireUserVerification(context = context, title = title, subtitle = subtitle) { result ->
         when (result) {
             VerificationResult.Success -> onVerified()
+
             VerificationResult.Unavailable -> {
                 Toast.makeText(context, context.getString(unavailableMessage), Toast.LENGTH_LONG).show()
                 onCancel()
             }
+
             VerificationResult.Failed -> onCancel()
         }
     }

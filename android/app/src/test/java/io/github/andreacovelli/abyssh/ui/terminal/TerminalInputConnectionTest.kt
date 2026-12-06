@@ -158,11 +158,15 @@ class TerminalInputConnectionTest {
 
     @Test
     fun `volume keys reach the terminal only when set as arrows`() {
-        assertFalse(view.onKeyDown(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP)))
+        assertFalse(
+            view.onKeyDown(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP)),
+        )
         assertEquals(emptyList<Int>(), keys)
 
         view.volumeKeysAsArrows = true
-        assertTrue(view.onKeyDown(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN)))
+        assertTrue(
+            view.onKeyDown(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_DOWN)),
+        )
         assertEquals(listOf(TerminalSpecialKey.Down.engineKey), keys)
     }
 

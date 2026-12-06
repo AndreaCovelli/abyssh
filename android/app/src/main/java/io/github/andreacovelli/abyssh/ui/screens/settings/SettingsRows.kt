@@ -23,12 +23,7 @@ import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 
 /** A [SettingSwitchRow] on its own card. */
 @Composable
-internal fun SettingSwitchCard(
-    title: String,
-    hint: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
+internal fun SettingSwitchCard(title: String, hint: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     AbyssCard(modifier = Modifier.fillMaxWidth()) {
         SettingSwitchRow(
             title = title,
@@ -44,11 +39,7 @@ internal fun SettingSwitchCard(
 
 /** A setting title and summary beside a button that opens its editor. */
 @Composable
-internal fun SettingCustomizeRow(
-    title: String,
-    summary: String,
-    onCustomize: () -> Unit,
-) {
+internal fun SettingCustomizeRow(title: String, summary: String, onCustomize: () -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     Row(

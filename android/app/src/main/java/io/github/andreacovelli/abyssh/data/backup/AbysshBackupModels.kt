@@ -14,10 +14,7 @@ class BackupFormatException(message: String) : Exception(message)
 
 class InvalidBackupPassphraseException : Exception("Invalid backup passphrase")
 
-data class BackupPayload(
-    val keys: List<BackupSshKey>,
-    val hosts: List<BackupHostProfile>,
-)
+data class BackupPayload(val keys: List<BackupSshKey>, val hosts: List<BackupHostProfile>)
 
 data class BackupSshKey(
     val id: Long,
@@ -71,10 +68,7 @@ data class BackupHostProfile(
     val groupName: String = "",
     val favorite: Boolean = false,
 ) {
-    fun toEntity(
-        idOverride: Long = id,
-        keyIdOverride: Long? = keyId,
-    ): HostProfile = HostProfile(
+    fun toEntity(idOverride: Long = id, keyIdOverride: Long? = keyId): HostProfile = HostProfile(
         id = idOverride,
         name = name,
         host = host,

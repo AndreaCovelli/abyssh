@@ -1,12 +1,5 @@
 package io.github.andreacovelli.abyssh.ui.screens.settings
 
-import io.github.andreacovelli.abyssh.ui.components.hiddenBehindSheet
-import io.github.andreacovelli.abyssh.ui.components.AbyssSectionHeader
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
-import androidx.compose.material3.HorizontalDivider
-import io.github.andreacovelli.abyssh.R
-import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -23,20 +16,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
-import io.github.andreacovelli.abyssh.ui.components.AbyssCloseButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
+import io.github.andreacovelli.abyssh.ui.components.AbyssCloseButton
+import io.github.andreacovelli.abyssh.ui.components.AbyssSectionHeader
 import io.github.andreacovelli.abyssh.ui.components.AbyssSwitch
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
+import io.github.andreacovelli.abyssh.ui.components.hiddenBehindSheet
 import io.github.andreacovelli.abyssh.ui.screens.keys.KeysContent
 import io.github.andreacovelli.abyssh.ui.screens.keys.KeysViewModel
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
@@ -61,10 +61,12 @@ fun SettingsScreen(
     BackHandler(enabled = true) {
         when (openSheet) {
             null -> onBack()
+
             SettingsSheet.Backup -> {
                 backupViewModel.dismissSheet()
                 openSheet = null
             }
+
             else -> openSheet = null
         }
     }
@@ -110,12 +112,14 @@ fun SettingsScreen(
                             onOpenBackup = { openSheet = SettingsSheet.Backup },
                             onOpenKnownHosts = onOpenKnownHosts,
                         )
+
                     SettingsCategory.Terminal ->
                         TerminalSettings(
                             state = state.terminal,
                             viewModel = vm,
                             onOpenSheet = { openSheet = it },
                         )
+
                     SettingsCategory.Keys -> KeysContent(vm = keysViewModel)
                 }
             }
@@ -287,10 +291,7 @@ private fun ManageRow(label: String, hint: String, onManage: () -> Unit) {
 }
 
 @Composable
-private fun SettingsCategoryTabs(
-    selected: SettingsCategory,
-    onSelect: (SettingsCategory) -> Unit,
-) {
+private fun SettingsCategoryTabs(selected: SettingsCategory, onSelect: (SettingsCategory) -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     PrimaryTabRow(

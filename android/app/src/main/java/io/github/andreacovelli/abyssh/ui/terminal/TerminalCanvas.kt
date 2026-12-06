@@ -1,12 +1,11 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.DisposableEffect
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -17,16 +16,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import io.github.andreacovelli.abyssh.service.terminal.TerminalCellArea
@@ -327,7 +327,11 @@ fun TerminalGridProbe(
 }
 
 @Composable
-private fun rememberTerminalTextPaints(fonts: TerminalFonts, fontSizeSp: Float, ligatures: Boolean): TerminalTextPaints {
+private fun rememberTerminalTextPaints(
+    fonts: TerminalFonts,
+    fontSizeSp: Float,
+    ligatures: Boolean,
+): TerminalTextPaints {
     val fontSizePx = with(LocalDensity.current) { fontSizeSp.sp.toPx() }
     return remember(fonts, fontSizePx, ligatures) { TerminalTextPaints(fonts, fontSizePx, ligatures) }
 }
@@ -366,7 +370,11 @@ private class SearchSpanCache {
     private var activeArea: TerminalCellArea? = null
     private var spans: Map<Int, List<Pair<SearchSpan, Boolean>>> = emptyMap()
 
-    fun get(matches: List<SearchMatch>, current: SearchMatch?, snapshot: TerminalSnapshot): Map<Int, List<Pair<SearchSpan, Boolean>>> {
+    fun get(
+        matches: List<SearchMatch>,
+        current: SearchMatch?,
+        snapshot: TerminalSnapshot,
+    ): Map<Int, List<Pair<SearchSpan, Boolean>>> {
         if (!sameMatches(matches, current) || !sameViewport(snapshot)) {
             this.matches = matches
             this.current = current
@@ -376,7 +384,10 @@ private class SearchSpanCache {
             activeArea = snapshot.activeArea
             spans = matches
                 .flatMap { match ->
-                    match.viewportSpans(viewportScrollY, rows, cols, activeArea).map { span -> span to (match == current) }
+                    match.viewportSpans(viewportScrollY, rows, cols, activeArea).map { span ->
+                        span to
+                            (match == current)
+                    }
                 }
                 .groupBy { it.first.row }
         }
@@ -386,11 +397,10 @@ private class SearchSpanCache {
     private fun sameMatches(matches: List<SearchMatch>, current: SearchMatch?): Boolean =
         matches === this.matches && current == this.current
 
-    private fun sameViewport(snapshot: TerminalSnapshot): Boolean =
-        snapshot.viewportScrollY == viewportScrollY &&
-            snapshot.rows == rows &&
-            snapshot.cols == cols &&
-            snapshot.activeArea == activeArea
+    private fun sameViewport(snapshot: TerminalSnapshot): Boolean = snapshot.viewportScrollY == viewportScrollY &&
+        snapshot.rows == rows &&
+        snapshot.cols == cols &&
+        snapshot.activeArea == activeArea
 }
 
 private fun TerminalSelection.shiftedBy(deltaCells: Int, focusToo: Boolean): TerminalSelection =

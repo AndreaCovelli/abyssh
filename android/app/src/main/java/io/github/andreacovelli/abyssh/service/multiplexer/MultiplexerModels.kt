@@ -5,10 +5,7 @@ import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.model.UiText
 
 /** A session on the host, and how many clients (terminals, Abyssh tabs, and so on) show it. */
-data class RemoteMultiplexerSession(
-    val name: String,
-    val clients: Int = 0,
-) {
+data class RemoteMultiplexerSession(val name: String, val clients: Int = 0) {
     val attached: Boolean get() = clients > 0
 }
 
@@ -20,11 +17,7 @@ sealed interface MultiplexerAvailability {
     data class Error(val message: UiText) : MultiplexerAvailability
 }
 
-data class MultiplexerCommandResult(
-    val exitCode: Int,
-    val stdout: String,
-    val stderr: String,
-) {
+data class MultiplexerCommandResult(val exitCode: Int, val stdout: String, val stderr: String) {
     val output: String
         get() = listOf(stdout, stderr).filter { it.isNotBlank() }.joinToString("\n")
 

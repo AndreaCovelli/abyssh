@@ -90,7 +90,11 @@ class IdleSshLoginsTest {
         assertNull(logins.take(spec.copy(authMethod = AuthMethod.Key)))
         assertNull(logins.take(spec.copy(transport = Transport.TailscaleSSH)))
         // What the tab shows doesn't change how it logs in.
-        val tab = spec.copy(displayName = "renamed", multiplexer = MultiplexerType.Tmux, multiplexerSessionName = "main")
+        val tab = spec.copy(
+            displayName = "renamed",
+            multiplexer = MultiplexerType.Tmux,
+            multiplexerSessionName = "main",
+        )
         assertTrue(logins.take(tab) != null)
     }
 

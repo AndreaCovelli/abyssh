@@ -32,10 +32,7 @@ object AbysshBackupCodec {
 
     private val nativeBridge = NativeBackupBridge()
 
-    fun encrypt(
-        payload: BackupPayload,
-        passphrase: CharArray,
-    ): ByteArray {
+    fun encrypt(payload: BackupPayload, passphrase: CharArray): ByteArray {
         require(passphrase.isNotEmpty()) { "Backup passphrase must not be empty" }
         val plaintext = encodePayload(payload)
         val normalized = nfc(passphrase)
@@ -136,8 +133,7 @@ object AbysshBackupCodec {
             return String(reader.readExactBytes(size, label), Charsets.UTF_8)
         }
 
-        fun readNullableStringField(label: String): String? =
-            if (reader.readBoolean()) readStringField(label) else null
+        fun readNullableStringField(label: String): String? = if (reader.readBoolean()) readStringField(label) else null
 
         fun <T : Enum<T>> readEnumField(label: String, values: Array<T>): T {
             val value = readStringField(label)
@@ -195,7 +191,11 @@ object AbysshBackupCodec {
                 val chooseSessionOnConnect = version >= 4 && reader.readBoolean()
                 val keepaliveIntervalSeconds = if (version >= 5) {
                     reader.readInt().also {
-                        if (it !in 0..MAX_KEEPALIVE_INTERVAL_SECONDS) throw BackupFormatException("Invalid keepalive interval")
+                        if (it !in
+                            0..MAX_KEEPALIVE_INTERVAL_SECONDS
+                        ) {
+                            throw BackupFormatException("Invalid keepalive interval")
+                        }
                     }
                 } else {
                     DEFAULT_KEEPALIVE_INTERVAL_SECONDS
@@ -237,7 +237,8 @@ object AbysshBackupCodec {
      * The passphrase in Unicode NFC, so the same passphrase typed on keyboards that
      * compose accents differently opens the same backup.
      */
-    internal fun nfc(passphrase: CharArray): CharArray = Normalizer.normalize(String(passphrase), Normalizer.Form.NFC).toCharArray()
+    internal fun nfc(passphrase: CharArray): CharArray =
+        Normalizer.normalize(String(passphrase), Normalizer.Form.NFC).toCharArray()
 
     /** The container format version, the big-endian int after the 4-byte magic, or -1. */
     internal fun containerVersion(bytes: ByteArray): Int {
@@ -251,14 +252,17 @@ object AbysshBackupCodec {
         val payload = result.copyOfRange(1, result.size)
         return when (status) {
             NativeBackupBridge.STATUS_OK -> payload
+
             NativeBackupBridge.STATUS_INVALID_PASSPHRASE -> {
                 if (allowInvalidPassphrase) throw InvalidBackupPassphraseException()
                 throw BackupFormatException("Native backup encryption rejected passphrase")
             }
+
             NativeBackupBridge.STATUS_FORMAT_ERROR -> {
                 val message = String(payload, Charsets.UTF_8).ifBlank { "Invalid backup file" }
                 throw BackupFormatException(message)
             }
+
             else -> {
                 val message = String(payload, Charsets.UTF_8).ifBlank { "Native backup failure" }
                 throw BackupFormatException(message)
@@ -322,8 +326,7 @@ object AbysshBackupCodec {
             return buffer.get().toInt() != 0
         }
 
-        fun readNullableLong(): Long? =
-            if (readBoolean()) readLong() else null
+        fun readNullableLong(): Long? = if (readBoolean()) readLong() else null
 
         fun readPositiveInt(label: String): Int {
             val value = readInt()
@@ -354,9 +357,8 @@ object AbysshBackupCodec {
  * The transport a backup names. Mosh was removed, so its hosts, from backups made
  * before, open over SSH, the connection Mosh started from.
  */
-internal fun transportFromBackup(name: String): Transport =
-    if (name == "Mosh") {
-        Transport.SSH
-    } else {
-        Transport.entries.firstOrNull { it.name == name } ?: throw BackupFormatException("Unknown transport")
-    }
+internal fun transportFromBackup(name: String): Transport = if (name == "Mosh") {
+    Transport.SSH
+} else {
+    Transport.entries.firstOrNull { it.name == name } ?: throw BackupFormatException("Unknown transport")
+}

@@ -62,8 +62,10 @@ class SecretStorageTest {
             ),
         )
         try {
-            fun raw(sql: String, id: Long): String =
-                db.openHelper.readableDatabase.query(sql, arrayOf<Any>(id)).use { it.moveToFirst(); it.getString(0) }
+            fun raw(sql: String, id: Long): String = db.openHelper.readableDatabase.query(sql, arrayOf<Any>(id)).use {
+                it.moveToFirst()
+                it.getString(0)
+            }
 
             assertTrue(raw("SELECT password FROM host_profiles WHERE id = ?", hostId).startsWith("v2:"))
             assertFalse(raw("SELECT privateKeyPem FROM ssh_keys WHERE id = ?", keyId).contains("PRIVATE KEY"))

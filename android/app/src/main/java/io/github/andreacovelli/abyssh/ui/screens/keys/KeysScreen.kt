@@ -1,13 +1,8 @@
 package io.github.andreacovelli.abyssh.ui.screens.keys
 
-import io.github.andreacovelli.abyssh.ui.components.copyToClipboard
-import io.github.andreacovelli.abyssh.R
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
-import io.github.andreacovelli.abyssh.ui.security.rememberPickerLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,16 +24,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssCard
-import io.github.andreacovelli.abyssh.ui.components.readTextFile
 import io.github.andreacovelli.abyssh.ui.components.AbyssDialog
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
+import io.github.andreacovelli.abyssh.ui.components.copyToClipboard
+import io.github.andreacovelli.abyssh.ui.components.readTextFile
+import io.github.andreacovelli.abyssh.ui.security.rememberPickerLauncher
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +62,12 @@ fun KeysContent(vm: KeysViewModel, modifier: Modifier = Modifier) {
         vm.events.collect { event ->
             when (event) {
                 is KeysEvent.Generated ->
-                    Toast.makeText(context, resources.getString(R.string.keys_generated, event.name), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        resources.getString(R.string.keys_generated, event.name),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+
                 is KeysEvent.Imported -> {
                     showImportDialog = false
                     val msg =
@@ -73,16 +78,21 @@ fun KeysContent(vm: KeysViewModel, modifier: Modifier = Modifier) {
                         }
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                 }
+
                 is KeysEvent.ImportFailed ->
                     Toast.makeText(context, event.message.resolve(resources), Toast.LENGTH_SHORT).show()
+
                 is KeysEvent.GenerateFailed ->
                     Toast.makeText(context, event.message.resolve(resources), Toast.LENGTH_SHORT).show()
+
                 KeysEvent.Renamed -> {
                     renameTarget = null
                     Toast.makeText(context, resources.getString(R.string.keys_renamed), Toast.LENGTH_SHORT).show()
                 }
+
                 is KeysEvent.RenameFailed ->
                     Toast.makeText(context, event.message.resolve(resources), Toast.LENGTH_SHORT).show()
+
                 KeysEvent.Deleted -> {
                     deleteTarget = null
                     Toast.makeText(context, resources.getString(R.string.keys_deleted), Toast.LENGTH_SHORT).show()
@@ -101,7 +111,11 @@ fun KeysContent(vm: KeysViewModel, modifier: Modifier = Modifier) {
                 variant = AbyssButtonVariant.Outlined,
                 modifier = Modifier.weight(1f),
             ) {
-                AbyssText(stringResource(R.string.keys_generate_button), style = typography.label, color = colors.accent)
+                AbyssText(
+                    stringResource(R.string.keys_generate_button),
+                    style = typography.label,
+                    color = colors.accent,
+                )
             }
             AbyssButton(
                 onClick = { showImportDialog = true },
@@ -200,7 +214,11 @@ private fun KeyCard(item: KeyListItem, onRename: () -> Unit, onDelete: () -> Uni
                     variant = AbyssButtonVariant.Ghost,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    AbyssText(stringResource(R.string.action_rename), style = typography.label, color = colors.textSecondary)
+                    AbyssText(
+                        stringResource(R.string.action_rename),
+                        style = typography.label,
+                        color = colors.textSecondary,
+                    )
                 }
                 AbyssButton(
                     onClick = {
@@ -209,7 +227,11 @@ private fun KeyCard(item: KeyListItem, onRename: () -> Unit, onDelete: () -> Uni
                     variant = AbyssButtonVariant.Ghost,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    AbyssText(stringResource(R.string.action_copy), style = typography.label, color = colors.textSecondary)
+                    AbyssText(
+                        stringResource(R.string.action_copy),
+                        style = typography.label,
+                        color = colors.textSecondary,
+                    )
                 }
                 AbyssButton(
                     onClick = onDelete,
@@ -261,7 +283,11 @@ private fun ImportKeyDialog(onConfirm: (String, String) -> Unit, onDismiss: () -
             scope.launch {
                 val content = withContext(Dispatchers.IO) { readKeyFile(context, uri) }
                 if (content.isNullOrBlank()) {
-                    Toast.makeText(context, resources.getString(R.string.keys_file_read_failed), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        resources.getString(R.string.keys_file_read_failed),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 } else {
                     privateKey = content
                 }
@@ -288,13 +314,21 @@ private fun ImportKeyDialog(onConfirm: (String, String) -> Unit, onDismiss: () -
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AbyssText(stringResource(R.string.keys_private_key), style = typography.labelSmall, color = colors.textMuted)
+                AbyssText(
+                    stringResource(R.string.keys_private_key),
+                    style = typography.labelSmall,
+                    color = colors.textMuted,
+                )
                 AbyssButton(
                     onClick = { fileLauncher.launch(arrayOf("*/*")) },
                     variant = AbyssButtonVariant.Ghost,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    AbyssText(stringResource(R.string.keys_choose_file), style = typography.labelSmall, color = colors.accent)
+                    AbyssText(
+                        stringResource(R.string.keys_choose_file),
+                        style = typography.labelSmall,
+                        color = colors.accent,
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
@@ -321,11 +355,7 @@ private fun ImportKeyDialog(onConfirm: (String, String) -> Unit, onDismiss: () -
 }
 
 @Composable
-private fun RenameKeyDialog(
-    currentName: String,
-    onConfirm: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
+private fun RenameKeyDialog(currentName: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf(currentName) }
     AbyssDialog(
         title = stringResource(R.string.keys_rename_title),

@@ -40,7 +40,9 @@ internal class TmuxWindowCompositor {
      */
     fun compose(layout: TmuxWindowLayout, panes: Map<Int, TerminalSnapshot>, activePane: Int): TerminalSnapshot? {
         val single = layout.panes.singleOrNull()
-        if (single != null && single.x == 0 && single.y == 0 && single.cols == layout.cols && single.rows == layout.rows) {
+        if (single != null && single.x == 0 && single.y == 0 && single.cols == layout.cols &&
+            single.rows == layout.rows
+        ) {
             this.layout = null
             return panes[single.paneId]
         }
@@ -58,13 +60,25 @@ internal class TmuxWindowCompositor {
         val newSources = List(layout.rows) { row ->
             Array(layout.panes.size) { i ->
                 val rect = layout.panes[i]
-                if (row in rect.y until rect.y + rect.rows) panes[rect.paneId]?.rowData?.getOrNull(row - rect.y) else null
+                if (row in
+                    rect.y until rect.y + rect.rows
+                ) {
+                    panes[rect.paneId]?.rowData?.getOrNull(row - rect.y)
+                } else {
+                    null
+                }
             }
         }
         val rowData = List(layout.rows) { row ->
             val previous = if (sameFrame) rows.getOrNull(row) else null
             val old = sources.getOrNull(row)
-            if (previous != null && old != null && sameRows(old, newSources[row])) previous else frame.row(row, newSources[row])
+            if (previous != null && old != null &&
+                sameRows(old, newSources[row])
+            ) {
+                previous
+            } else {
+                frame.row(row, newSources[row])
+            }
         }
         sources = newSources
         rows = rowData
@@ -97,7 +111,13 @@ internal class TmuxWindowCompositor {
             defaultFgArgb = base.defaultFgArgb,
             rowData = rowData,
             images = layout.panes.flatMap { rect ->
-                panes[rect.paneId]?.images.orEmpty().map { it.copy(cellCol = it.cellCol + rect.x, cellRow = it.cellRow + rect.y) }
+                panes[rect.paneId]?.images.orEmpty().map {
+                    it.copy(
+                        cellCol = it.cellCol + rect.x,
+                        cellRow =
+                            it.cellRow + rect.y,
+                    )
+                }
             },
             viewportScrollY = active?.viewportScrollY ?: 0,
             appHandlesSelectionDrag = active?.appHandlesSelectionDrag == true,
@@ -177,7 +197,8 @@ internal class TmuxWindowCompositor {
                     for (col in rect.x until minOf(rect.x + rect.cols, width)) covered[row * width + col] = true
                 }
             }
-            fun border(col: Int, row: Int) = col in 0 until width && row in 0 until height && !covered[row * width + col]
+            fun border(col: Int, row: Int) =
+                col in 0 until width && row in 0 until height && !covered[row * width + col]
             return IntArray(width * height) { i ->
                 val col = i % width
                 val row = i / width

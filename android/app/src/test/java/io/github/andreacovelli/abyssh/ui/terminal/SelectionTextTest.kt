@@ -22,7 +22,8 @@ class SelectionTextTest {
 
     @Test
     fun fallsBackToTheSnapshotWhenTheTerminalHasNoText() = runTest {
-        val text = readSelectionText(snapshot, TerminalSelection(anchorIndex = 1, focusIndex = 4)) { _, _, _, _, _ -> null }
+        val text =
+            readSelectionText(snapshot, TerminalSelection(anchorIndex = 1, focusIndex = 4)) { _, _, _, _, _ -> null }
 
         assertEquals("bc\nde", text)
     }

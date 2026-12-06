@@ -93,8 +93,18 @@ internal class TerminalSprites {
         val geometry = geometryFor(cell)
         canvas.withTranslation(left, top) {
             when (codepoint) {
-                in BLOCK_ELEMENTS_FIRST..BLOCK_ELEMENTS_LAST -> drawBlock(this, geometry, BLOCKS[codepoint - BLOCK_ELEMENTS_FIRST], color)
+                in BLOCK_ELEMENTS_FIRST..BLOCK_ELEMENTS_LAST -> drawBlock(
+                    this,
+                    geometry,
+                    BLOCKS[
+                        codepoint -
+                            BLOCK_ELEMENTS_FIRST,
+                    ],
+                    color,
+                )
+
                 in BOX_DRAWING_FIRST until BLOCK_ELEMENTS_FIRST -> boxDrawing.draw(this, geometry, codepoint, color)
+
                 in POWERLINE_FIRST..POWERLINE_LAST -> drawPowerline(this, geometry, codepoint, color)
             }
         }
@@ -162,7 +172,8 @@ internal class TerminalSprites {
     }
 }
 
-internal fun withAlpha(color: Int, alpha: Int): Int = (color and RGB_MASK) or (alpha.coerceIn(0, ALPHA_MAX) shl ALPHA_SHIFT)
+internal fun withAlpha(color: Int, alpha: Int): Int =
+    (color and RGB_MASK) or (alpha.coerceIn(0, ALPHA_MAX) shl ALPHA_SHIFT)
 
 /**
  * Where lines go in a cell, in whole pixels so they stay crisp and meet the lines of

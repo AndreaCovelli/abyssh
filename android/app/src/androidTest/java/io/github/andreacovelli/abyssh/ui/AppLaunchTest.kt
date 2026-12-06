@@ -1,8 +1,8 @@
 package io.github.andreacovelli.abyssh.ui
 
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.andreacovelli.abyssh.MainActivity
 import io.github.andreacovelli.abyssh.data.db.AppDatabase

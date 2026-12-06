@@ -1,12 +1,7 @@
 package io.github.andreacovelli.abyssh.ui.screens.settings
 
-import io.github.andreacovelli.abyssh.ui.components.asString
-
-import io.github.andreacovelli.abyssh.R
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
+import android.content.Context
 import androidx.activity.compose.BackHandler
-import io.github.andreacovelli.abyssh.ui.security.rememberPickerLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,13 +23,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import android.content.Context
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.time.LocalDate
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.backup.ABYSSH_BACKUP_EXTENSION
 import io.github.andreacovelli.abyssh.data.backup.ABYSSH_BACKUP_MIME_TYPE
 import io.github.andreacovelli.abyssh.data.backup.BackupImportPlan
@@ -42,16 +38,19 @@ import io.github.andreacovelli.abyssh.data.backup.KeyImportAction
 import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.ui.components.AbyssBottomSheet
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
-import io.github.andreacovelli.abyssh.ui.components.copyToClipboard
-import io.github.andreacovelli.abyssh.ui.components.AbyssSheetHeader
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssCard
+import io.github.andreacovelli.abyssh.ui.components.AbyssSheetHeader
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
+import io.github.andreacovelli.abyssh.ui.components.asString
+import io.github.andreacovelli.abyssh.ui.components.copyToClipboard
 import io.github.andreacovelli.abyssh.ui.security.VerificationResult
+import io.github.andreacovelli.abyssh.ui.security.rememberPickerLauncher
 import io.github.andreacovelli.abyssh.ui.security.requireUserVerification
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
+import java.time.LocalDate
 
 /** Internal step tracking for the backup sheet flow. */
 private sealed interface SheetStep {
@@ -69,11 +68,7 @@ private sealed interface SheetStep {
 }
 
 @Composable
-internal fun SshBackupSheet(
-    visible: Boolean,
-    viewModel: SettingsBackupViewModel,
-    onDismiss: () -> Unit,
-) {
+internal fun SshBackupSheet(visible: Boolean, viewModel: SettingsBackupViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val importPlan by viewModel.importPlan.collectAsStateWithLifecycle()
@@ -406,10 +401,7 @@ private fun KeyInfoRow(key: SshKey, onClick: () -> Unit) {
 }
 
 @Composable
-private fun KeyDetailsContent(
-    key: SshKey,
-    onBack: () -> Unit,
-) {
+private fun KeyDetailsContent(key: SshKey, onBack: () -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val context = LocalContext.current
@@ -419,9 +411,17 @@ private fun KeyDetailsContent(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            AbyssText(stringResource(R.string.key_details_name), style = typography.labelSmall, color = colors.textMuted)
+            AbyssText(
+                stringResource(R.string.key_details_name),
+                style = typography.labelSmall,
+                color = colors.textMuted,
+            )
             AbyssText(key.name, style = typography.label)
-            AbyssText(stringResource(R.string.key_details_public_key), style = typography.labelSmall, color = colors.textMuted)
+            AbyssText(
+                stringResource(R.string.key_details_public_key),
+                style = typography.labelSmall,
+                color = colors.textMuted,
+            )
             AbyssText(key.publicKeyOpenSsh, style = typography.code)
         }
     }
@@ -474,7 +474,11 @@ private fun ExportPassphraseContent(
                 value = passphrase,
                 onValueChange = onPassphraseChange,
                 label = stringResource(R.string.backup_encryption_passphrase),
-                placeholder = pluralStringResource(R.plurals.backup_passphrase_min_placeholder, BACKUP_MIN_PASSPHRASE_LENGTH, BACKUP_MIN_PASSPHRASE_LENGTH),
+                placeholder = pluralStringResource(
+                    R.plurals.backup_passphrase_min_placeholder,
+                    BACKUP_MIN_PASSPHRASE_LENGTH,
+                    BACKUP_MIN_PASSPHRASE_LENGTH,
+                ),
                 singleLine = true,
                 secret = true,
                 autoFocus = true,
@@ -490,7 +494,11 @@ private fun ExportPassphraseContent(
             )
             if (passphrase.length in 1 until BACKUP_MIN_PASSPHRASE_LENGTH) {
                 AbyssText(
-                    text = pluralStringResource(R.plurals.backup_passphrase_too_short, BACKUP_MIN_PASSPHRASE_LENGTH, BACKUP_MIN_PASSPHRASE_LENGTH),
+                    text = pluralStringResource(
+                        R.plurals.backup_passphrase_too_short,
+                        BACKUP_MIN_PASSPHRASE_LENGTH,
+                        BACKUP_MIN_PASSPHRASE_LENGTH,
+                    ),
                     style = typography.bodySmall,
                     color = colors.textMuted,
                 )
@@ -592,12 +600,7 @@ private fun ImportPassphraseContent(
 // ── Import preview content ─────────────────────────────────────────────────────
 
 @Composable
-private fun ImportPreviewContent(
-    plan: BackupImportPlan,
-    busy: Boolean,
-    onConfirm: () -> Unit,
-    onCancel: () -> Unit,
-) {
+private fun ImportPreviewContent(plan: BackupImportPlan, busy: Boolean, onConfirm: () -> Unit, onCancel: () -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
 
@@ -608,32 +611,17 @@ private fun ImportPreviewContent(
         ) {
             AbyssText(stringResource(R.string.backup_import_summary), style = typography.label)
 
-            val summaryParts = mutableListOf<String>()
-            val keyInsert = plan.keyInsertCount
-            val keyReuse = plan.keyReuseCount
-            val keyRenamed = plan.renamedKeyCount
-            val hostImported = plan.hostActions.size
-            val hostRenamed = plan.renamedHostCount
-
-            if (keyInsert > 0) summaryParts += pluralStringResource(R.plurals.backup_summary_new_keys, keyInsert, keyInsert)
-            if (keyReuse > 0) summaryParts += pluralStringResource(R.plurals.backup_summary_reused_keys, keyReuse, keyReuse)
-            if (keyRenamed > 0) summaryParts += pluralStringResource(R.plurals.backup_summary_renamed_keys, keyRenamed, keyRenamed)
-            if (hostImported > 0) summaryParts += pluralStringResource(R.plurals.backup_summary_hosts, hostImported, hostImported)
-            if (hostRenamed > 0) summaryParts += pluralStringResource(R.plurals.backup_summary_renamed_hosts, hostRenamed, hostRenamed)
-            val hostSkipped = plan.skippedHostCount
-            if (hostSkipped > 0) summaryParts += pluralStringResource(R.plurals.backup_summary_skipped_hosts, hostSkipped, hostSkipped)
-
-            AbyssText(
-                text = summaryParts.joinToString(", ").ifEmpty { stringResource(R.string.backup_nothing_to_import) },
-                style = typography.body,
-                color = colors.textSecondary,
-            )
+            ImportSummaryText(plan)
 
             // Show which keys will be reused
             val reusedKeys = plan.keyActions.filterIsInstance<KeyImportAction.Reuse>()
             if (reusedKeys.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(4.dp))
-                AbyssText(stringResource(R.string.backup_reused_keys), style = typography.labelSmall, color = colors.textMuted)
+                AbyssText(
+                    stringResource(R.string.backup_reused_keys),
+                    style = typography.labelSmall,
+                    color = colors.textMuted,
+                )
                 reusedKeys.forEach { action ->
                     AbyssText(
                         text = "  • ${action.name}",
@@ -647,7 +635,11 @@ private fun ImportPreviewContent(
             val insertedKeys = plan.keyActions.filterIsInstance<KeyImportAction.Insert>()
             if (insertedKeys.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(4.dp))
-                AbyssText(stringResource(R.string.backup_new_keys), style = typography.labelSmall, color = colors.textMuted)
+                AbyssText(
+                    stringResource(R.string.backup_new_keys),
+                    style = typography.labelSmall,
+                    color = colors.textMuted,
+                )
                 insertedKeys.forEach { action ->
                     val note = if (action.renamed) stringResource(R.string.backup_renamed_suffix) else ""
                     AbyssText(
@@ -663,7 +655,11 @@ private fun ImportPreviewContent(
             val normalHosts = plan.hostActions.filter { !it.renamed }
             if (normalHosts.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(4.dp))
-                AbyssText(stringResource(R.string.backup_hosts_to_add), style = typography.labelSmall, color = colors.textMuted)
+                AbyssText(
+                    stringResource(R.string.backup_hosts_to_add),
+                    style = typography.labelSmall,
+                    color = colors.textMuted,
+                )
                 normalHosts.forEach { action ->
                     AbyssText(
                         text = "  • ${action.host.name} → ${action.host.host}",
@@ -675,7 +671,11 @@ private fun ImportPreviewContent(
             }
             if (renamedHosts.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(4.dp))
-                AbyssText(stringResource(R.string.backup_renamed_hosts), style = typography.labelSmall, color = colors.textMuted)
+                AbyssText(
+                    stringResource(R.string.backup_renamed_hosts),
+                    style = typography.labelSmall,
+                    color = colors.textMuted,
+                )
                 renamedHosts.forEach { action ->
                     AbyssText(
                         text = stringResource(R.string.backup_conflict_resolved_item, action.host.name),
@@ -716,6 +716,29 @@ private fun ImportPreviewContent(
     }
 }
 
+@Composable
+private fun ImportSummaryText(plan: BackupImportPlan) {
+    val summaryParts = buildList {
+        val keyInsert = plan.keyInsertCount
+        val keyReuse = plan.keyReuseCount
+        val keyRenamed = plan.renamedKeyCount
+        val hostImported = plan.hostActions.size
+        val hostRenamed = plan.renamedHostCount
+        val hostSkipped = plan.skippedHostCount
+        if (keyInsert > 0) add(pluralStringResource(R.plurals.backup_summary_new_keys, keyInsert, keyInsert))
+        if (keyReuse > 0) add(pluralStringResource(R.plurals.backup_summary_reused_keys, keyReuse, keyReuse))
+        if (keyRenamed > 0) add(pluralStringResource(R.plurals.backup_summary_renamed_keys, keyRenamed, keyRenamed))
+        if (hostImported > 0) add(pluralStringResource(R.plurals.backup_summary_hosts, hostImported, hostImported))
+        if (hostRenamed > 0) add(pluralStringResource(R.plurals.backup_summary_renamed_hosts, hostRenamed, hostRenamed))
+        if (hostSkipped > 0) add(pluralStringResource(R.plurals.backup_summary_skipped_hosts, hostSkipped, hostSkipped))
+    }
+    AbyssText(
+        text = summaryParts.joinToString(", ").ifEmpty { stringResource(R.string.backup_nothing_to_import) },
+        style = AbyssTypography.current.body,
+        color = AbyssColors.current.textSecondary,
+    )
+}
+
 /** An imported host's command, shown in full because it runs on every connect. */
 @Composable
 private fun PostConnectCommand(command: String?) {
@@ -732,5 +755,4 @@ private fun PostConnectCommand(command: String?) {
     }
 }
 
-private fun defaultBackupFileName(): String =
-    "abyssh-ssh-hosts-backup-${LocalDate.now()}.$ABYSSH_BACKUP_EXTENSION"
+private fun defaultBackupFileName(): String = "abyssh-ssh-hosts-backup-${LocalDate.now()}.$ABYSSH_BACKUP_EXTENSION"

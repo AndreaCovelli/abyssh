@@ -18,9 +18,6 @@ private const val REMOTE_RESIZE_RETRY_MS = 500L
  * Resizes a tab's terminal to its view, and gives the far end, through [sendRemote], the
  * size that settles. Every call must run on the session thread, [dispatcher].
  */
-// Resizing crosses JNI and the network, which throw many exception types; each failure
-// goes to [onFailed], which reconnects or reports it.
-@Suppress("TooGenericExceptionCaught")
 internal class SessionResize(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
@@ -92,6 +89,9 @@ internal class SessionResize(
      * Gives the far end the view's size, unless it already has it or nothing is open. The
      * view's, not the terminal's: a held grid is still at an older size.
      */
+    // Resizing crosses JNI and the network, which throw many exception types; each failure
+    // goes to [onFailed], which reconnects or reports it.
+    @Suppress("TooGenericExceptionCaught")
     fun sync() {
         val sent = remoteGeometry ?: return
         val geometry = viewGeometry ?: return
@@ -118,6 +118,9 @@ internal class SessionResize(
     }
 
     /** Gives the grid [geometry]; false when no terminal is open or the resize failed. */
+    // Resizing the native grid crosses JNI, which throws many exception types; each failure
+    // goes to [onFailed].
+    @Suppress("TooGenericExceptionCaught")
     private fun resizeGrid(geometry: TerminalGeometry): Boolean {
         emulator.geometry = geometry
         if (!emulator.isOpen) return false

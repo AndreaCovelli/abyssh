@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.widget.Toast
-import androidx.core.net.toUri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -17,9 +16,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andreacovelli.abyssh.R
@@ -148,7 +148,13 @@ internal fun TerminalSessionContent(
             }
             // Left and right are sides of the screen, whichever way the text runs.
             val startSide =
-                if (LocalLayoutDirection.current == LayoutDirection.Ltr) AccessoryBarPosition.Left else AccessoryBarPosition.Right
+                if (LocalLayoutDirection.current ==
+                    LayoutDirection.Ltr
+                ) {
+                    AccessoryBarPosition.Left
+                } else {
+                    AccessoryBarPosition.Right
+                }
             if (barPosition == AccessoryBarPosition.Top) accessoryBar()
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (barPosition?.isVertical == true && barPosition == startSide) accessoryBar()
@@ -158,8 +164,10 @@ internal fun TerminalSessionContent(
                         Box(modifier = paneModifier, contentAlignment = Alignment.Center) {
                             TerminalNoSessions(onNewConnection = host.onNewConnection)
                         }
+
                     waiting == null && selectedPane == ConnectionTab.Files && files.supported ->
                         TerminalFilesPane(vm, paneModifier)
+
                     // One call for a session that opens and one that is open, so the input view,
                     // and with it the keyboard, stays when the terminal shows.
                     else -> TerminalPane(vm, sessionState, snapshot, host, input, waiting, paneModifier)
@@ -372,8 +380,12 @@ private fun BoxScope.TerminalLayers(
         input.onViewKey = { viewKey ->
             when (viewKey) {
                 is TerminalViewKey.ScrollPages -> vm.input.scrollPages(viewKey.pages)
+
                 is TerminalViewKey.FontSize -> stepFontSize(host.fontSize, viewKey.step.toFloat())
-                TerminalViewKey.ResetFontSize -> host.fontSize.floatValue = SettingsRepository.DEFAULT_TERMINAL_FONT_SIZE
+
+                TerminalViewKey.ResetFontSize ->
+                    host.fontSize.floatValue =
+                        SettingsRepository.DEFAULT_TERMINAL_FONT_SIZE
             }
             // Shows the new size, as pinch zoom does.
             if (viewKey !is TerminalViewKey.ScrollPages) pinchZoomSteps++
@@ -540,7 +552,11 @@ private fun TerminalStatusBadges(
                 borderColor = colors.textMuted,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
             ) {
-                AbyssText(stringResource(R.string.action_cancel), style = typography.labelSmall, color = colors.textMuted)
+                AbyssText(
+                    stringResource(R.string.action_cancel),
+                    style = typography.labelSmall,
+                    color = colors.textMuted,
+                )
             }
         }
         if (preparingMultiplexer) {
@@ -590,7 +606,17 @@ private fun TerminalFooter(
     val typography = AbyssTypography.current
     val shownHostName = shownHostName(vm)
     // Without the keys below, the bottom of the screen comes next.
-    Column(modifier = Modifier.fillMaxWidth().padding(bottom = if (keysBelow || shownHostName == null) 0.dp else 2.dp)) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(
+            bottom = if (keysBelow ||
+                shownHostName == null
+            ) {
+                0.dp
+            } else {
+                2.dp
+            },
+        ),
+    ) {
         shownHostName?.let { name ->
             // Trimmed to its glyphs, so the label adds little more than its text to the gap above the keys.
             AbyssText(
@@ -634,8 +660,11 @@ private fun TerminalAccessoryBar(
         // Only a small gap above the keys, and a little more under the host's name.
         AccessoryBarPosition.Bottom ->
             PaddingValues(start = 8.dp, end = 8.dp, top = if (shownHostName(vm) != null) 3.dp else 2.dp, bottom = 8.dp)
+
         AccessoryBarPosition.Top -> PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp)
+
         AccessoryBarPosition.Left -> PaddingValues(start = 6.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+
         AccessoryBarPosition.Right -> PaddingValues(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
     }
     KeyboardAccessoryBar(
@@ -659,7 +688,8 @@ private fun TerminalAccessoryBar(
     )
 }
 
-private val TIGHT_LINE_HEIGHT = LineHeightStyle(alignment = LineHeightStyle.Alignment.Center, trim = LineHeightStyle.Trim.Both)
+private val TIGHT_LINE_HEIGHT =
+    LineHeightStyle(alignment = LineHeightStyle.Alignment.Center, trim = LineHeightStyle.Trim.Both)
 
 /** List mode's tab switcher, with the accessory bar driving its tab list. */
 @Composable

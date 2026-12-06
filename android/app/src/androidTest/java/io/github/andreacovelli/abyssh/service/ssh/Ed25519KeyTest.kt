@@ -35,7 +35,10 @@ class Ed25519KeyTest {
     @Test
     fun anEncryptedKeyStillGivesItsPublicKey() {
         val key = generator.generate("phone", passphrase = "correct horse")
-        assertEquals(typeAndBlob(key.publicKeyOpenSsh), typeAndBlob(importer.derivePublicKey(key.privateKeyPem)!!.publicKeyOpenSsh))
+        assertEquals(
+            typeAndBlob(key.publicKeyOpenSsh),
+            typeAndBlob(importer.derivePublicKey(key.privateKeyPem)!!.publicKeyOpenSsh),
+        )
     }
 
     @Test

@@ -2,7 +2,6 @@ package io.github.andreacovelli.abyssh.ui
 
 import android.app.Application
 import android.net.Uri
-import io.github.andreacovelli.abyssh.R
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,6 +18,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.data.secure.DataResetNotice
 import io.github.andreacovelli.abyssh.model.QuickConnectTarget
@@ -130,11 +130,7 @@ private fun ServersRoute(navController: NavHostController, application: Applicat
  * gate does not ask again straight away.
  */
 @Composable
-private fun SettingsRoute(
-    navController: NavHostController,
-    application: Application,
-    onAppLockVerified: () -> Unit,
-) {
+private fun SettingsRoute(navController: NavHostController, application: Application, onAppLockVerified: () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(application))
@@ -187,7 +183,8 @@ private fun NavGraphBuilder.serverEditorRoutes(navController: NavHostController,
             host = backStackEntry.arguments?.getString("host").orEmpty(),
             port = backStackEntry.arguments?.getInt("port") ?: return@composable,
         )
-        val vm: AddServerViewModel = viewModel(factory = AddServerViewModel.factory(application, null, prefill = prefill))
+        val vm: AddServerViewModel =
+            viewModel(factory = AddServerViewModel.factory(application, null, prefill = prefill))
         val requireAuthOnConnect = SettingsRepository.getInstance(application).requireAuthOnConnect
         AddServerScreen(
             vm = vm,

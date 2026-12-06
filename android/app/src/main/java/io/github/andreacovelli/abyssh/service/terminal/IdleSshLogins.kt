@@ -67,7 +67,19 @@ internal class IdleSshLogins<L : Closeable>(
      */
     private class LoginKey(spec: TabSpec) {
         private val fields: List<Any> =
-            with(spec) { listOf(transport, host, port, username, authMethod, password, publicKeyOpenSsh, privateKeyPem, keyPassphrase) }
+            with(spec) {
+                listOf(
+                    transport,
+                    host,
+                    port,
+                    username,
+                    authMethod,
+                    password,
+                    publicKeyOpenSsh,
+                    privateKeyPem,
+                    keyPassphrase,
+                )
+            }
 
         override fun equals(other: Any?): Boolean = other is LoginKey && other.fields == fields
 

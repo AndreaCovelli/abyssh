@@ -8,11 +8,10 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 // Preserve structured cancellation while returning all other failures as Result.failure.
 @Suppress("TooGenericExceptionCaught")
-internal inline fun <T> suspendRunCatching(block: () -> T): Result<T> =
-    try {
-        Result.success(block())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Throwable) {
-        Result.failure(e)
-    }
+internal inline fun <T> suspendRunCatching(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Throwable) {
+    Result.failure(e)
+}

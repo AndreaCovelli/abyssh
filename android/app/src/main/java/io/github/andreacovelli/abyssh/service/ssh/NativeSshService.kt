@@ -18,10 +18,12 @@ class NativeSshService(
 ) : Closeable {
     private fun passwordAuthFailure(nativeError: String?): Exception = when {
         nativeError.isNullOrBlank() -> IllegalStateException("Native SSH password auth failed")
+
         nativeError.contains("Keyboard-interactive auth failed", ignoreCase = true) -> UiTextException(
             UiText.Resource(R.string.error_ssh_password_auth_disabled, nativeError),
             nativeError,
         )
+
         else -> IllegalStateException(nativeError)
     }
 
@@ -80,15 +82,17 @@ class NativeSshService(
                 if (!bridge.nativeAuthenticateNone(handle)) {
                     error(
                         bridge.nativeGetLastError(handle)
-                            ?: "Server did not accept none authentication"
+                            ?: "Server did not accept none authentication",
                     )
                 }
             }
+
             AuthMethod.Password -> {
                 if (!bridge.nativeAuthenticatePassword(handle, password)) {
                     throw passwordAuthFailure(bridge.nativeGetLastError(handle))
                 }
             }
+
             AuthMethod.Key -> {
                 check(privateKeyPem.isNotBlank()) { "Missing in-app private key for key auth" }
                 val ok =
@@ -100,10 +104,11 @@ class NativeSshService(
                     )
                 if (!ok) {
                     error(
-                        bridge.nativeGetLastError(handle) ?: "Native SSH public key auth failed"
+                        bridge.nativeGetLastError(handle) ?: "Native SSH public key auth failed",
                     )
                 }
             }
+
             AuthMethod.KeyWithPassphrase -> {
                 check(privateKeyPem.isNotBlank()) { "Missing in-app private key for key auth" }
                 check(keyPassphrase.isNotBlank()) {
@@ -236,7 +241,6 @@ class NativeSshService(
         connect()
         return open()
     }
-
 
     fun isChannelEof(): Boolean {
         if (handle == 0L) return true

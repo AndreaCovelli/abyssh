@@ -1,20 +1,8 @@
 package io.github.andreacovelli.abyssh.ui.screens.serverlist
 
-import io.github.andreacovelli.abyssh.ui.components.rememberLocalNetworkPermissionGate
-
-import io.github.andreacovelli.abyssh.ui.components.AbyssStatusDot
-import io.github.andreacovelli.abyssh.ui.components.SwipeRevealRow
-import io.github.andreacovelli.abyssh.ui.components.rememberNotificationPermissionGate
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.Icon
-import androidx.compose.ui.res.painterResource
-import io.github.andreacovelli.abyssh.R
-import io.github.andreacovelli.abyssh.ui.components.onSecondaryClick
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,13 +20,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.activity.compose.BackHandler
-import io.github.andreacovelli.abyssh.ui.security.rememberPickerLauncher
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,21 +37,31 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.QuickConnectTarget
-import io.github.andreacovelli.abyssh.model.needsSetup
 import io.github.andreacovelli.abyssh.model.Transport
+import io.github.andreacovelli.abyssh.model.needsSetup
+import io.github.andreacovelli.abyssh.ui.components.AbyssBadge
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssCard
+import io.github.andreacovelli.abyssh.ui.components.AbyssStatusDot
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
-import io.github.andreacovelli.abyssh.ui.components.AbyssBadge
+import io.github.andreacovelli.abyssh.ui.components.SwipeRevealRow
+import io.github.andreacovelli.abyssh.ui.components.onSecondaryClick
+import io.github.andreacovelli.abyssh.ui.components.rememberLocalNetworkPermissionGate
+import io.github.andreacovelli.abyssh.ui.components.rememberNotificationPermissionGate
+import io.github.andreacovelli.abyssh.ui.security.rememberPickerLauncher
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 
@@ -130,7 +129,10 @@ fun ServerListScreen(
                 onImportSshConfig = { sshConfigPicker.launch(arrayOf("*/*")) },
             )
             // The bottom padding keeps the add-host button off the last card.
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 88.dp)) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 88.dp),
+            ) {
                 if (localShellEnabled) {
                     item(key = "local-shell") {
                         LocalShellCard(
@@ -198,28 +200,51 @@ fun ServerListScreen(
                 onDismiss = { pendingDisconnectLocalShell = false },
             )
         }
-        hosts.firstOrNull { it.id == pendingDeleteHostId }?.let { host ->
-            DeleteHostDialog(
-                name = host.name,
-                onConfirm = {
-                    vm.deleteServer(host.id)
-                    selectedHostId = null
-                },
-                onDismiss = { pendingDeleteHostId = null },
-            )
-        }
-        hosts.firstOrNull { it.id == pendingDisconnectHostId }?.let { host ->
-            HostDisconnectDialog(
-                host = host,
-                sessions = openSessions.sessionsFor(host.id),
-                onEnd = vm::closeSession,
-                onEndAll = {
-                    selectedHostId = null
-                    vm.disconnectHost(host.id)
-                },
-                onDismiss = { pendingDisconnectHostId = null },
-            )
-        }
+        ServerHostDialogs(
+            vm = vm,
+            hosts = hosts,
+            openSessions = openSessions,
+            pendingDeleteHostId = pendingDeleteHostId,
+            pendingDisconnectHostId = pendingDisconnectHostId,
+            onDismissDelete = { pendingDeleteHostId = null },
+            onDismissDisconnect = { pendingDisconnectHostId = null },
+            onClearSelection = { selectedHostId = null },
+        )
+    }
+}
+
+@Composable
+private fun ServerHostDialogs(
+    vm: ServerListViewModel,
+    hosts: List<HostProfile>,
+    openSessions: OpenSessions,
+    pendingDeleteHostId: Long?,
+    pendingDisconnectHostId: Long?,
+    onDismissDelete: () -> Unit,
+    onDismissDisconnect: () -> Unit,
+    onClearSelection: () -> Unit,
+) {
+    hosts.firstOrNull { it.id == pendingDeleteHostId }?.let { host ->
+        DeleteHostDialog(
+            name = host.name,
+            onConfirm = {
+                vm.deleteServer(host.id)
+                onClearSelection()
+            },
+            onDismiss = onDismissDelete,
+        )
+    }
+    hosts.firstOrNull { it.id == pendingDisconnectHostId }?.let { host ->
+        HostDisconnectDialog(
+            host = host,
+            sessions = openSessions.sessionsFor(host.id),
+            onEnd = vm::closeSession,
+            onEndAll = {
+                onClearSelection()
+                vm.disconnectHost(host.id)
+            },
+            onDismiss = onDismissDisconnect,
+        )
     }
 }
 
@@ -366,6 +391,7 @@ private fun HostDisconnectDialog(
     }
     when {
         sessions.size > 1 -> HostSessionsDialog(host.name, sessions, onEnd, onEndAll, onDismiss)
+
         sessions.size == 1 -> DisconnectDialog(
             name = host.name,
             // A tmux control-mode session only detaches; its windows keep running.
@@ -390,7 +416,11 @@ private fun EmptyState(filtered: Boolean) {
     }
     AbyssCard(background = colors.surfaceVariant) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            AbyssText(stringResource(R.string.server_list_empty_title), style = typography.body, color = colors.textMuted)
+            AbyssText(
+                stringResource(R.string.server_list_empty_title),
+                style = typography.body,
+                color = colors.textMuted,
+            )
             Spacer(modifier = Modifier.height(8.dp))
             AbyssText(
                 stringResource(R.string.server_list_empty_hint),
@@ -402,11 +432,7 @@ private fun EmptyState(filtered: Boolean) {
 }
 
 @Composable
-private fun LocalShellCard(
-    isOpen: Boolean,
-    onOpen: () -> Unit,
-    onDisconnect: () -> Unit,
-) {
+private fun LocalShellCard(isOpen: Boolean, onOpen: () -> Unit, onDisconnect: () -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
 
@@ -448,7 +474,11 @@ private fun LocalShellCard(
                     contentDescription = stringResource(R.string.server_list_open_local_shell),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    AbyssText(stringResource(R.string.action_open), style = typography.label, color = colors.accentSecondary)
+                    AbyssText(
+                        stringResource(R.string.action_open),
+                        style = typography.label,
+                        color = colors.accentSecondary,
+                    )
                 }
                 if (isOpen) {
                     AbyssButton(
@@ -458,7 +488,11 @@ private fun LocalShellCard(
                         contentDescription = stringResource(R.string.server_list_disconnect_local_shell),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     ) {
-                        AbyssText(stringResource(R.string.action_disconnect), style = typography.label, color = colors.warning)
+                        AbyssText(
+                            stringResource(R.string.action_disconnect),
+                            style = typography.label,
+                            color = colors.warning,
+                        )
                     }
                 }
             }

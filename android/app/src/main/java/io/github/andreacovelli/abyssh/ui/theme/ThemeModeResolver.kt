@@ -13,12 +13,9 @@ import androidx.compose.runtime.Composable
  *                       [lightThemeName] otherwise
  */
 @Composable
-fun resolveActiveThemeName(
-    themeMode: ThemeMode,
-    darkThemeName: String,
-    lightThemeName: String,
-): String = when (themeMode) {
-    ThemeMode.Dark -> darkThemeName
-    ThemeMode.Light -> lightThemeName
-    ThemeMode.System -> if (isSystemInDarkTheme()) darkThemeName else lightThemeName
-}
+fun resolveActiveThemeName(themeMode: ThemeMode, darkThemeName: String, lightThemeName: String): String =
+    when (themeMode) {
+        ThemeMode.Dark -> darkThemeName
+        ThemeMode.Light -> lightThemeName
+        ThemeMode.System -> if (isSystemInDarkTheme()) darkThemeName else lightThemeName
+    }

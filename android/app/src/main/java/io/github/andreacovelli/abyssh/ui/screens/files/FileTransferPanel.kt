@@ -35,7 +35,11 @@ import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 
 /** The tab's transfers: progress and Stop while they run, Resume and Discard once they've stopped. */
 @Composable
-internal fun FileTransferPanel(transfers: List<FileTransfer>, actions: FileTransferActions, modifier: Modifier = Modifier) {
+internal fun FileTransferPanel(
+    transfers: List<FileTransfer>,
+    actions: FileTransferActions,
+    modifier: Modifier = Modifier,
+) {
     LazyColumn(
         modifier = modifier.fillMaxWidth().heightIn(max = 180.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),

@@ -34,13 +34,7 @@ class NativeLocalShellBridge {
     /** Waits for output or for `wakeFd`; returns a `NativeWait` value. */
     external fun nativeWaitReadable(handle: Long, wakeFd: Int, timeoutMs: Int): Int
 
-    external fun nativeResize(
-        handle: Long,
-        cols: Int,
-        rows: Int,
-        widthPx: Int,
-        heightPx: Int,
-    ): Boolean
+    external fun nativeResize(handle: Long, cols: Int, rows: Int, widthPx: Int, heightPx: Int): Boolean
 
     external fun nativeGetLastError(handle: Long): String?
 }

@@ -1,10 +1,11 @@
 package io.github.andreacovelli.abyssh.ui.screens.terminal
 
-import io.github.andreacovelli.abyssh.model.UiText
-
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
@@ -15,23 +16,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import io.github.andreacovelli.abyssh.service.terminal.sessionLabel
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.flow.Flow
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
+import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.service.terminal.SessionStatus
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
+import io.github.andreacovelli.abyssh.service.terminal.sessionLabel
 import io.github.andreacovelli.abyssh.ui.terminal.AbysshKeyBindings
+import kotlinx.coroutines.flow.Flow
 
 /**
  * The terminal for one route: a saved host's tabs, or the local shell's. It opens the
@@ -108,6 +107,7 @@ fun TerminalScreen(
                 modifier = screenModifier,
                 onEndSession = endSession::request.takeIf { activeTab != null },
             )
+
             // One branch for a session that opens and one that is open, so the keyboard
             // and the layout around the terminal stay as they are when its screen arrives.
             else -> TerminalSessionContent(
@@ -127,11 +127,18 @@ fun TerminalScreen(
                             vm::cancelConnect
                         },
                     )
+
                     !session.hasSnapshot -> TerminalWaiting(
-                        message = preparingMessage(status == SessionStatus.Reconnecting, stripMode, activeTab, routeTab),
+                        message = preparingMessage(
+                            status == SessionStatus.Reconnecting,
+                            stripMode,
+                            activeTab,
+                            routeTab,
+                        ),
                         centered = true,
                         onCancel = vm::cancelConnect.takeIf { status == SessionStatus.Reconnecting },
                     )
+
                     else -> null
                 },
                 host = TerminalSessionHost(
@@ -253,6 +260,7 @@ private fun TerminalRouteEffects(
                     onCancel = currentOnBack,
                 )
             }
+
             routeHostId != null -> {
                 // The host's current tab shows until the new one opens.
                 val hasTab = vm.selectTabForHost(routeHostId) != null
@@ -299,7 +307,12 @@ private fun TerminalSwitcherEffects(
 
 /** Toasts a connection that just failed, a multiplexer check that failed, and the repository's [notices]. */
 @Composable
-private fun TerminalNoticeEffects(status: SessionStatus, error: UiText?, preflightError: UiText?, notices: Flow<UiText>) {
+private fun TerminalNoticeEffects(
+    status: SessionStatus,
+    error: UiText?,
+    preflightError: UiText?,
+    notices: Flow<UiText>,
+) {
     val context = LocalContext.current
     val resources = LocalResources.current
     var lastStatus by remember { mutableStateOf<SessionStatus?>(null) }

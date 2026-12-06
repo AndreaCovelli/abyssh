@@ -222,20 +222,25 @@ internal class TerminalInputController(
         }
         val reachedTerminalAsTyped = when {
             text.isEmpty() -> true
+
             abysshKeys.handleText(text) -> false
+
             tmuxPrefix.handleText(text, modifierState.terminalMods()) -> {
                 spendModifiers()
                 false
             }
+
             isCopyShortcut(text, modifierState, hasSelectedText) -> {
                 spendModifiers()
                 copySelection()
                 false
             }
+
             isPasteShortcut(text, modifierState, ctrlVPastes) -> {
                 pasteClipboard(applyModifiers = false)
                 false
             }
+
             else -> {
                 clearSelection()
                 // A modifier held for one key applies to the first character of a word the keyboard commits.
@@ -263,7 +268,9 @@ internal class TerminalInputController(
         val switcherTabs = if (overlay.isSwitcherOpen) overlay.switcherTabs(allTabs, routeTabs) else null
         if (handleAbysshShortcutKey(key, codepoint, action, charCode)) return
         val allMods = mods or modifierState.terminalMods()
-        if (switcherTabs.isNullOrEmpty() && key !in MODIFIER_KEYS && tmuxPrefix.handleKey(codepoint, allMods, action, charCode)) {
+        if (switcherTabs.isNullOrEmpty() && key !in MODIFIER_KEYS &&
+            tmuxPrefix.handleKey(codepoint, allMods, action, charCode)
+        ) {
             spendModifiers()
             heldShortcutKey = key
             return
@@ -323,14 +330,19 @@ internal class TerminalInputController(
         val viewKey = terminalViewKey(key, mods, alternateScreen)
         when {
             viewKey != null -> if (action != GhosttyKeyAction.Release) onViewKey(viewKey)
+
             isSearchShortcut(key, mods) -> if (press) vm.search.open()
+
             promptJump != 0 -> if (action != GhosttyKeyAction.Release) input.scrollToPrompt(promptJump)
+
             isCopyShortcut(key, mods, hasSelectedText || (!press && copyShortcutHeld)) -> {
                 copyShortcutHeld = action != GhosttyKeyAction.Release
                 if (press) copySelection()
             }
+
             // Swallow repeat and release too, so the shell never sees half of the shortcut.
             isPasteShortcut(key, mods, ctrlVPastes) -> if (press) pasteClipboard(applyModifiers = false)
+
             else -> {
                 // Typing dismisses the selection, as in desktop terminals.
                 if (press) clearSelection()

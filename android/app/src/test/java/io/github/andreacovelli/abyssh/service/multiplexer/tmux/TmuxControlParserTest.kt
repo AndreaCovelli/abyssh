@@ -51,7 +51,12 @@ class TmuxControlParserTest {
         val whole = parse(attach)
         val split = parse(*attach.map { it.toString() }.toTypedArray())
 
-        assertEquals(whole.filterNot { it is TmuxControlEvent.Output }, split.filterNot { it is TmuxControlEvent.Output })
+        assertEquals(
+            whole.filterNot {
+                it is TmuxControlEvent.Output
+            },
+            split.filterNot { it is TmuxControlEvent.Output },
+        )
         assertArrayEquals(
             (whole[4] as TmuxControlEvent.Output).data,
             (split[4] as TmuxControlEvent.Output).data,

@@ -150,7 +150,15 @@ internal class ShapedRun(
             if (fonts.isNotEmpty()) fontEnds += count
             return ShapedRun(
                 glyphIds = IntArray(count) { glyphs.getGlyphId(it) },
-                positions = FloatArray(count * 2) { if (it % 2 == 0) glyphs.getGlyphX(it / 2) else glyphs.getGlyphY(it / 2) },
+                positions = FloatArray(count * 2) {
+                    if (it % 2 ==
+                        0
+                    ) {
+                        glyphs.getGlyphX(it / 2)
+                    } else {
+                        glyphs.getGlyphY(it / 2)
+                    }
+                },
                 fonts = fonts.toTypedArray(),
                 fontEnds = fontEnds.toIntArray(),
                 advance = glyphs.advance,

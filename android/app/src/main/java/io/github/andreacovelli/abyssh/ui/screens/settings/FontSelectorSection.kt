@@ -1,12 +1,5 @@
 package io.github.andreacovelli.abyssh.ui.screens.settings
 
-import androidx.compose.material3.Icon
-import androidx.compose.ui.res.painterResource
-import androidx.compose.foundation.layout.size
-import io.github.andreacovelli.abyssh.ui.components.AbyssSectionHeader
-import io.github.andreacovelli.abyssh.ui.components.AbyssExpandIcon
-import io.github.andreacovelli.abyssh.R
-import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -18,8 +11,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,19 +22,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
+import io.github.andreacovelli.abyssh.ui.components.AbyssExpandIcon
+import io.github.andreacovelli.abyssh.ui.components.AbyssSectionHeader
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssFontOption
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 
 @Composable
-internal fun FontSelectorSection(
-    currentFont: String,
-    onFontSelected: (String) -> Unit,
-) {
+internal fun FontSelectorSection(currentFont: String, onFontSelected: (String) -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val current = remember(currentFont) { AbyssFontOption.fromId(currentFont) }

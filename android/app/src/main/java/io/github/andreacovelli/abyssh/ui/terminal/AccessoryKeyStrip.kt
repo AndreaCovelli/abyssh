@@ -131,13 +131,7 @@ internal fun firstRowKeyCount(widths: List<Int?>, maxWidth: Int, spacing: Int): 
 }
 
 /** The sizes of a strip's keys along it, and [crossMin], the least a key takes across it. */
-private class StripDimens(
-    val padding: Dp,
-    val minSize: Dp,
-    val spacing: Dp,
-    val setApartGap: Dp,
-    val crossMin: Dp,
-) {
+private class StripDimens(val padding: Dp, val minSize: Dp, val spacing: Dp, val setApartGap: Dp, val crossMin: Dp) {
     fun metrics(density: Density): KeyMetrics = with(density) {
         KeyMetrics(padding.toPx(), minSize.toPx(), spacing.toPx(), setApartGap.toPx())
     }
@@ -149,12 +143,16 @@ private val KEY_HEIGHT = 30.dp
 private val KEY_WIDTH = 40.dp
 
 // A row's keys squeeze in width; their height is a minimum, so they grow with the system font size.
-private val ROW = StripDimens(padding = 10.dp, minSize = KEY_WIDTH, spacing = 6.dp, setApartGap = 8.dp, crossMin = KEY_HEIGHT)
-private val TIGHT_ROW = StripDimens(padding = 4.dp, minSize = 28.dp, spacing = 3.dp, setApartGap = 4.dp, crossMin = KEY_HEIGHT)
+private val ROW =
+    StripDimens(padding = 10.dp, minSize = KEY_WIDTH, spacing = 6.dp, setApartGap = 8.dp, crossMin = KEY_HEIGHT)
+private val TIGHT_ROW =
+    StripDimens(padding = 4.dp, minSize = 28.dp, spacing = 3.dp, setApartGap = 4.dp, crossMin = KEY_HEIGHT)
 
 // A column's keys squeeze in height, and are all as wide as the widest.
-private val COLUMN = StripDimens(padding = 3.dp, minSize = KEY_HEIGHT, spacing = 6.dp, setApartGap = 8.dp, crossMin = KEY_WIDTH)
-private val TIGHT_COLUMN = StripDimens(padding = 2.dp, minSize = 24.dp, spacing = 3.dp, setApartGap = 4.dp, crossMin = KEY_WIDTH)
+private val COLUMN =
+    StripDimens(padding = 3.dp, minSize = KEY_HEIGHT, spacing = 6.dp, setApartGap = 8.dp, crossMin = KEY_WIDTH)
+private val TIGHT_COLUMN =
+    StripDimens(padding = 2.dp, minSize = 24.dp, spacing = 3.dp, setApartGap = 4.dp, crossMin = KEY_WIDTH)
 
 private val ROW_KEY_PADDING = PaddingValues(vertical = 3.dp)
 private val COLUMN_KEY_PADDING = PaddingValues(horizontal = 6.dp)
@@ -249,7 +247,9 @@ private fun MeasureScope.measureStrip(
     val crossMin = dimens.crossMin.roundToPx()
     val columnWidth = max(crossMin, keys.flatten().maxOfOrNull { it.maxIntrinsicWidth(Constraints.Infinity) } ?: 0)
     val contents = keys.map { key ->
-        key.maxOfOrNull { if (vertical) it.maxIntrinsicHeight(columnWidth) else it.maxIntrinsicWidth(Constraints.Infinity) }
+        key.maxOfOrNull {
+            if (vertical) it.maxIntrinsicHeight(columnWidth) else it.maxIntrinsicWidth(Constraints.Infinity)
+        }
     }
     val tight = if (vertical) TIGHT_COLUMN else TIGHT_ROW
     val plan = planStrip(contents, setApart, available, singleLine, dimens.metrics(this), tight.metrics(this))

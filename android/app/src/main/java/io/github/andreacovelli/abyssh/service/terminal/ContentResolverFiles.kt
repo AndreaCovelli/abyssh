@@ -15,16 +15,15 @@ import java.io.InputStream
 /** A file picked on the phone: its display name and its size, 0 when the provider doesn't say. */
 internal data class OpenableMeta(val name: String?, val size: Long)
 
-internal fun ContentResolver.queryOpenable(uri: Uri): OpenableMeta =
-    query(uri, null, null, null, null)?.use { cursor ->
-        if (!cursor.moveToFirst()) return@use null
-        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-        OpenableMeta(
-            name = if (nameIndex >= 0) cursor.getString(nameIndex) else null,
-            size = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else 0L,
-        )
-    } ?: OpenableMeta(name = null, size = 0L)
+internal fun ContentResolver.queryOpenable(uri: Uri): OpenableMeta = query(uri, null, null, null, null)?.use { cursor ->
+    if (!cursor.moveToFirst()) return@use null
+    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+    OpenableMeta(
+        name = if (nameIndex >= 0) cursor.getString(nameIndex) else null,
+        size = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else 0L,
+    )
+} ?: OpenableMeta(name = null, size = 0L)
 
 /** Transfers' local files: `content:` URIs from the system pickers, and `file:` URIs in the app's cache. */
 internal class ContentResolverFiles(context: Context) : LocalFiles {
@@ -32,7 +31,9 @@ internal class ContentResolverFiles(context: Context) : LocalFiles {
 
     override fun openSource(uri: String): InputStream? = resolver.openInputStream(uri.toUri())
 
-    override fun sourceSize(uri: String): Long = runCatching { resolver.queryOpenable(uri.toUri()).size }.getOrDefault(0)
+    override fun sourceSize(uri: String): Long = runCatching {
+        resolver.queryOpenable(uri.toUri()).size
+    }.getOrDefault(0)
 
     override fun openSink(uri: String, offset: Long): LocalSink? {
         val parsed = uri.toUri()

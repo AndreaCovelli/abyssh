@@ -1,12 +1,5 @@
 package io.github.andreacovelli.abyssh.ui.screens.settings
 
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.ui.res.painterResource
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Spacer
-import io.github.andreacovelli.abyssh.R
-import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,37 +10,44 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextOverflow
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.ui.components.AbyssBottomSheet
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
-import io.github.andreacovelli.abyssh.ui.components.AbyssSheetHeader
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssCard
+import io.github.andreacovelli.abyssh.ui.components.AbyssSheetHeader
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
 import io.github.andreacovelli.abyssh.ui.components.SettingSwitchRow
@@ -65,12 +65,7 @@ import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 import kotlin.math.roundToInt
 
-private data class CustomKeyValueDraft(
-    val id: Long,
-    val key: String,
-    val value: String,
-    val shortcut: String? = null,
-)
+private data class CustomKeyValueDraft(val id: Long, val key: String, val value: String, val shortcut: String? = null)
 
 /**
  * The builtin command already bound to [shortcut] in [builtinShortcuts], or null. The
@@ -132,14 +127,22 @@ private class CustomActionForm {
         modifiers = if (modifier in modifiers) modifiers - modifier else modifiers + modifier
     }
 
-    fun shortcutTakenBy(builtinShortcuts: Map<String, String>): BuiltinCommand? = builtinUsing(shortcut, builtinShortcuts)
+    fun shortcutTakenBy(builtinShortcuts: Map<String, String>): BuiltinCommand? =
+        builtinUsing(shortcut, builtinShortcuts)
 
     /** The draft this form describes, or `null` while the key or the value is empty. */
     fun toDraft(id: Long): CustomKeyValueDraft? {
         val trimmedKey = key.trim()
         val encoded = encodeCustomActionValue(baseValue, modifiers)
         if (trimmedKey.isEmpty() || encoded.isEmpty()) return null
-        return CustomKeyValueDraft(id = id, key = trimmedKey, value = encoded, shortcut = shortcut.trim().ifEmpty { null })
+        return CustomKeyValueDraft(
+            id = id,
+            key = trimmedKey,
+            value = encoded,
+            shortcut = shortcut.trim().ifEmpty {
+                null
+            },
+        )
     }
 }
 
@@ -411,7 +414,11 @@ private fun CustomActionFormCard(
                     borderColor = colors.textMuted,
                     modifier = Modifier.weight(1f),
                 ) {
-                    AbyssText(stringResource(R.string.action_cancel), style = typography.label, color = colors.textMuted)
+                    AbyssText(
+                        stringResource(R.string.action_cancel),
+                        style = typography.label,
+                        color = colors.textMuted,
+                    )
                 }
             }
         }
@@ -559,15 +566,15 @@ private fun readableStoredActionPreview(stored: String): String {
 }
 
 private fun readablePreview(value: String): String = buildString {
-        value.forEach { ch ->
-            when (ch) {
-                '\u001b' -> append("Esc+")
-                '\n' -> append('⏎')
-                in '\u0000'..'\u001f' -> append("^${(ch.code + 64).toChar()}")
-                else -> append(ch)
-            }
+    value.forEach { ch ->
+        when (ch) {
+            '\u001b' -> append("Esc+")
+            '\n' -> append('⏎')
+            in '\u0000'..'\u001f' -> append("^${(ch.code + 64).toChar()}")
+            else -> append(ch)
         }
     }
+}
 
 /** A screen reader action that runs [action] and reports it handled. */
 internal fun accessibilityAction(label: String, action: () -> Unit) = CustomAccessibilityAction(label) {

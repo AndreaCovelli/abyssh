@@ -19,7 +19,12 @@ fun parseSearchMatches(raw: IntArray): List<SearchMatch> =
  * The parts of this match inside a viewport whose top row is [viewportTop], kept inside
  * [area] when the viewport shows several terminals and the match is in the one there.
  */
-fun SearchMatch.viewportSpans(viewportTop: Int, rows: Int, cols: Int, area: TerminalCellArea? = null): List<SearchSpan> {
+fun SearchMatch.viewportSpans(
+    viewportTop: Int,
+    rows: Int,
+    cols: Int,
+    area: TerminalCellArea? = null,
+): List<SearchSpan> {
     val bounds = area ?: TerminalCellArea(0, 0, cols, rows)
     val leftCol = bounds.col.coerceAtLeast(0)
     val rightCol = minOf(bounds.col + bounds.cols, cols) - 1
@@ -51,22 +56,23 @@ data class TerminalSearchState(
     val matchNumber: Int get() = if (current in matches.indices) matches.size - current else 0
 
     /** The next match up, toward older output. Wraps to the newest. */
-    fun older(): TerminalSearchState =
-        if (matches.isEmpty()) this else copy(current = (current + 1).mod(matches.size))
+    fun older(): TerminalSearchState = if (matches.isEmpty()) this else copy(current = (current + 1).mod(matches.size))
 
     /** The next match down, toward newer output. Wraps to the oldest. */
-    fun newer(): TerminalSearchState =
-        if (matches.isEmpty()) this else copy(current = (current - 1).mod(matches.size))
+    fun newer(): TerminalSearchState = if (matches.isEmpty()) this else copy(current = (current - 1).mod(matches.size))
 
     /** New results for the same query: stay on the current match when it's still there. */
     fun withMatches(found: List<SearchMatch>): TerminalSearchState {
         val kept = currentMatch?.let(found::indexOf) ?: -1
-        return copy(matches = found, current = if (kept >= 0) {
-            kept
-        } else if (found.isEmpty()) {
-            -1
-        } else {
-            0
-        })
+        return copy(
+            matches = found,
+            current = if (kept >= 0) {
+                kept
+            } else if (found.isEmpty()) {
+                -1
+            } else {
+                0
+            },
+        )
     }
 }

@@ -1,19 +1,12 @@
 package io.github.andreacovelli.abyssh.ui.screens.addserver
 
-import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
-
-
-
-import io.github.andreacovelli.abyssh.model.UiText
-
-import io.github.andreacovelli.abyssh.R
-
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.data.db.SavedSecrets
 import io.github.andreacovelli.abyssh.data.repository.HostRepository
@@ -21,12 +14,14 @@ import io.github.andreacovelli.abyssh.data.repository.KeyGenerationResult
 import io.github.andreacovelli.abyssh.data.repository.SshKeyRepository
 import io.github.andreacovelli.abyssh.model.AuthMethod
 import io.github.andreacovelli.abyssh.model.DEFAULT_KEEPALIVE_INTERVAL_SECONDS
-import io.github.andreacovelli.abyssh.model.MAX_KEEPALIVE_INTERVAL_SECONDS
 import io.github.andreacovelli.abyssh.model.HostProfile
+import io.github.andreacovelli.abyssh.model.MAX_KEEPALIVE_INTERVAL_SECONDS
 import io.github.andreacovelli.abyssh.model.MultiplexerType
 import io.github.andreacovelli.abyssh.model.QuickConnectTarget
 import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.model.Transport
+import io.github.andreacovelli.abyssh.model.UiText
+import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyStore
 import io.github.andreacovelli.abyssh.service.terminal.HostKeyPrompt
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
@@ -58,10 +53,9 @@ class AddServerViewModel(
             hostId: Long?,
             copy: Boolean = false,
             prefill: QuickConnectTarget? = null,
-        ): ViewModelProvider.Factory =
-            viewModelFactory {
-                initializer { AddServerViewModel(application, hostId, copy, prefill) }
-            }
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer { AddServerViewModel(application, hostId, copy, prefill) }
+        }
     }
 
     val isCopy: Boolean get() = copy
@@ -76,7 +70,7 @@ class AddServerViewModel(
             application.applicationContext.getSharedPreferences(
                 HostKeyStore.PREFS_NAME,
                 Application.MODE_PRIVATE,
-            )
+            ),
         )
 
     private val _form = MutableStateFlow(prefill?.let(AddServerForm::from) ?: AddServerForm())
@@ -110,7 +104,14 @@ class AddServerViewModel(
                 _form.value =
                     AddServerForm(
                         id = if (copy) null else profile.id,
-                        name = if (copy) application.getString(R.string.add_server_copy_name, profile.name) else profile.name,
+                        name = if (copy) {
+                            application.getString(
+                                R.string.add_server_copy_name,
+                                profile.name,
+                            )
+                        } else {
+                            profile.name
+                        },
                         host = profile.host,
                         port = profile.port.toString(),
                         username = profile.username,
@@ -201,6 +202,7 @@ class AddServerViewModel(
                             publicKeyOpenSsh = result.key.publicKeyOpenSsh,
                         )
                 }
+
                 KeyGenerationResult.Failed -> _errorMessage.emit(UiText.Resource(R.string.keys_generate_failed))
             }
         }
@@ -301,7 +303,13 @@ class AddServerViewModel(
             }
             generatedKey.keepIfUsed(profile.keyId)
             val saved = profile.copy(id = savedId ?: profile.id)
-            val stale = if (current.id != null) sessionRepository.applyToOpenTabs(profile, sshKeyRepository) else emptyList()
+            val stale = if (current.id !=
+                null
+            ) {
+                sessionRepository.applyToOpenTabs(profile, sshKeyRepository)
+            } else {
+                emptyList()
+            }
             if (stale.isEmpty()) {
                 onComplete(saved)
             } else {
@@ -330,7 +338,10 @@ class AddServerViewModel(
 }
 
 /** Gives this host's open tabs the saved [profile], and returns those that must reconnect to use it. */
-private suspend fun TerminalSessionRepository.applyToOpenTabs(profile: HostProfile, keys: SshKeyRepository): List<TabSession> {
+private suspend fun TerminalSessionRepository.applyToOpenTabs(
+    profile: HostProfile,
+    keys: SshKeyRepository,
+): List<TabSession> {
     if (tabsForHost(profile.id).isEmpty()) return emptyList()
     val key = profile.keyId?.let { keys.getById(it) }
     val spec = TabSpec.fromHostProfile(
@@ -367,8 +378,12 @@ data class AddServerForm(
 ) {
     companion object {
         /** A new server for a quick connect address, named after its host. */
-        fun from(target: QuickConnectTarget): AddServerForm =
-            AddServerForm(name = target.host, host = target.host, port = target.port.toString(), username = target.username)
+        fun from(target: QuickConnectTarget): AddServerForm = AddServerForm(
+            name = target.host,
+            host = target.host,
+            port = target.port.toString(),
+            username = target.username,
+        )
     }
 }
 
@@ -426,7 +441,9 @@ fun AddServerForm.canSave(): Boolean {
     if (name.isBlank() || host.isBlank() || username.isBlank() || portNumber == null) return false
     return when (authMethod) {
         AuthMethod.Key,
-        AuthMethod.KeyWithPassphrase -> keyId != null && privateKeyPem.isNotBlank()
+        AuthMethod.KeyWithPassphrase,
+        -> keyId != null && privateKeyPem.isNotBlank()
+
         else -> true
     }
 }

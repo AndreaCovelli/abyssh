@@ -37,7 +37,8 @@ class TerminalFrameTest {
 
     @Test
     fun `inverse cells swap colors unless selected`() {
-        val flags = byteArrayOf(TerminalSnapshot.CELL_FLAG_INVERSE.toByte(), TerminalSnapshot.CELL_FLAG_INVERSE.toByte())
+        val flags =
+            byteArrayOf(TerminalSnapshot.CELL_FLAG_INVERSE.toByte(), TerminalSnapshot.CELL_FLAG_INVERSE.toByte())
         val row = row("ab", flags = flags, selection = 1..1, colors = colors.copy(selectionForeground = selFg))
 
         assertEquals(fg, row.backgroundAt(0))
@@ -71,7 +72,12 @@ class TerminalFrameTest {
     fun `underlines don't split a text run`() {
         val underline = TerminalSnapshot.UNDERLINE_CURLY.toByte()
 
-        assertEquals(4, row("abcd", decorations = byteArrayOf(0, underline, underline, 0)).textRunEnd(0) { PAINT_PRIMARY })
+        assertEquals(
+            4,
+            row("abcd", decorations = byteArrayOf(0, underline, underline, 0)).textRunEnd(0) {
+                PAINT_PRIMARY
+            },
+        )
     }
 
     @Test

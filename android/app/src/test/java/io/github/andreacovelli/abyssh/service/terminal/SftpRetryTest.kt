@@ -53,7 +53,14 @@ class SftpRetryTest {
 
     @Test
     fun `a failure on a working connection is reported after the drop check`() = runTest {
-        val result = async { runCatching { runWhenConnected(state) { calls++; error("stalled") } } }
+        val result = async {
+            runCatching {
+                runWhenConnected(state) {
+                    calls++
+                    error("stalled")
+                }
+            }
+        }
         runCurrent()
         assertFalse(result.isCompleted)
 
@@ -66,7 +73,12 @@ class SftpRetryTest {
     @Test
     fun `a status from the server fails at once`() = runTest {
         val result = async {
-            runCatching { runWhenConnected(state) { calls++; throw SftpStatusException("permission denied") } }
+            runCatching {
+                runWhenConnected(state) {
+                    calls++
+                    throw SftpStatusException("permission denied")
+                }
+            }
         }
         runCurrent()
 

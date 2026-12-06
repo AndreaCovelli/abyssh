@@ -31,11 +31,7 @@ internal fun snapshotIntervalMs(refreshRateHz: Float): Long {
  * following its refresh rate as it changes, and [DEFAULT_SNAPSHOT_INTERVAL_MS] otherwise.
  * It listens to the display only while enabled. Read [ms] from any thread.
  */
-internal class DisplayFrameInterval(
-    context: Context,
-    enabled: StateFlow<Boolean>,
-    scope: CoroutineScope,
-) {
+internal class DisplayFrameInterval(context: Context, enabled: StateFlow<Boolean>, scope: CoroutineScope) {
     private val displayManager = context.getSystemService(DisplayManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var listening = false

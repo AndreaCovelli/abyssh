@@ -209,7 +209,10 @@ internal class TransferCopy(
         if (offset > 0) {
             // The source ended before the bytes already sent, so it changed. Next time starts over.
             update { it.copy(doneBytes = 0) }
-            throw UiTextException(UiText.Resource(R.string.files_upload_incomplete), "Source is shorter than the partial file")
+            throw UiTextException(
+                UiText.Resource(R.string.files_upload_incomplete),
+                "Source is shorter than the partial file",
+            )
         }
         if (partial != null) remote.delete(temp, isDirectory = false)
         update { it.copy(started = true) }

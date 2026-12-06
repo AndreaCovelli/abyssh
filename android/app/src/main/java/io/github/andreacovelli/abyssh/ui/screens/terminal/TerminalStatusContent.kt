@@ -1,9 +1,5 @@
 package io.github.andreacovelli.abyssh.ui.screens.terminal
 
-import io.github.andreacovelli.abyssh.ui.components.asString
-
-import io.github.andreacovelli.abyssh.model.UiText
-
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -14,16 +10,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andreacovelli.abyssh.R
+import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
+import io.github.andreacovelli.abyssh.ui.components.asString
 import io.github.andreacovelli.abyssh.ui.screens.files.ConnectionTab
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
@@ -89,9 +87,16 @@ internal fun TerminalDisconnectedContent(
                 onEndSession = onEndSession,
                 // A tmux tab attaches to its tmux session again, which may still be running.
                 reconnectLabel = stringResource(
-                    if (activeTab?.spec?.usesTmuxControlMode == true) R.string.action_reattach else R.string.action_retry,
+                    if (activeTab?.spec?.usesTmuxControlMode ==
+                        true
+                    ) {
+                        R.string.action_reattach
+                    } else {
+                        R.string.action_retry
+                    },
                 ),
             )
+
             showNoSessions -> TerminalNoSessions(onNewConnection, Modifier.align(Alignment.Center))
         }
     }
@@ -133,7 +138,11 @@ private fun CancelConnectButton(onCancel: () -> Unit) {
         variant = AbyssButtonVariant.Ghost,
         borderColor = colors.textMuted,
     ) {
-        AbyssText(stringResource(R.string.action_cancel), style = AbyssTypography.current.label, color = colors.textMuted)
+        AbyssText(
+            stringResource(R.string.action_cancel),
+            style = AbyssTypography.current.label,
+            color = colors.textMuted,
+        )
     }
 }
 

@@ -12,15 +12,15 @@ import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.data.repository.SshKeyRepository
 import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.Transport
+import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.service.terminal.HostKeyPrompt
 import io.github.andreacovelli.abyssh.service.terminal.SessionState
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
 import io.github.andreacovelli.abyssh.service.terminal.TabSpec
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
 import io.github.andreacovelli.abyssh.service.terminal.TmuxWindowAction
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.SharedFlow
-import io.github.andreacovelli.abyssh.model.UiText
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -81,10 +81,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     /** Whether opening the local shell asks the user to verify first. */
     val localShellRequiresVerification: Boolean get() = settingsRepository.requireAuthOnConnect.value
 
-    data class PreparedTabOpen(
-        val spec: TabSpec,
-        val requiresVerification: Boolean,
-    )
+    data class PreparedTabOpen(val spec: TabSpec, val requiresVerification: Boolean)
 
     suspend fun prepareTabOpenForHost(hostId: Long): PreparedTabOpen? {
         val host = hostRepository.getById(hostId) ?: return null
@@ -153,9 +150,8 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     }
 
     companion object {
-        fun factory(application: Application): ViewModelProvider.Factory =
-            viewModelFactory {
-                initializer { TerminalViewModel(application) }
-            }
+        fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
+            initializer { TerminalViewModel(application) }
+        }
     }
 }

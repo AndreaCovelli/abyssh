@@ -123,7 +123,10 @@ class SshConfigParserTest {
     @Test
     fun `unsupported options are listed once by name`() {
         val config = SshConfigParser.parse("Host a\n  ProxyJump x\n  ForwardAgent yes\nHost b\n  proxyjump y")
-        assertEquals(listOf("ForwardAgent", "proxyjump").map(String::lowercase), config.ignoredOptions.map(String::lowercase))
+        assertEquals(
+            listOf("ForwardAgent", "proxyjump").map(String::lowercase),
+            config.ignoredOptions.map(String::lowercase),
+        )
     }
 
     @Test
@@ -154,7 +157,11 @@ class SshConfigParserTest {
     @Test
     fun `IdentityFile none means no key`() {
         assertFalse(SshConfigParser.parse("Host web\n  IdentityFile none").hosts.single().hasIdentityFile)
-        assertTrue(SshConfigParser.parse("Host web\n  IdentityFile none\n  IdentityFile ~/.ssh/a").hosts.single().hasIdentityFile)
+        assertTrue(
+            SshConfigParser.parse(
+                "Host web\n  IdentityFile none\n  IdentityFile ~/.ssh/a",
+            ).hosts.single().hasIdentityFile,
+        )
     }
 
     @Test

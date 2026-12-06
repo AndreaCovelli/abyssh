@@ -60,9 +60,11 @@ internal class EchoPredictor {
             index += Character.charCount(codepoint)
             when (val next = if (isPredictable(codepoint)) nextCell(screen) else Next.Unguessable) {
                 Next.Unguessable -> newEpoch()
+
                 // Earlier input moved the cursor in a way that can't be guessed, so this
                 // waits for its echo, and a later character starts from the real cursor.
                 Next.AfterUnguessable -> Unit
+
                 is Next.Cell -> {
                     pending.addLast(Guess(codepoint, next.col, next.screenRow, epoch, nowMs))
                     added = true
@@ -166,7 +168,8 @@ internal class EchoPredictor {
     }
 
     private fun recordLatency(sampleMs: Double) {
-        echoLatencyMs = if (echoLatencyMs < 0) sampleMs else echoLatencyMs + (sampleMs - echoLatencyMs) * LATENCY_SMOOTHING
+        echoLatencyMs =
+            if (echoLatencyMs < 0) sampleMs else echoLatencyMs + (sampleMs - echoLatencyMs) * LATENCY_SMOOTHING
     }
 
     /** Where the next character goes when no guess is pending, or null when this doesn't guess there. */

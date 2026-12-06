@@ -1,22 +1,15 @@
 package io.github.andreacovelli.abyssh.ui.screens.terminal
 
-import io.github.andreacovelli.abyssh.ui.components.AbyssStatusDot
-import androidx.compose.material3.MaterialTheme
-import io.github.andreacovelli.abyssh.R
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,12 +30,14 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,39 +46,40 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.service.terminal.SessionStatus
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
 import io.github.andreacovelli.abyssh.service.terminal.sessionLabel
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
+import io.github.andreacovelli.abyssh.ui.components.AbyssStatusDot
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.HoverEffect
 import io.github.andreacovelli.abyssh.ui.components.onMiddleClick
 import io.github.andreacovelli.abyssh.ui.components.revealItem
+import io.github.andreacovelli.abyssh.ui.terminal.AbysshKeyBindings
+import io.github.andreacovelli.abyssh.ui.terminal.shortcutChordKey
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColorPalette
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
-import io.github.andreacovelli.abyssh.ui.terminal.AbysshKeyBindings
-import io.github.andreacovelli.abyssh.ui.terminal.shortcutChordKey
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
-private data class TabRowState(
-    val status: SessionStatus,
-    val title: String?,
-    val pwd: String?,
-)
+private data class TabRowState(val status: SessionStatus, val title: String?, val pwd: String?)
 
 /**
  * Global expanded tab manager for strip mode.
@@ -353,7 +349,10 @@ private fun TabManagerRow(
         )
         TabManagerRowText(
             label = label,
-            endpoint = listOfNotNull(terminalTabEndpointLabel(tab), terminalTabMultiplexerLabel(tab)).joinToString("  ·  "),
+            endpoint = listOfNotNull(
+                terminalTabEndpointLabel(tab),
+                terminalTabMultiplexerLabel(tab),
+            ).joinToString("  ·  "),
             state = rowState,
             isActive = isActive,
             isFocused = isFocused,
@@ -420,12 +419,7 @@ private fun TabManagerRowText(
 }
 
 @Composable
-private fun TabManagerRowAction(
-    text: String,
-    contentDescription: String,
-    color: Color,
-    onClick: () -> Unit,
-) {
+private fun TabManagerRowAction(text: String, contentDescription: String, color: Color, onClick: () -> Unit) {
     AbyssButton(
         onClick = onClick,
         modifier = Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp),
@@ -482,7 +476,11 @@ private fun TabManagerEmptyState(onAddTab: () -> Unit) {
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp, minWidth = 48.dp),
                 variant = AbyssButtonVariant.Outlined,
             ) {
-                AbyssText(stringResource(R.string.terminal_new_connection), style = typography.label, color = colors.accent)
+                AbyssText(
+                    stringResource(R.string.terminal_new_connection),
+                    style = typography.label,
+                    color = colors.accent,
+                )
             }
         }
     }
@@ -493,8 +491,12 @@ private fun TabManagerEmptyState(onAddTab: () -> Unit) {
  */
 private fun statusDotColor(status: SessionStatus, colors: AbyssColorPalette): Color = when (status) {
     SessionStatus.Connected -> colors.success
+
     SessionStatus.Connecting,
-    SessionStatus.Reconnecting -> colors.accent
+    SessionStatus.Reconnecting,
+    -> colors.accent
+
     SessionStatus.Disconnected,
-    SessionStatus.Error -> colors.error
+    SessionStatus.Error,
+    -> colors.error
 }

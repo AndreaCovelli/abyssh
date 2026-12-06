@@ -4,9 +4,7 @@ import androidx.room.withTransaction
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.service.backup.AbysshBackupCodec
 
-class AbysshBackupRepository(
-    private val db: AppDatabase,
-) {
+class AbysshBackupRepository(private val db: AppDatabase) {
     /**
      * Throws [UnreadableSecretsException] rather than export saved secrets that can't
      * be opened, which would otherwise be written as empty.
@@ -26,16 +24,14 @@ class AbysshBackupRepository(
         return AbysshBackupCodec.encrypt(payload, passphrase)
     }
 
-    fun readEncryptedBackup(
-        bytes: ByteArray,
-        passphrase: CharArray,
-    ): BackupPayload = AbysshBackupCodec.decrypt(bytes, passphrase)
+    fun readEncryptedBackup(bytes: ByteArray, passphrase: CharArray): BackupPayload =
+        AbysshBackupCodec.decrypt(bytes, passphrase)
 
     suspend fun planImport(payload: BackupPayload): BackupImportPlan = AbysshBackupImportPlanner.planImport(
-            payload = payload,
-            existingKeys = db.sshKeyDao().getAll(),
-            existingHosts = db.hostProfileDao().getAll(),
-        )
+        payload = payload,
+        existingKeys = db.sshKeyDao().getAll(),
+        existingHosts = db.hostProfileDao().getAll(),
+    )
 
     suspend fun importPayload(payload: BackupPayload): BackupImportResult = db.withTransaction {
         applyImportPlan(planImport(payload))
@@ -73,7 +69,8 @@ class AbysshBackupRepository(
 }
 
 /** Saved keys and hosts whose secrets can't be opened, named so the user can fix them. */
-class UnreadableSecretsException(val keys: List<String>, val hosts: List<String>) : Exception("${keys.size} keys and ${hosts.size} hosts have secrets that can't be opened")
+class UnreadableSecretsException(val keys: List<String>, val hosts: List<String>) :
+    Exception("${keys.size} keys and ${hosts.size} hosts have secrets that can't be opened")
 
 data class BackupImportResult(
     val importedKeys: Int,

@@ -100,12 +100,11 @@ object AbysshBackupImportPlanner {
         }
     }
 
-    private fun SshKey.sameContentAs(backupKey: BackupSshKey): Boolean =
-        name == backupKey.name &&
-            algorithm == backupKey.algorithm &&
-            privateKeyPem == backupKey.privateKeyPem &&
-            publicKeyOpenSsh == backupKey.publicKeyOpenSsh &&
-            createdAtEpochMs == backupKey.createdAtEpochMs
+    private fun SshKey.sameContentAs(backupKey: BackupSshKey): Boolean = name == backupKey.name &&
+        algorithm == backupKey.algorithm &&
+        privateKeyPem == backupKey.privateKeyPem &&
+        publicKeyOpenSsh == backupKey.publicKeyOpenSsh &&
+        createdAtEpochMs == backupKey.createdAtEpochMs
 
     /**
      * Whether this host connects the way [backupHost] does, with its key at [localKeyId].
@@ -133,17 +132,9 @@ data class BackupImportPlan(
 sealed interface KeyImportAction {
     val exportedId: Long
 
-    data class Reuse(
-        override val exportedId: Long,
-        val localId: Long,
-        val name: String,
-    ) : KeyImportAction
+    data class Reuse(override val exportedId: Long, val localId: Long, val name: String) : KeyImportAction
 
-    data class Insert(
-        override val exportedId: Long,
-        val key: SshKey,
-        val renamed: Boolean,
-    ) : KeyImportAction
+    data class Insert(override val exportedId: Long, val key: SshKey, val renamed: Boolean) : KeyImportAction
 }
 
 data class HostImportAction(

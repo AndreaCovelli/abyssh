@@ -88,7 +88,14 @@ fun KeyboardAccessoryBar(
     val keyPadding = stripKeyPadding(vertical)
     // Shift lights up while Caps Lock is on, though it sends no Shift of its own.
     val shownModifiers =
-        if (capsLockOn) modifierState.copy(shift = true, locked = modifierState.locked + TerminalModifier.Shift) else modifierState
+        if (capsLockOn) {
+            modifierState.copy(
+                shift = true,
+                locked = modifierState.locked + TerminalModifier.Shift,
+            )
+        } else {
+            modifierState
+        }
     var expandedGroupId by remember { mutableStateOf<String?>(null) }
     val expandedGroup = entries.firstNotNullOfOrNull { entry ->
         (entry as? ResolvedAccessoryEntry.Group)?.group?.takeIf { it.id == expandedGroupId }
@@ -183,13 +190,15 @@ fun KeyboardAccessoryBar(
         }
     }
     // Left and right are sides of the screen, whichever way the text runs.
-    val stripAtRowStart = (position == AccessoryBarPosition.Left) == (LocalLayoutDirection.current == LayoutDirection.Ltr)
+    val stripAtRowStart =
+        (position == AccessoryBarPosition.Left) == (LocalLayoutDirection.current == LayoutDirection.Ltr)
     when {
         vertical -> Row(modifier = modifier) {
             if (stripAtRowStart) strip()
             popover()
             if (!stripAtRowStart) strip()
         }
+
         else -> Column(modifier = modifier) {
             if (position == AccessoryBarPosition.Top) strip()
             popover()
@@ -199,11 +208,7 @@ fun KeyboardAccessoryBar(
 }
 
 @Composable
-private fun GroupPopover(
-    group: AccessoryKeyGroup,
-    modifierState: ModifierState,
-    onAction: (AccessoryAction) -> Unit,
-) {
+private fun GroupPopover(group: AccessoryKeyGroup, modifierState: ModifierState, onAction: (AccessoryAction) -> Unit) {
     val colors = AbyssColors.current
     Row(
         modifier = Modifier
@@ -277,6 +282,7 @@ private fun AccessoryEntry(
                 buttonPadding = buttonPadding,
                 modifier = modifier,
             )
+
         is ResolvedAccessoryEntry.Group ->
             GroupButton(
                 group = entry.group,

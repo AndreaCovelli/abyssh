@@ -40,7 +40,10 @@ class SessionTimingTest {
         val server = FakeTab("server", TabSpec(host = "example.com", username = "me"))
         val localShell = UiText.Resource(R.string.session_notification_local_shell)
         val twoSessions = UiText.Plural(R.plurals.session_notification_sessions, 2)
-        assertEquals(UiText.Resource(R.string.session_notification_fallback), sessionNotificationLabel(emptyList(), null))
+        assertEquals(
+            UiText.Resource(R.string.session_notification_fallback),
+            sessionNotificationLabel(emptyList(), null),
+        )
         assertEquals(localShell, sessionNotificationLabel(listOf(shell), null))
         assertEquals(
             UiText.Resource(R.string.session_notification_count, twoSessions, UiText.Raw("me@example.com:22")),
@@ -60,7 +63,11 @@ class SessionTimingTest {
         val twoSessions = UiText.Plural(R.plurals.session_notification_sessions, 2)
         assertEquals(UiText.Raw("web  ·  me@example.com:22"), sessionNotificationLabel(listOf(first), first))
         assertEquals(
-            UiText.Resource(R.string.session_notification_count, twoSessions, UiText.Raw("web · 2  ·  me@example.com:22")),
+            UiText.Resource(
+                R.string.session_notification_count,
+                twoSessions,
+                UiText.Raw("web · 2  ·  me@example.com:22"),
+            ),
             sessionNotificationLabel(listOf(first, second), second),
         )
     }

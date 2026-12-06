@@ -41,10 +41,9 @@ abstract class SshKeyDao(private val db: AppDatabase) {
     abstract suspend fun deleteById(id: Long)
 
     /** The names of keys whose private key can't be opened. */
-    suspend fun unreadableNames(): List<String> =
-        getAllSealed()
-            .filter { db.secretBox.openOrNull(it.privateKeyPem, SecretBox.privateKey(it.id)) == null }
-            .map { it.name }
+    suspend fun unreadableNames(): List<String> = getAllSealed()
+        .filter { db.secretBox.openOrNull(it.privateKeyPem, SecretBox.privateKey(it.id)) == null }
+        .map { it.name }
 
     @Query("SELECT * FROM ssh_keys ORDER BY name")
     protected abstract fun observeAllSealed(): Flow<List<SshKey>>

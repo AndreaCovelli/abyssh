@@ -83,7 +83,8 @@ internal class TmuxWindowBindings(
     private val opening = mutableSetOf<Int>()
     private val requested = mutableSetOf<Int>()
 
-    private val captures = TmuxPaneCaptures(link, bindingOf = { paneId -> bindings.firstOrNull { it.shows(paneId) } }, onThread)
+    private val captures =
+        TmuxPaneCaptures(link, bindingOf = { paneId -> bindings.firstOrNull { it.shows(paneId) } }, onThread)
 
     // The view whose tab is the app's active one, if it belongs to this session.
     private var focused: TmuxPaneView? = null

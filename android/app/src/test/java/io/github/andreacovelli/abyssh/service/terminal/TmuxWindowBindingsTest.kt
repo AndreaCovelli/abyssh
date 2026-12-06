@@ -341,7 +341,9 @@ class TmuxWindowBindingsTest {
         val sent = mutableListOf<String>()
         private val waiting = mutableListOf<Pair<List<String>, (List<TmuxControlEvent.Reply>) -> Unit>>()
 
-        override fun send(command: String, onReply: (TmuxControlEvent.Reply) -> Unit) = sendAll(listOf(command)) { onReply(it.single()) }
+        override fun send(command: String, onReply: (TmuxControlEvent.Reply) -> Unit) = sendAll(listOf(command)) {
+            onReply(it.single())
+        }
 
         override fun sendAll(commands: List<String>, onReplies: (List<TmuxControlEvent.Reply>) -> Unit) {
             sent += commands

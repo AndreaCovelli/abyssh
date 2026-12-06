@@ -46,7 +46,10 @@ private data class BlinkKey(val cursorX: Int, val cursorY: Int, val cursorBlinks
  * Nothing blinks with Android's "Remove animations" on, or while the screen is stopped.
  */
 @Composable
-internal fun rememberTerminalBlinkPhase(snapshot: () -> TerminalSnapshot, cursorBlinkDefault: Boolean): TerminalBlinkPhase {
+internal fun rememberTerminalBlinkPhase(
+    snapshot: () -> TerminalSnapshot,
+    cursorBlinkDefault: Boolean,
+): TerminalBlinkPhase {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val phase = remember { TerminalBlinkPhase() }

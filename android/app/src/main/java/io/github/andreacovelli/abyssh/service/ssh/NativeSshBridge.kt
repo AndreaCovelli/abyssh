@@ -25,7 +25,13 @@ class NativeSshBridge {
      * the key types to ask for first, comma-separated, as [nativeGetHostKeyAlgorithm]
      * names them (`ED25519,RSA`); empty keeps the default order.
      */
-    external fun nativeConnect(handle: Long, host: String, port: Int, username: String, preferredHostKeyTypes: String): Boolean
+    external fun nativeConnect(
+        handle: Long,
+        host: String,
+        port: Int,
+        username: String,
+        preferredHostKeyTypes: String,
+    ): Boolean
 
     external fun nativeGetLastError(handle: Long): String?
 
@@ -74,13 +80,7 @@ class NativeSshBridge {
     external fun nativeRunSideCommand(handle: Long, command: String, timeoutMs: Int): ByteArray?
 
     /** Sends the PTY size: 1 once sent, 0 when the send buffer stays full, -1 on failure. */
-    external fun nativeResize(
-        handle: Long,
-        cols: Int,
-        rows: Int,
-        widthPx: Int,
-        heightPx: Int,
-    ): Int
+    external fun nativeResize(handle: Long, cols: Int, rows: Int, widthPx: Int, heightPx: Int): Int
 
     /** What stdout and stderr hold now, empty when nothing has arrived, or null when the read fails. */
     external fun nativeRead(handle: Long, maxBytes: Int): ByteArray?

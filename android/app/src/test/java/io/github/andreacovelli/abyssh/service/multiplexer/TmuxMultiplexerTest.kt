@@ -2,6 +2,7 @@ package io.github.andreacovelli.abyssh.service.multiplexer
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class TmuxMultiplexerTest {
@@ -19,13 +20,15 @@ class TmuxMultiplexerTest {
         )
     }
 
-    @Test(expected = IllegalArgumentException::class)
+    @Test
     fun launchRejectsUngeneratedUntrustedNames() {
-        TmuxMultiplexer.launchCommand(
-            sessionName = "work'space",
-            createIfMissing = true,
-            trustedRemoteName = false,
-        )
+        assertThrows(IllegalArgumentException::class.java) {
+            TmuxMultiplexer.launchCommand(
+                sessionName = "work'space",
+                createIfMissing = true,
+                trustedRemoteName = false,
+            )
+        }
     }
 
     @Test
@@ -68,7 +71,8 @@ class TmuxMultiplexerTest {
 
         assertEquals(
             "if [ -n \"\$TMUX\" ]; then tmux switch-client -t '=main tab; printf '\\''x'\\'''; " +
-                "elif tmux has-session -t '=main tab; printf '\\''x'\\''' 2>/dev/null; then exec tmux attach-session -t '=main tab; printf '\\''x'\\'''; " +
+                "elif tmux has-session -t '=main tab; printf '\\''x'\\''' 2>/dev/null; " +
+                "then exec tmux attach-session -t '=main tab; printf '\\''x'\\'''; " +
                 "else printf 'tmux session %s is no longer available\\n' 'main tab; printf '\\''x'\\'''; exec \"\${SHELL:-/bin/sh}\" -l; fi",
             command,
         )

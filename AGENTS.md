@@ -83,9 +83,6 @@ implements each one as
 
 - Unit tests live in `android/app/src/test/` and run on the JVM; Robolectric covers
   code that needs Android classes. Put new tests there unless they need a real device.
-- `ui/theme/ThemeScreenshotTest` renders components with Roborazzi into
-  `android/app/build/outputs/roborazzi/`. Pass `-Proborazzi.test.record=true` to write
-  the images; nothing compares them automatically.
 - Instrumented tests in `android/app/src/androidTest/` need a device to run. Say so
   when none was available. `mise run check` compiles them without one, so a changed
   signature can't leave them broken. Without a phone, run them on the Gradle-managed

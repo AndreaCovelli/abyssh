@@ -190,7 +190,9 @@ class SessionForegroundService : Service() {
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_LABEL, label)
                 .putExtra(EXTRA_ENDS_SEVERAL, endsSeveral)
-            return runCatching { context.startForegroundService(intent) }.onFailure { Log.e(TAG, "Session service start refused", it) }.isSuccess
+            return runCatching {
+                context.startForegroundService(intent)
+            }.onFailure { Log.e(TAG, "Session service start refused", it) }.isSuccess
         }
 
         fun stop(context: Context) {

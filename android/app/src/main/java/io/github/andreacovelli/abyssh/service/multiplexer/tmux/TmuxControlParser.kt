@@ -73,11 +73,14 @@ internal class TmuxControlParser {
             val byte = chunk[i].toInt()
             when {
                 byte == '\n'.code -> endLine(onEvent)
+
                 discardingLine -> Unit
+
                 line.size() >= TMUX_MAX_LINE_BYTES -> {
                     line.reset()
                     discardingLine = true
                 }
+
                 else -> line.write(byte)
             }
         }
@@ -146,33 +149,42 @@ internal class TmuxControlParser {
                 guardOf(text)?.let { block = OpenBlock(it) }
                 null
             }
+
             "%pause" -> args.getOrNull(1)?.let(::paneId)?.let(TmuxControlEvent::Pause)
+
             "%window-add", "%window-close", "%unlinked-window-close", "%window-pane-changed" ->
                 TmuxControlEvent.WindowsChanged
+
             "%window-renamed" -> {
                 // `%window-renamed @id name`; a name can hold spaces.
                 val windowId = args.getOrNull(1)?.let(::windowId) ?: return null
                 TmuxControlEvent.WindowRenamed(windowId, text.substringAfter(' ').substringAfter(' ', ""))
             }
+
             "%layout-change" -> {
                 val windowId = args.getOrNull(1)?.let(::windowId) ?: return null
                 // The visible layout, which shows a zoomed pane at its zoomed size.
                 val layout = args.getOrNull(3) ?: args.getOrNull(2) ?: return null
                 TmuxControlEvent.LayoutChanged(windowId, layout)
             }
+
             "%session-changed" -> {
                 val sessionId = args.getOrNull(1)?.removePrefix("$")?.toIntOrNull() ?: return null
                 TmuxControlEvent.SessionChanged(sessionId, text.substringAfter(' ').substringAfter(' ', ""))
             }
+
             "%session-renamed" -> {
                 // `%session-renamed $id name`; a name can hold spaces.
                 val sessionId = args.getOrNull(1)?.takeIf { it.startsWith("$") }?.removePrefix("$")?.toIntOrNull()
                     ?: return TmuxControlEvent.SessionsChanged
                 TmuxControlEvent.SessionRenamed(sessionId, text.substringAfter(' ').substringAfter(' ', ""))
             }
+
             "%sessions-changed", "%client-session-changed", "%client-detached" ->
                 TmuxControlEvent.SessionsChanged
+
             "%exit" -> TmuxControlEvent.Exit(text.substringAfter(' ', "").ifEmpty { null })
+
             else -> null
         }
     }
@@ -217,7 +229,9 @@ private fun stripDcsStart(bytes: ByteArray): ByteArray {
             val end = bytes.indexOf('p'.code.toByte())
             if (end < 0) ByteArray(0) else bytes.copyOfRange(end + 1, bytes.size)
         }
+
         BACKSLASH -> bytes.copyOfRange(2, bytes.size)
+
         else -> bytes
     }
 }

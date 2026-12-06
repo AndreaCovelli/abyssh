@@ -1,13 +1,11 @@
 package io.github.andreacovelli.abyssh.service.ssh
 
 import android.content.SharedPreferences
-import androidx.core.content.edit
 import android.util.Base64
+import androidx.core.content.edit
 import java.security.MessageDigest
 
-class HostKeyStore(
-    private val prefs: SharedPreferences,
-) {
+class HostKeyStore(private val prefs: SharedPreferences) {
     companion object {
         const val PREFS_NAME = "host_keys"
     }
@@ -47,22 +45,16 @@ class HostKeyStore(
     }
 
     /** Every trusted key, sorted by host, port, and type. */
-    fun knownHostKeys(): List<KnownHostKey> =
-        prefs.all.entries
-            .mapNotNull { (key, value) -> knownHostKey(key, value as? String) }
-            .sortedWith(compareBy(KnownHostKey::host, KnownHostKey::port, KnownHostKey::algorithm))
+    fun knownHostKeys(): List<KnownHostKey> = prefs.all.entries
+        .mapNotNull { (key, value) -> knownHostKey(key, value as? String) }
+        .sortedWith(compareBy(KnownHostKey::host, KnownHostKey::port, KnownHostKey::algorithm))
 
     /** Stops trusting the key, so the next connection asks about the host as a new one. */
     fun forget(host: String, port: Int, algorithm: String) {
         prefs.edit { remove(key(host, port, algorithm)) }
     }
 
-    fun check(
-        host: String,
-        port: Int,
-        algorithm: String,
-        keyBytes: ByteArray,
-    ): HostKeyCheck {
+    fun check(host: String, port: Int, algorithm: String, keyBytes: ByteArray): HostKeyCheck {
         // A key of another type counts as a changed key, not a new host: a server that
         // suddenly offers only a different type is what an impostor without the trusted
         // key would do.
@@ -71,7 +63,9 @@ class HostKeyStore(
         val existing = existingAlgorithm?.let { loadKey(host, port, it) }
         return when {
             existing == null -> HostKeyCheck.Unknown(fingerprint = fingerprintSha256(keyBytes))
+
             existing.contentEquals(keyBytes) -> HostKeyCheck.Match
+
             else ->
                 HostKeyCheck.Changed(
                     previousFingerprint = fingerprintSha256(existing),
@@ -81,8 +75,7 @@ class HostKeyStore(
         }
     }
 
-    private fun key(host: String, port: Int, algorithm: String): String =
-        "$host:$port:$algorithm"
+    private fun key(host: String, port: Int, algorithm: String): String = "$host:$port:$algorithm"
 
     // The host can hold colons itself, as IPv6 addresses do, so split from the end.
     private fun knownHostKey(key: String, encoded: String?): KnownHostKey? {
@@ -108,19 +101,11 @@ class HostKeyStore(
 }
 
 /** A host key the user has trusted. */
-data class KnownHostKey(
-    val host: String,
-    val port: Int,
-    val algorithm: String,
-    val fingerprint: String,
-)
+data class KnownHostKey(val host: String, val port: Int, val algorithm: String, val fingerprint: String)
 
 sealed interface HostKeyCheck {
     data object Match : HostKeyCheck
     data class Unknown(val fingerprint: String) : HostKeyCheck
-    data class Changed(
-        val previousFingerprint: String,
-        val fingerprint: String,
-        val previousAlgorithm: String,
-    ) : HostKeyCheck
+    data class Changed(val previousFingerprint: String, val fingerprint: String, val previousAlgorithm: String) :
+        HostKeyCheck
 }

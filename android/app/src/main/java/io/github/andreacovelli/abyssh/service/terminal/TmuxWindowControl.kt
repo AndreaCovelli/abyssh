@@ -22,7 +22,8 @@ internal class TmuxWindowControl(
     }
 
     /** Splits the active pane of [view]'s window, side by side when [sideBySide], else one above the other. */
-    fun splitPane(view: TmuxPaneView, sideBySide: Boolean) = onActivePane(view) { TmuxControlCommands.splitPane(it, sideBySide) }
+    fun splitPane(view: TmuxPaneView, sideBySide: Boolean) =
+        onActivePane(view) { TmuxControlCommands.splitPane(it, sideBySide) }
 
     /** Kills the active pane of [view]'s window, and the window with it when that was its only pane. */
     fun killPane(view: TmuxPaneView) = onActivePane(view, TmuxControlCommands::killPane)

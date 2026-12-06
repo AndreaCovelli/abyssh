@@ -16,15 +16,14 @@ internal object FontCmap {
     private val puaCoverageCache = HashMap<Int, IntArray>()
 
     /** Sorted Nerd Font private-use codepoints that the font resource maps itself. */
-    fun privateUseCoverage(context: Context, fontResId: Int): IntArray =
-        synchronized(puaCoverageCache) {
-            puaCoverageCache.getOrPut(fontResId) {
-                runCatching {
-                    val bytes = context.resources.openRawResource(fontResId).use { it.readBytes() }
-                    codepoints(bytes, ::isNerdFontPrivateUse)
-                }.getOrDefault(IntArray(0))
-            }
+    fun privateUseCoverage(context: Context, fontResId: Int): IntArray = synchronized(puaCoverageCache) {
+        puaCoverageCache.getOrPut(fontResId) {
+            runCatching {
+                val bytes = context.resources.openRawResource(fontResId).use { it.readBytes() }
+                codepoints(bytes, ::isNerdFontPrivateUse)
+            }.getOrDefault(IntArray(0))
         }
+    }
 
     /**
      * Returns the sorted codepoints accepted by [include] that the font maps to a
@@ -119,5 +118,5 @@ internal object FontCmap {
  * weather icons, file-type icons, etc.).
  */
 internal fun isNerdFontPrivateUse(cp: Int): Boolean = (cp in 0xE000..0xF8FF) ||
-        (cp in 0xF0000..0xFFFFD) ||
-        (cp in 0x100000..0x10FFFD)
+    (cp in 0xF0000..0xFFFFD) ||
+    (cp in 0x100000..0x10FFFD)

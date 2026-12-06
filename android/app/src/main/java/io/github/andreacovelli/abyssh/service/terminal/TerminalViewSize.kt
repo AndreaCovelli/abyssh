@@ -41,7 +41,15 @@ internal class TerminalViewSize(private val clock: () -> Long = SystemClock::ela
 
     /** Whether the keyboard was asked for and isn't up yet, so the view is about to shrink. */
     fun setKeyboardPending(pending: Boolean) {
-        view.update { if (it.keyboardPending == pending) it else it.copy(keyboardPending = pending, changedAtMs = clock()) }
+        view.update {
+            if (it.keyboardPending ==
+                pending
+            ) {
+                it
+            } else {
+                it.copy(keyboardPending = pending, changedAtMs = clock())
+            }
+        }
     }
 
     /**

@@ -95,7 +95,13 @@ internal class SshKeepalive(
     }
 
     private fun applyCurrent() {
-        val seconds = if (quiet && intervalSeconds > 0) maxOf(intervalSeconds, QUIET_KEEPALIVE_SECONDS) else intervalSeconds
+        val seconds = if (quiet &&
+            intervalSeconds > 0
+        ) {
+            maxOf(intervalSeconds, QUIET_KEEPALIVE_SECONDS)
+        } else {
+            intervalSeconds
+        }
         apply(seconds, maxMissed)
     }
 }

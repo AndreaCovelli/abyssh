@@ -6,7 +6,6 @@ import android.content.res.Resources
 import android.net.Uri
 import android.webkit.MimeTypeMap
 import android.widget.Toast
-import io.github.andreacovelli.abyssh.ui.security.rememberPickerLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,6 +47,7 @@ import io.github.andreacovelli.abyssh.ui.screens.files.FileBrowserScreen
 import io.github.andreacovelli.abyssh.ui.screens.files.FileEntryActions
 import io.github.andreacovelli.abyssh.ui.screens.files.FileEntryType
 import io.github.andreacovelli.abyssh.ui.screens.files.FileTransferActions
+import io.github.andreacovelli.abyssh.ui.security.rememberPickerLauncher
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 import java.io.File
@@ -131,7 +131,13 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
         scope.launch {
             suspendRunCatching { vm.files.targetMode(transfer.tabId, transfer.remotePath) }.fold(
                 onSuccess = { mode ->
-                    if (mode == null) queue.resume(transfer.id) else dialog = FilePaneDialog.ReplaceOnResume(transfer, mode)
+                    if (mode ==
+                        null
+                    ) {
+                        queue.resume(transfer.id)
+                    } else {
+                        dialog = FilePaneDialog.ReplaceOnResume(transfer, mode)
+                    }
                 },
                 onFailure = { error ->
                     context.toastFailure(resources, transfer.name, error)
@@ -171,7 +177,10 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
                         }
                     },
                     onFailure = { error ->
-                        context.toast(error.toUiText(UiText.Raw(error.javaClass.simpleName)).resolve(resources), Toast.LENGTH_LONG)
+                        context.toast(
+                            error.toUiText(UiText.Raw(error.javaClass.simpleName)).resolve(resources),
+                            Toast.LENGTH_LONG,
+                        )
                     },
                 )
             }
@@ -250,6 +259,7 @@ private fun FilePaneDialogs(
 ) {
     when (dialog) {
         null -> Unit
+
         is FilePaneDialog.Replace -> ReplaceRemoteFilesDialog(
             names = dialog.plan.filter { it.target.existingMode != null }.map { it.target.name },
             onConfirm = {
@@ -258,6 +268,7 @@ private fun FilePaneDialogs(
             },
             onDismiss = onDismiss,
         )
+
         is FilePaneDialog.ReplaceOnResume -> ReplaceRemoteFilesDialog(
             names = listOf(dialog.transfer.name),
             onConfirm = {
@@ -266,6 +277,7 @@ private fun FilePaneDialogs(
             },
             onDismiss = onDismiss,
         )
+
         is FilePaneDialog.Delete -> DeleteRemoteFileDialog(
             entry = dialog.entry,
             onConfirm = {
@@ -274,6 +286,7 @@ private fun FilePaneDialogs(
             },
             onDismiss = onDismiss,
         )
+
         is FilePaneDialog.NewFolder -> FileNameDialog(
             title = stringResource(R.string.files_new_folder),
             label = stringResource(R.string.files_folder_name),
@@ -285,6 +298,7 @@ private fun FilePaneDialogs(
             },
             onDismiss = onDismiss,
         )
+
         is FilePaneDialog.Rename -> FileNameDialog(
             title = stringResource(R.string.files_rename_title, dialog.entry.name),
             label = stringResource(R.string.files_new_name),
@@ -308,14 +322,22 @@ internal fun FileTransferNotices(vm: TerminalViewModel) {
         vm.files.queue.events.collect { event ->
             when (event) {
                 is TransferEvent.Uploaded -> Unit
+
                 is TransferEvent.UploadsFinished ->
                     context.toast(resources.getQuantityString(R.plurals.terminal_uploaded, event.count, event.count))
-                is TransferEvent.Downloaded -> context.toast(resources.getString(R.string.terminal_downloaded, event.name))
+
+                is TransferEvent.Downloaded -> context.toast(
+                    resources.getString(R.string.terminal_downloaded, event.name),
+                )
+
                 is TransferEvent.ReadyToOpen ->
                     runCatching {
                         val view = viewCachedFile(context, event.localUri)
-                        context.startActivity(Intent.createChooser(view, resources.getString(R.string.terminal_open_with)))
+                        context.startActivity(
+                            Intent.createChooser(view, resources.getString(R.string.terminal_open_with)),
+                        )
                     }.onFailure { error -> context.toastFailure(resources, event.name, error) }
+
                 is TransferEvent.Failed -> context.toast(
                     resources.getString(R.string.files_transfer_failed, event.name, event.error.resolve(resources)),
                     Toast.LENGTH_LONG,

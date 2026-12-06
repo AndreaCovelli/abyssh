@@ -6,15 +6,9 @@ import androidx.compose.runtime.setValue
 import io.github.andreacovelli.abyssh.model.UiText
 
 /** One entry in the shortcut menu: the key typed after the prefix and what it runs. */
-data class AbysshHint(
-    val key: Char,
-    val description: UiText,
-)
+data class AbysshHint(val key: Char, val description: UiText)
 
-class AbysshKeyBindings(
-    private val hints: List<AbysshHint>,
-    private val handlers: Map<Char, () -> Unit>,
-) {
+class AbysshKeyBindings(private val hints: List<AbysshHint>, private val handlers: Map<Char, () -> Unit>) {
     var isPrefixActive: Boolean by mutableStateOf(false)
         private set
 

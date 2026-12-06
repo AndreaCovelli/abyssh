@@ -70,9 +70,7 @@ data class SettingsUiState(
     val terminal: TerminalSettingsState = TerminalSettingsState(),
 )
 
-class SettingsViewModel(
-    private val settings: SettingsRepository,
-) : ViewModel() {
+class SettingsViewModel(private val settings: SettingsRepository) : ViewModel() {
     val theme = settings.theme
     val keyboard = settings.keyboard
     val text = settings.text
@@ -84,7 +82,10 @@ class SettingsViewModel(
         // current values rather than threading twenty typed arguments through combine.
         combine(
             listOf(
-                settings.theme.darkThemeName, settings.theme.lightThemeName, settings.theme.mode, settings.theme.pureBlack,
+                settings.theme.darkThemeName,
+                settings.theme.lightThemeName,
+                settings.theme.mode,
+                settings.theme.pureBlack,
                 settings.fontName,
                 settings.appLockEnabled, settings.requireAuthOnConnect, settings.terminalFontSize,
                 settings.terminalScrollbackMb,
@@ -168,9 +169,8 @@ class SettingsViewModel(
     fun setPauseHiddenOutput(enabled: Boolean) = settings.setPauseHiddenOutput(enabled)
 
     companion object {
-        fun factory(application: Application): ViewModelProvider.Factory =
-            viewModelFactory {
-                initializer { SettingsViewModel(SettingsRepository.getInstance(application)) }
-            }
+        fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
+            initializer { SettingsViewModel(SettingsRepository.getInstance(application)) }
+        }
     }
 }

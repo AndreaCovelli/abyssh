@@ -96,19 +96,17 @@ data class TerminalSelection(
         withEnd(clamp(cell, cols), updateAnchor = anchorIndex > focusIndex)
     }
 
-    fun withStart(newStartCell: Int, updateAnchor: Boolean): TerminalSelection =
-        if (updateAnchor) {
-            copy(anchorIndex = newStartCell)
-        } else {
-            copy(focusIndex = newStartCell)
-        }
+    fun withStart(newStartCell: Int, updateAnchor: Boolean): TerminalSelection = if (updateAnchor) {
+        copy(anchorIndex = newStartCell)
+    } else {
+        copy(focusIndex = newStartCell)
+    }
 
-    fun withEnd(newEndCell: Int, updateAnchor: Boolean): TerminalSelection =
-        if (updateAnchor) {
-            copy(anchorIndex = newEndCell)
-        } else {
-            copy(focusIndex = newEndCell)
-        }
+    fun withEnd(newEndCell: Int, updateAnchor: Boolean): TerminalSelection = if (updateAnchor) {
+        copy(anchorIndex = newEndCell)
+    } else {
+        copy(focusIndex = newEndCell)
+    }
 }
 
 data class TerminalSelectionState(
@@ -260,7 +258,11 @@ internal suspend fun readSelectionText(
 ): String? {
     val visibleRange = selection.normalized(snapshot.cellCount) ?: return null
     val columns = selection.columns(snapshot.cols)
-    if (reader == null || snapshot.cols <= 0) return extractSelectionText(snapshot, visibleRange, columns, selection.area)
+    if (reader == null ||
+        snapshot.cols <= 0
+    ) {
+        return extractSelectionText(snapshot, visibleRange, columns, selection.area)
+    }
     val screenOffset = snapshot.viewportScrollY * snapshot.cols
     // A rectangle's corners are its start and end cells, so the same two cells
     // describe either kind of selection to the terminal.
@@ -293,7 +295,13 @@ internal fun buildSelectionState(
     val endRow = visibleRange.last / cols
     val rowCols = selection.clipColumns(0 until cols)
     val boundsLeft = if (startRow == endRow || columns != null) startCol * cellWidth else rowCols.first * cellWidth
-    val boundsRight = if (startRow == endRow || columns != null) (endCol + 1) * cellWidth else (rowCols.last + 1) * cellWidth
+    val boundsRight = if (startRow == endRow ||
+        columns != null
+    ) {
+        (endCol + 1) * cellWidth
+    } else {
+        (rowCols.last + 1) * cellWidth
+    }
     val boundsTop = startRow * cellHeight
     val boundsBottom = (endRow + 1) * cellHeight
 

@@ -1,10 +1,6 @@
 package io.github.andreacovelli.abyssh.model
 
-enum class MultiplexerType(
-    val id: String,
-    val label: String,
-    val runtimeSupported: Boolean,
-) {
+enum class MultiplexerType(val id: String, val label: String, val runtimeSupported: Boolean) {
     Tmux("tmux", "tmux", true),
     Zellij("zellij", "zellij", false),
     Zmx("zmx", "zmx", true),

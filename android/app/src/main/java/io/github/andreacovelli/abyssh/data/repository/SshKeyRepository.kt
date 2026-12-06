@@ -78,14 +78,13 @@ class SshKeyRepository(
         }
     }
 
-    private fun normalizeAlgorithm(keytype: String): String =
-        when {
-            keytype == "ssh-ed25519" -> "Ed25519"
-            keytype == "ssh-rsa" -> "RSA"
-            keytype == "ssh-dss" -> "DSA"
-            keytype.startsWith("ecdsa-") -> "ECDSA"
-            else -> keytype
-        }
+    private fun normalizeAlgorithm(keytype: String): String = when {
+        keytype == "ssh-ed25519" -> "Ed25519"
+        keytype == "ssh-rsa" -> "RSA"
+        keytype == "ssh-dss" -> "DSA"
+        keytype.startsWith("ecdsa-") -> "ECDSA"
+        else -> keytype
+    }
 }
 
 enum class RenameResult {

@@ -24,9 +24,8 @@ class KnownHostsViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     companion object {
-        fun factory(application: Application): ViewModelProvider.Factory =
-            viewModelFactory {
-                initializer { KnownHostsViewModel(application) }
-            }
+        fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
+            initializer { KnownHostsViewModel(application) }
+        }
     }
 }

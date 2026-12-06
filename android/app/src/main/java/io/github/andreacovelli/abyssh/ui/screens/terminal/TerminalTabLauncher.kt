@@ -92,6 +92,7 @@ internal class TerminalTabLauncher(
                 vm.duplicateTab()
                 vm.files.selectPane(ConnectionTab.Terminal)
             }
+
             hostId != null -> openHost(hostId)
         }
     }
@@ -130,10 +131,13 @@ internal class TerminalTabLauncher(
     private fun launch(spec: TabSpec, newSession: Boolean) {
         when {
             !spec.usesRuntimeMultiplexer -> vm.openTab(spec)
+
             // A host that asks which session to use shows its sessions instead; cancelling
             // that keeps the tabs that are already open.
             newSession && spec.chooseSessionOnConnect -> vm.multiplexer.open(spec, leaveOnCancel = false)
+
             newSession -> vm.multiplexer.duplicate(spec)
+
             else -> vm.multiplexer.open(spec)
         }
     }

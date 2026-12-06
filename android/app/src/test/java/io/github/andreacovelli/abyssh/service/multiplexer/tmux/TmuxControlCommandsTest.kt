@@ -9,8 +9,14 @@ import org.junit.Test
 class TmuxControlCommandsTest {
     @Test
     fun attachQuotesTheSessionName() {
-        assertEquals("exec env TERM=xterm-ghostty tmux -CC new-session -A -s 'it'\\''s'", TmuxControlCommands.attach("it's", createIfMissing = true))
-        assertEquals("exec env TERM=xterm-ghostty tmux -CC attach-session -t '=work'", TmuxControlCommands.attach("work", createIfMissing = false))
+        assertEquals(
+            "exec env TERM=xterm-ghostty tmux -CC new-session -A -s 'it'\\''s'",
+            TmuxControlCommands.attach("it's", createIfMissing = true),
+        )
+        assertEquals(
+            "exec env TERM=xterm-ghostty tmux -CC attach-session -t '=work'",
+            TmuxControlCommands.attach("work", createIfMissing = false),
+        )
     }
 
     @Test
@@ -55,7 +61,14 @@ class TmuxControlCommandsTest {
 
         assertEquals(
             listOf(
-                TmuxWindow(4, true, 9, TmuxWindowLayout(81, 23, listOf(TmuxPaneRect(8, 0, 0, 40, 23), TmuxPaneRect(9, 41, 0, 40, 23))), 0, "my vim"),
+                TmuxWindow(
+                    4,
+                    true,
+                    9,
+                    TmuxWindowLayout(81, 23, listOf(TmuxPaneRect(8, 0, 0, 40, 23), TmuxPaneRect(9, 41, 0, 40, 23))),
+                    0,
+                    "my vim",
+                ),
             ),
             TmuxControlCommands.parseWindows(listOf("@4 0 1 %9 40 23 $layout my vim")),
         )
@@ -65,7 +78,14 @@ class TmuxControlCommandsTest {
     fun parsesWindowsAndNewWindowReplies() {
         assertEquals(
             listOf(
-                TmuxWindow(4, false, 9, TmuxWindowLayout(81, 23, listOf(TmuxPaneRect(8, 0, 0, 40, 23), TmuxPaneRect(9, 41, 0, 40, 23))), 0, "vim"),
+                TmuxWindow(
+                    4,
+                    false,
+                    9,
+                    TmuxWindowLayout(81, 23, listOf(TmuxPaneRect(8, 0, 0, 40, 23), TmuxPaneRect(9, 41, 0, 40, 23))),
+                    0,
+                    "vim",
+                ),
                 TmuxWindow(0, true, 0, TmuxWindowLayout.single(0, TmuxPaneSize(40, 6)), 1, ""),
                 TmuxWindow(3, false, 7, TmuxWindowLayout.single(7, TmuxPaneSize(80, 23)), 2, "build logs"),
             ),
@@ -84,7 +104,10 @@ class TmuxControlCommandsTest {
 
     @Test
     fun aWindowIsLabelledAsTmuxsStatusLineShowsIt() {
-        assertEquals("2:build logs", TmuxWindow(3, false, 7, TmuxWindowLayout.single(7, TmuxPaneSize(80, 23)), 2, "build logs").label)
+        assertEquals(
+            "2:build logs",
+            TmuxWindow(3, false, 7, TmuxWindowLayout.single(7, TmuxPaneSize(80, 23)), 2, "build logs").label,
+        )
     }
 
     @Test
@@ -102,7 +125,17 @@ class TmuxControlCommandsTest {
 
     @Test
     fun acceptsTmux32AndLaterAndUnnumberedBuilds() {
-        listOf("tmux 3.2", "tmux 3.2a", "tmux 3.7c", "tmux 4.0", "tmux next-3.4", "tmux master", "tmux openbsd-7.5", "", null)
+        listOf(
+            "tmux 3.2",
+            "tmux 3.2a",
+            "tmux 3.7c",
+            "tmux 4.0",
+            "tmux next-3.4",
+            "tmux master",
+            "tmux openbsd-7.5",
+            "",
+            null,
+        )
             .forEach { assertTrue("$it", TmuxControlCommands.supportsControlMode(it)) }
         listOf("tmux 3.1c", "tmux 2.9a", "tmux 1.8")
             .forEach { assertFalse(it, TmuxControlCommands.supportsControlMode(it)) }

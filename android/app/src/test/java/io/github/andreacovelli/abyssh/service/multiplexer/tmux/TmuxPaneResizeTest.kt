@@ -63,7 +63,11 @@ class TmuxPaneResizeTest {
         assertTrue(TmuxPaneResize.historyMatches(listOf("  one  ", "two\r"), historySize = 40) { local.takeLast(it) })
         assertFalse(TmuxPaneResize.historyMatches(listOf("two", "three"), historySize = 40) { local.takeLast(it) })
         // A shorter local history doesn't match.
-        assertFalse(TmuxPaneResize.historyMatches(listOf("a", "older", "one", "two"), historySize = 40) { local.takeLast(it) })
+        assertFalse(
+            TmuxPaneResize.historyMatches(listOf("a", "older", "one", "two"), historySize = 40) {
+                local.takeLast(it)
+            },
+        )
     }
 
     @Test

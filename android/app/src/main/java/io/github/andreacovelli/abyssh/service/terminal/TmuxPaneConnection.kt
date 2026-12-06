@@ -84,7 +84,13 @@ internal class TmuxPaneConnection(
             state.update { it.copy(sessionKey = sessionKey) }
             statusJob = scope.launch(dispatcher) {
                 control.status.collect { status ->
-                    state.update { it.copy(status = status.status, error = status.error, reconnectAttempt = status.reconnectAttempt) }
+                    state.update {
+                        it.copy(
+                            status = status.status,
+                            error = status.error,
+                            reconnectAttempt = status.reconnectAttempt,
+                        )
+                    }
                 }
             }
             control.attach(this@TmuxPaneConnection, windowId, shown)
@@ -178,7 +184,13 @@ internal class TmuxPaneConnection(
         } catch (e: Exception) {
             Log.e(TAG, "Pane update failed", e)
             state.update {
-                it.copy(status = SessionStatus.Error, error = UiText.Resource(R.string.error_native_terminal_backend, e.toUiText(UiText.Resource(R.string.error_unknown))))
+                it.copy(
+                    status = SessionStatus.Error,
+                    error = UiText.Resource(
+                        R.string.error_native_terminal_backend,
+                        e.toUiText(UiText.Resource(R.string.error_unknown)),
+                    ),
+                )
             }
         }
     }

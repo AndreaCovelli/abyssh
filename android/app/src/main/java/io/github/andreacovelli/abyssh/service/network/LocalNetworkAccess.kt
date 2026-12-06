@@ -35,7 +35,8 @@ class LocalNetworkAccess(context: Context) {
     private fun routedThroughVpn(address: InetAddress): Boolean {
         val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val network = connectivity.activeNetwork ?: return false
-        val isVpn = connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val isVpn =
+            connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
         if (!isVpn) return false
         val routes = connectivity.getLinkProperties(network)?.routes.orEmpty()
         return routes.any { !it.isDefaultRoute && it.matches(address) }

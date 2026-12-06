@@ -7,8 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class WordAtTest {
-    private fun row(text: String, flags: ByteArray = ByteArray(text.length)) =
-        textSnapshot(text, flags = flags)
+    private fun row(text: String, flags: ByteArray = ByteArray(text.length)) = textSnapshot(text, flags = flags)
 
     @Test
     fun `the default separators end a word at punctuation`() {

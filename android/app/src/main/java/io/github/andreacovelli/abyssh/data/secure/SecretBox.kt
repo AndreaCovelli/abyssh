@@ -43,13 +43,12 @@ class SecretBox(private val key: SecretKey) {
     fun open(sealed: String, slot: Slot): String = decrypt(sealed, PREFIX, slot.associatedData())
 
     /** Like [open], but a value that can't be opened reads as null instead of failing. */
-    fun openOrNull(sealed: String, slot: Slot): String? =
-        try {
-            open(sealed, slot)
-        } catch (e: GeneralSecurityException) {
-            Log.w(TAG, "a saved secret in ${slot.table}.${slot.column} can't be opened", e)
-            null
-        }
+    fun openOrNull(sealed: String, slot: Slot): String? = try {
+        open(sealed, slot)
+    } catch (e: GeneralSecurityException) {
+        Log.w(TAG, "a saved secret in ${slot.table}.${slot.column} can't be opened", e)
+        null
+    }
 
     /** Opens a `v1:` value, sealed before values were bound to their slot. */
     fun openLegacy(sealed: String): String = decrypt(sealed, LEGACY_PREFIX, aad = null)

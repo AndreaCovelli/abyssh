@@ -55,8 +55,13 @@ internal object TmuxJsonLayout {
         }
 
         /** A size or offset in cells, which tmux keeps within its largest window. */
-        private fun JsonObject.dimension(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..maxCells }
+        private fun JsonObject.dimension(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull?.takeIf {
+            it in
+                0..maxCells
+        }
 
-        private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf {
+            it.isString
+        }?.contentOrNull
     }
 }

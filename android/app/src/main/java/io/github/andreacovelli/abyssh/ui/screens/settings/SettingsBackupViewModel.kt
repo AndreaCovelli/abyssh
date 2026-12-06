@@ -1,9 +1,5 @@
 package io.github.andreacovelli.abyssh.ui.screens.settings
 
-import io.github.andreacovelli.abyssh.model.UiText
-
-import io.github.andreacovelli.abyssh.R
-
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
@@ -11,14 +7,16 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import io.github.andreacovelli.abyssh.R
+import io.github.andreacovelli.abyssh.data.backup.AbysshBackupRepository
 import io.github.andreacovelli.abyssh.data.backup.BackupFormatException
 import io.github.andreacovelli.abyssh.data.backup.BackupImportPlan
 import io.github.andreacovelli.abyssh.data.backup.BackupPayload
-import io.github.andreacovelli.abyssh.data.backup.AbysshBackupRepository
 import io.github.andreacovelli.abyssh.data.backup.InvalidBackupPassphraseException
 import io.github.andreacovelli.abyssh.data.backup.UnreadableSecretsException
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.model.SshKey
+import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.service.backup.AbysshBackupCodec
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
@@ -31,14 +29,11 @@ import kotlinx.coroutines.withContext
 
 internal const val BACKUP_MIN_PASSPHRASE_LENGTH = 12
 
-class SettingsBackupViewModel(
-    application: Application,
-) : AndroidViewModel(application) {
+class SettingsBackupViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
-        fun factory(application: Application): ViewModelProvider.Factory =
-            viewModelFactory {
-                initializer { SettingsBackupViewModel(application) }
-            }
+        fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
+            initializer { SettingsBackupViewModel(application) }
+        }
     }
 
     private val db = AppDatabase.getInstance(application)

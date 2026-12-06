@@ -54,7 +54,14 @@ class FileTransferQueue internal constructor(
     val events: SharedFlow<TransferEvent> = eventFlow.asSharedFlow()
 
     /** Uploads [localUri] to [remotePath]. [existingMode] is the mode of a file it may replace. */
-    fun enqueueUpload(tabId: String, remotePath: String, name: String, localUri: String, size: Long, existingMode: Int?) {
+    fun enqueueUpload(
+        tabId: String,
+        remotePath: String,
+        name: String,
+        localUri: String,
+        size: Long,
+        existingMode: Int?,
+    ) {
         enqueue(
             FileTransfer(
                 id = nextId.incrementAndGet(),
@@ -246,7 +253,9 @@ class FileTransferQueue internal constructor(
                 synchronized(lock) { uploadsFinished.merge(transfer.tabId, 1, Int::plus) }
                 eventFlow.tryEmit(TransferEvent.Uploaded(transfer.tabId))
             }
+
             TransferKind.Download -> eventFlow.tryEmit(TransferEvent.Downloaded(transfer.name))
+
             TransferKind.Open -> eventFlow.tryEmit(TransferEvent.ReadyToOpen(transfer.name, transfer.localUri))
         }
     }

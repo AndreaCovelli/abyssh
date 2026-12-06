@@ -263,10 +263,7 @@ class EmojiSnapshotRegressionTest {
         assertTrue(reconstructed.codePoints().noneMatch { cp -> cp in skinToneRange })
     }
 
-    private data class Cell(
-        val codepoint: Int,
-        val flags: Int,
-    )
+    private data class Cell(val codepoint: Int, val flags: Int)
 
     private fun snapshotOf(
         cols: Int,

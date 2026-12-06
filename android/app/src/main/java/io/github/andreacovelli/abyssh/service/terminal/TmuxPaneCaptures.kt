@@ -39,7 +39,11 @@ internal class TmuxPaneCaptures(
      */
     fun seed(paneId: Int) {
         capture(paneId, TmuxControlCommands.capturePane(paneId), full = true) { target, state, replies ->
-            target.view.showPane(paneId, state.size, TmuxPaneSeed.build(state, replies[1].lines, replies[2].lines, replies[3].lines))
+            target.view.showPane(
+                paneId,
+                state.size,
+                TmuxPaneSeed.build(state, replies[1].lines, replies[2].lines, replies[3].lines),
+            )
         }
     }
 

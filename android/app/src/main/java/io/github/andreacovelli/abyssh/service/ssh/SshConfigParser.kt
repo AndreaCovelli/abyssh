@@ -59,14 +59,20 @@ object SshConfigParser {
         val args = tokens.drop(1)
         when (keyword.lowercase()) {
             "host" -> startHostBlock(parse, args)
+
             "match" -> {
                 parse.skipped += "Match ${args.joinToString(" ")}"
                 parse.current = emptyList()
             }
+
             "include" -> parse.skipped += "Include ${args.joinToString(" ")}"
+
             "hostname" -> applyOption(parse, args) { value -> if (hostName == null) hostName = value }
+
             "user" -> applyOption(parse, args) { value -> if (user == null) user = value }
+
             "port" -> applyOption(parse, args, ::setPort)
+
             "identityfile" -> applyOption(parse, args) { value ->
                 if (!value.equals("none", ignoreCase = true)) {
                     identity = true
@@ -74,12 +80,15 @@ object SshConfigParser {
                     identity = false
                 }
             }
+
             else -> if (parse.current.isNotEmpty()) parse.ignored.putIfAbsent(keyword.lowercase(), keyword)
         }
     }
 
     private fun startHostBlock(parse: Parse, patterns: List<String>) {
-        val (concrete, wildcard) = patterns.partition { pattern -> pattern.none { it == '*' || it == '?' || it == '!' } }
+        val (concrete, wildcard) = patterns.partition { pattern ->
+            pattern.none { it == '*' || it == '?' || it == '!' }
+        }
         if (wildcard.isNotEmpty()) parse.skipped += "Host ${wildcard.joinToString(" ")}"
         parse.current = concrete.map { alias -> parse.builders.getOrPut(alias) { Builder(alias) } }
     }
@@ -121,9 +130,12 @@ object SshConfigParser {
             val char = line[index]
             when {
                 char.isWhitespace() -> index += 1
+
                 // Only the keyword can be followed by =, as in Port=22.
                 char == '=' && tokens.size == 1 -> index += 1
+
                 char == '#' -> return tokens
+
                 else -> index = readToken(line, index, tokens)
             }
         }

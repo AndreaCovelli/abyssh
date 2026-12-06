@@ -14,8 +14,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeDown
@@ -70,7 +70,10 @@ class TerminalCanvasGestureTest {
             TerminalCanvas(
                 snapshot = { snapshot },
                 modifier = Modifier.size(360.dp, 200.dp).testTag("canvas"),
-                onResize = { _, _, w, h, _, _ -> cellWidth = w; cellHeight = h },
+                onResize = { _, _, w, h, _, _ ->
+                    cellWidth = w
+                    cellHeight = h
+                },
                 onLinkTap = { _, _, url, noLink -> if (url == null) noLink() else linkTaps += url },
                 onPrimaryClick = { _, x, y -> clicks += Offset(x, y) },
                 onScroll = { delta, _, _, momentum -> if (momentum) momentumScrolls += delta else scrolls += delta },
@@ -214,8 +217,14 @@ class TerminalCanvasGestureTest {
                         snapshot = { snapshot },
                         modifier = Modifier.size(360.dp, 200.dp).testTag("canvas"),
                         fontSizeSp = fontSize,
-                        onResize = { _, _, w, h, _, _ -> cellWidth = w; cellHeight = h },
-                        onFontSizeChange = { fontSize = it; steps++ },
+                        onResize = { _, _, w, h, _, _ ->
+                            cellWidth = w
+                            cellHeight = h
+                        },
+                        onFontSizeChange = {
+                            fontSize = it
+                            steps++
+                        },
                     )
                     TerminalZoomIndicator(
                         text = stringResource(R.string.terminal_zoom_font_size, fontSize.roundToInt()),

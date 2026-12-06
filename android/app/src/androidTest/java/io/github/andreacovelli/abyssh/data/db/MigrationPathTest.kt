@@ -13,9 +13,9 @@ import io.github.andreacovelli.abyssh.model.MultiplexerType
 import io.github.andreacovelli.abyssh.model.Transport
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.After
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -55,7 +55,11 @@ class MigrationPathTest {
     fun aVersion11DatabaseKeepsItsHostsAndKeys() = runBlocking {
         helper.createDatabase(name, 11).use(::insertVersion11Rows)
 
-        val db = Room.databaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java, name)
+        val db = Room.databaseBuilder(
+            ApplicationProvider.getApplicationContext<Context>(),
+            AppDatabase::class.java,
+            name,
+        )
             .addMigrations(Migration14To15 { box })
             .allowMainThreadQueries()
             .build()

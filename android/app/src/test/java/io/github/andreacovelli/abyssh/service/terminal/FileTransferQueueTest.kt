@@ -34,7 +34,8 @@ class FileTransferQueueTest {
 
     private inner class Harness(scope: TestScope) {
         val events = mutableListOf<TransferEvent>()
-        val queue = FileTransferQueue(scope.backgroundScope, StandardTestDispatcher(scope.testScheduler), local) { remote }
+        val queue =
+            FileTransferQueue(scope.backgroundScope, StandardTestDispatcher(scope.testScheduler), local) { remote }
 
         init {
             scope.backgroundScope.launch(UnconfinedTestDispatcher(scope.testScheduler)) { queue.events.toList(events) }
@@ -236,7 +237,10 @@ class FileTransferQueueTest {
         runCurrent()
 
         assertEquals(listOf("a", "b", "c"), remote.renames.map { it.substringAfterLast('/') })
-        assertEquals(listOf(TransferEvent.UploadsFinished(TAB, 3)), h.events.filterIsInstance<TransferEvent.UploadsFinished>())
+        assertEquals(
+            listOf(TransferEvent.UploadsFinished(TAB, 3)),
+            h.events.filterIsInstance<TransferEvent.UploadsFinished>(),
+        )
     }
 
     @Test

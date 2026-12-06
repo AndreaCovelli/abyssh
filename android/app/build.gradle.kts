@@ -93,7 +93,6 @@ android {
                     abiFilters += filters
                 }
             }
-
     }
 
     // Release signing comes from the environment. KEYSTORE_PATH points at a keystore kept
@@ -135,7 +134,7 @@ android {
             signingConfig = if (releaseSigningConfigured) signingConfigs.getByName("release") else null
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
             )
             // The native library is built unstripped. AGP strips the packaged copy and
             // puts the symbols in the AAB and in native-debug-symbols.zip, which the
@@ -215,13 +214,6 @@ android {
                 test.systemProperty("robolectric.dependency.dir", robolectricRuntimeDir.get().asFile.absolutePath)
                 // Robolectric tests are slow to start; spread them over half the cores.
                 test.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
-                // Roborazzi gates PNG capture on this system property; the Gradle
-                // plugin usually wires it, but we pass it through manually so
-                // `-Proborazzi.test.record=true` works with plain test tasks.
-                test.systemProperty(
-                    "roborazzi.test.record",
-                    providers.gradleProperty("roborazzi.test.record").orElse("false").get(),
-                )
             }
         }
     }
@@ -278,8 +270,6 @@ dependencies {
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.robolectric)
     robolectricRuntime(libs.robolectric.android.all)
-    testImplementation(libs.roborazzi)
-    testImplementation(libs.roborazzi.compose)
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.junit)

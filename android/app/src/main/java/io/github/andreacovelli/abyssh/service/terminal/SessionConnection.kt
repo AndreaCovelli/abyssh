@@ -1,16 +1,15 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
-import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
-import io.github.andreacovelli.abyssh.service.network.NetworkWaiter
-
 import android.util.Log
 import io.github.andreacovelli.abyssh.R
+import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.model.UiTextException
 import io.github.andreacovelli.abyssh.model.toUiText
-import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxClientPane
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxClientPanes
+import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
+import io.github.andreacovelli.abyssh.service.network.NetworkWaiter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -31,19 +30,13 @@ private const val MAX_PTY_DRAINS = 8
 private const val TMUX_PANES_TIMEOUT_MS = 1_500
 
 /** How a read loop ended. */
-private class ReadOutcome(
-    val failed: Boolean = false,
-    val shellExited: Boolean = false,
-)
+private class ReadOutcome(val failed: Boolean = false, val shellExited: Boolean = false)
 
 /**
  * Opens a session's transport, runs its read loop, and reconnects when the link drops.
  * [connect] and [disconnect] may be called from any thread; every other call must run on
  * the session thread, [dispatcher].
  */
-// Connecting, reading, and resizing cross JNI and the network, which throw many
-// exception types; each failure becomes the session's error state.
-@Suppress("TooGenericExceptionCaught")
 internal class SessionConnection(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
@@ -77,7 +70,8 @@ internal class SessionConnection(
 
     override val activity: TabActivity get() = keepaliveProbe
 
-    private val resizer = SessionResize(scope, dispatcher, emulator, viewSize, transports::resize, ::flushPtyWrites, ::onResizeFailed)
+    private val resizer =
+        SessionResize(scope, dispatcher, emulator, viewSize, transports::resize, ::flushPtyWrites, ::onResizeFailed)
 
     override fun connect(spec: TabSpec, sessionKey: String) {
         // A Retry shouldn't queue behind an attempt that is still waiting on the network.
@@ -149,6 +143,8 @@ internal class SessionConnection(
         return output?.let(TmuxClientPanes::parse)
     }
 
+    // Writing PTY output crosses JNI and the network, which throw many exception types.
+    @Suppress("TooGenericExceptionCaught")
     override fun flushPtyWrites() {
         repeat(MAX_PTY_DRAINS) {
             val ptyWrites = emulator.drainPtyWrites()
@@ -158,7 +154,12 @@ internal class SessionConnection(
             } catch (e: Exception) {
                 Log.e(TAG, "flushPtyWrites failed: ${e.message}")
                 scope.launch(dispatcher) {
-                    state.update { it.copy(status = SessionStatus.Error, error = UiText.Resource(R.string.error_connection_lost, e.reason())) }
+                    state.update {
+                        it.copy(
+                            status = SessionStatus.Error,
+                            error = UiText.Resource(R.string.error_connection_lost, e.reason()),
+                        )
+                    }
                 }
                 return
             }
@@ -170,16 +171,23 @@ internal class SessionConnection(
         val remote = spec.transport != Transport.LocalShell
         return when {
             !bridge.isLoaded() -> UiText.Resource(R.string.error_native_terminal_unavailable, bridge.nativeStatus())
+
             transports.unavailableReason(spec.transport) != null -> transports.unavailableReason(spec.transport)
+
             remote && spec.username.isBlank() -> UiText.Resource(R.string.error_username_required)
+
             // Checked before the multiplexer probe, which already connects to the host.
             remote && localNetwork != null && scope.offSessionThread { localNetwork.blocks(spec.host) } ->
                 UiText.Resource(R.string.error_local_network_denied)
+
             else -> scope.offSessionThread { multiplexers.availability(spec) }.errorMessage(spec.multiplexer)
         }
     }
 
     /** Opens the session; returns why it failed, or null when it opened. */
+    // Connecting crosses JNI and the network, which throw many exception types; each failure
+    // becomes the session's error state.
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun openOrFailure(spec: TabSpec): UiText? = try {
         open(spec)
         null
@@ -216,6 +224,8 @@ internal class SessionConnection(
 
     // A multiplexer starts through openExecPty before this runs; later writes on that pty
     // follow the exec request, so the attached session reads the command.
+    // Writing the command crosses the SSH transport, which throws many exception types.
+    @Suppress("TooGenericExceptionCaught")
     private fun sendPostConnectCommand(command: String?) {
         val trimmed = command?.trim().orEmpty()
         if (trimmed.isEmpty()) return
@@ -242,12 +252,16 @@ internal class SessionConnection(
         readJob = null
     }
 
+    // Reading crosses JNI and the network, which throw many exception types; each failure
+    // goes to onReadLoopEnded.
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun read(transport: Transport): ReadOutcome = try {
         when (transport) {
             Transport.LocalShell -> {
                 transports.readLocalShell(::feed)
                 ReadOutcome(shellExited = currentCoroutineContext().isActive)
             }
+
             else -> ReadOutcome(
                 shellExited = transports.readSsh { chunk ->
                     keepaliveProbe.onOutput()
@@ -260,7 +274,12 @@ internal class SessionConnection(
     } catch (e: Exception) {
         Log.e(TAG, "Read loop failed", e)
         if (transport == Transport.LocalShell && !disconnectRequested) {
-            state.update { it.copy(status = SessionStatus.Error, error = UiText.Resource(R.string.error_local_shell_failed, e.reason())) }
+            state.update {
+                it.copy(
+                    status = SessionStatus.Error,
+                    error = UiText.Resource(R.string.error_local_shell_failed, e.reason()),
+                )
+            }
         }
         ReadOutcome(failed = true)
     }
@@ -275,6 +294,7 @@ internal class SessionConnection(
                     if (outcome.shellExited) onShellExited()
                 }
             }
+
             ReadLoopExitAction.AutomaticReconnect ->
                 scheduleReconnect(UiText.Resource(R.string.error_connection_interrupted))
         }
@@ -290,7 +310,9 @@ internal class SessionConnection(
             scheduleReconnect(UiText.Resource(R.string.error_connection_interrupted_reason, error.reason()))
             return
         }
-        state.update { it.copy(status = SessionStatus.Error, error = UiText.Resource(R.string.error_resize_failed, error.reason())) }
+        state.update {
+            it.copy(status = SessionStatus.Error, error = UiText.Resource(R.string.error_resize_failed, error.reason()))
+        }
     }
 
     private fun scheduleReconnect(reason: UiText) {
@@ -322,9 +344,14 @@ internal class SessionConnection(
     }
 
     /** One reconnect attempt; returns true when there is nothing left to try. */
+    // Reconnecting crosses JNI and the network, which throw many exception types; failures
+    // feed the retry loop or final error state.
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun reconnectOnce(spec: TabSpec, attempt: Int): Boolean {
         if (spec.transport != Transport.LocalShell && spec.username.isBlank()) {
-            state.update { it.copy(status = SessionStatus.Error, error = UiText.Resource(R.string.error_username_required)) }
+            state.update {
+                it.copy(status = SessionStatus.Error, error = UiText.Resource(R.string.error_username_required))
+            }
             return true
         }
         return try {
@@ -337,7 +364,12 @@ internal class SessionConnection(
             Log.e(TAG, "Reconnect attempt $attempt failed", e)
             val exhausted = attempts.exhausted
             if (exhausted) {
-                state.update { it.copy(status = SessionStatus.Error, error = UiText.Resource(R.string.error_reconnect_failed, e.reason())) }
+                state.update {
+                    it.copy(
+                        status = SessionStatus.Error,
+                        error = UiText.Resource(R.string.error_reconnect_failed, e.reason()),
+                    )
+                }
             }
             exhausted
         }

@@ -29,7 +29,12 @@ class TerminalFileBrowserListingTest {
             formatMtime = { "t$it" },
         )
 
-        assertEquals(listOf("/home/user/src", "/home/user/a.txt", "/home/user/lnk", "/home/user/dev"), entries.map { it.path })
+        assertEquals(
+            listOf("/home/user/src", "/home/user/a.txt", "/home/user/lnk", "/home/user/dev"),
+            entries.map {
+                it.path
+            },
+        )
         assertEquals(
             listOf(FileEntryType.Directory, FileEntryType.File, FileEntryType.Symlink, FileEntryType.Other),
             entries.map { it.type },
@@ -57,7 +62,12 @@ class TerminalFileBrowserListingTest {
 
     @Test
     fun `short rows are dropped`() {
-        assertEquals(emptyList<FileBrowserEntry>(), parseDirectoryListing(listOf("file\t1\t1"), "/", formatMtime = { "t$it" }))
+        assertEquals(
+            emptyList<FileBrowserEntry>(),
+            parseDirectoryListing(listOf("file\t1\t1"), "/", formatMtime = {
+                "t$it"
+            }),
+        )
     }
 
     @Test

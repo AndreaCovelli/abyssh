@@ -26,6 +26,7 @@ class GhosttyBridge {
     external fun nativeSetDisplaySide(side: Int)
     external fun nativeWriteRemote(handle: Long, data: ByteArray)
     external fun nativeResize(handle: Long, cols: Int, rows: Int, cellW: Int, cellH: Int)
+
     /**
      * Scrolls by [delta] rows at ([x], [y]): the scrollback, wheel events, or arrow keys,
      * depending on the program. A [momentum] step reaches a program only capped, and
@@ -79,14 +80,18 @@ class GhosttyBridge {
     ): ByteArray?
     external fun nativeEncodeFocus(handle: Long, focused: Boolean): ByteArray?
     external fun nativeDrainPtyWrites(handle: Long): ByteArray
+
     // Each image generation not in [cached], whose bitmaps the caller holds, gets a new
     // hardware buffer in [buffers], and its record holds the buffer's index.
     external fun nativeSnapshotImages(handle: Long, cached: LongArray, buffers: Array<HardwareBuffer?>): ByteBuffer
     external fun nativeIsImageLoading(handle: Long): Boolean
+
     // Advances Kitty animations; the milliseconds until the next frame, or -1 when none plays.
     external fun nativeAnimationTick(handle: Long): Long
+
     // Milliseconds until the app's synchronized output hold times out, or -1 when there is none.
     external fun nativeSyncHoldRemainingMs(handle: Long): Long
+
     // With rectangle, the two cells are opposite corners of a block selection.
     external fun nativeFormatSelectionRange(handle: Long, startCell: Int, endCell: Int, rectangle: Boolean): String?
     external fun nativeFormatSelectionScreenRange(
@@ -98,18 +103,24 @@ class GhosttyBridge {
     external fun nativeSelectWordAt(handle: Long, cellX: Int, cellY: Int): String?
     external fun nativeSelectLineAt(handle: Long, cellX: Int, cellY: Int): String?
     external fun nativeSelectAll(handle: Long): String?
+
     // Matches of the query in the whole screen, newest first: start row, start col,
     // end row, end col (inclusive) per match, rows counted from the oldest scrollback row.
     external fun nativeSearch(handle: Long, query: String): IntArray
     external fun nativeScrollToScreenRow(handle: Long, screenRow: Int)
+
     // Rows the viewport sits above the bottom of the screen, 0 while it follows the output.
     external fun nativeViewportRowsAboveBottom(handle: Long): Int
+
     // Whether the alternate screen, which has no scrollback, is up.
     external fun nativeIsAlternateScreen(handle: Long): Boolean
+
     // Scrolls to [rows] rows above the bottom, or to the top when the history is shorter.
     external fun nativeScrollToRowsAboveBottom(handle: Long, rows: Int)
+
     // The last rows of the primary screen's history, oldest first, each trimmed and ended by a newline.
     external fun nativeHistoryTail(handle: Long, rows: Int): String?
+
     // Scrolls delta OSC 133 prompts up (negative) or down; false when the view stayed put.
     external fun nativeScrollToPrompt(handle: Long, delta: Int): Boolean
     external fun nativeHyperlinkAt(handle: Long, cellX: Int, cellY: Int): String?

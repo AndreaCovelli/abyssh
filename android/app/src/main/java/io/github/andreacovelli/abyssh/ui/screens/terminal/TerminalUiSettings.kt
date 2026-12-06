@@ -220,9 +220,11 @@ internal fun rememberAbysshKeys(
 internal fun closingSwitcher(overlay: TerminalOverlayState, command: BuiltinCommand, run: () -> Unit): () -> Unit =
     when (command) {
         BuiltinCommand.Close, BuiltinCommand.KillWindow -> run
+
         BuiltinCommand.Tabs -> {
             { if (overlay.isSwitcherOpen) overlay.closeSwitcher() else run() }
         }
+
         else -> {
             {
                 overlay.closeSwitcher()

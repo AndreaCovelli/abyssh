@@ -76,7 +76,9 @@ internal fun HostsSectionBar(
                     },
                 )
                 DropdownMenuItem(
-                    text = { AbyssText(stringResource(R.string.server_list_import_ssh_config), style = typography.body) },
+                    text = {
+                        AbyssText(stringResource(R.string.server_list_import_ssh_config), style = typography.body)
+                    },
                     onClick = {
                         menuOpen = false
                         onImportSshConfig()
@@ -210,11 +212,19 @@ internal fun SshConfigImportDialog(plan: SshConfigImportPlan, onConfirm: () -> U
             )
         }
         if (plan.skipped.isNotEmpty()) {
-            AbyssText(stringResource(R.string.ssh_config_import_skipped), style = typography.bodySmall, color = colors.textMuted)
+            AbyssText(
+                stringResource(R.string.ssh_config_import_skipped),
+                style = typography.bodySmall,
+                color = colors.textMuted,
+            )
             plan.skipped.forEach { AbyssText(it, style = typography.codeSmall, color = colors.textMuted) }
         }
         if (plan.ignoredOptions.isNotEmpty()) {
-            AbyssText(stringResource(R.string.ssh_config_import_ignored), style = typography.bodySmall, color = colors.textMuted)
+            AbyssText(
+                stringResource(R.string.ssh_config_import_ignored),
+                style = typography.bodySmall,
+                color = colors.textMuted,
+            )
             AbyssText(plan.ignoredOptions.joinToString(", "), style = typography.codeSmall, color = colors.textMuted)
         }
     }

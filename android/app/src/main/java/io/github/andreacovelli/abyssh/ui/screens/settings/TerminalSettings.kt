@@ -42,17 +42,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import io.github.andreacovelli.abyssh.R
-import io.github.andreacovelli.abyssh.ui.components.SettingSwitchRow
 import io.github.andreacovelli.abyssh.data.repository.AccessoryBarSettings
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssCard
 import io.github.andreacovelli.abyssh.ui.components.AbyssExpandIcon
-import io.github.andreacovelli.abyssh.ui.components.AbyssSegmentedControl
 import io.github.andreacovelli.abyssh.ui.components.AbyssSectionHeader
+import io.github.andreacovelli.abyssh.ui.components.AbyssSegmentedControl
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
+import io.github.andreacovelli.abyssh.ui.components.SettingSwitchRow
 import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalTabMode
 import io.github.andreacovelli.abyssh.ui.terminal.AccessoryBarPosition
 import io.github.andreacovelli.abyssh.ui.terminal.AccessoryBarPositions
@@ -204,10 +204,7 @@ private fun FontSizeField(current: Int, onFontSizeChanged: (Float) -> Unit) {
 private const val FONT_SIZE_FIELD_DIGITS = 2
 
 @Composable
-private fun FontSizeCard(
-    fontSize: Float,
-    onFontSizeChanged: (Float) -> Unit,
-) {
+private fun FontSizeCard(fontSize: Float, onFontSizeChanged: (Float) -> Unit) {
     val typography = AbyssTypography.current
     val current = fontSize.roundToInt()
 
@@ -243,10 +240,7 @@ private fun FontSizeCard(
 }
 
 @Composable
-private fun ScrollbackCard(
-    scrollbackMb: Int,
-    onScrollbackChanged: (Int) -> Unit,
-) {
+private fun ScrollbackCard(scrollbackMb: Int, onScrollbackChanged: (Int) -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val options = SettingsRepository.TERMINAL_SCROLLBACK_OPTIONS_MB
@@ -276,12 +270,7 @@ private fun ScrollbackCard(
 }
 
 @Composable
-private fun FontSizeStepButton(
-    icon: Int,
-    contentDescription: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
+private fun FontSizeStepButton(icon: Int, contentDescription: String, enabled: Boolean, onClick: () -> Unit) {
     AbyssButton(
         onClick = onClick,
         variant = AbyssButtonVariant.Outlined,
@@ -295,10 +284,7 @@ private fun FontSizeStepButton(
 }
 
 @Composable
-private fun TabModeCard(
-    tabMode: TerminalTabMode,
-    onTabModeChanged: (TerminalTabMode) -> Unit,
-) {
+private fun TabModeCard(tabMode: TerminalTabMode, onTabModeChanged: (TerminalTabMode) -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val density = LocalDensity.current
@@ -353,11 +339,7 @@ private fun TabModeCard(
 }
 
 @Composable
-private fun TabModeMenu(
-    selected: TerminalTabMode,
-    minWidth: Dp,
-    onSelect: (TerminalTabMode) -> Unit,
-) {
+private fun TabModeMenu(selected: TerminalTabMode, minWidth: Dp, onSelect: (TerminalTabMode) -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val shape = RoundedCornerShape(16.dp)
@@ -473,14 +455,22 @@ private fun AccessoryBarPositionRows(positions: AccessoryBarPositions, accessory
             color = colors.textMuted,
         )
     }
-    AbyssText(stringResource(R.string.settings_bar_position_portrait), style = typography.bodySmall, color = colors.textSecondary)
+    AbyssText(
+        stringResource(R.string.settings_bar_position_portrait),
+        style = typography.bodySmall,
+        color = colors.textSecondary,
+    )
     AbyssSegmentedControl(
         options = AccessoryBarPosition.entries,
         labels = labels,
         selected = positions.portrait,
         onSelect = accessoryBar::setPortraitPosition,
     )
-    AbyssText(stringResource(R.string.settings_bar_position_landscape), style = typography.bodySmall, color = colors.textSecondary)
+    AbyssText(
+        stringResource(R.string.settings_bar_position_landscape),
+        style = typography.bodySmall,
+        color = colors.textSecondary,
+    )
     AbyssSegmentedControl(
         options = AccessoryBarPosition.entries,
         labels = labels,
@@ -529,10 +519,7 @@ private fun CustomActionsCard(
 }
 
 @Composable
-private fun AppCommandsCard(
-    builtinShortcuts: Map<String, String>,
-    onCustomize: () -> Unit,
-) {
+private fun AppCommandsCard(builtinShortcuts: Map<String, String>, onCustomize: () -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val boundCount = builtinShortcuts.count { it.value.isNotEmpty() }

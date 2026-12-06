@@ -160,8 +160,11 @@ internal class TerminalTextPaints(fonts: TerminalFonts, sizePx: Float, val ligat
         val italic = (i % STYLE_COUNT) and STYLE_ITALIC != 0
         when (choice) {
             PAINT_PRIMARY -> primaryPaint(fonts, sizePx, bold, italic)
+
             PAINT_SYMBOLS -> textPaint(fonts.symbols, sizePx).withoutLigatures().fakeStyle(bold, italic)
+
             PAINT_FALLBACK -> textPaint(fonts.fallback, sizePx).withoutLigatures().fakeStyle(bold, italic)
+
             // The system typeface reaches Android's NotoColorEmoji fallback; the symbols
             // Nerd Font has no color emoji or ZWJ shaping. Its ligatures stay on: they
             // build the emoji sequences.
@@ -188,8 +191,11 @@ internal class TerminalTextPaints(fonts: TerminalFonts, sizePx: Float, val ligat
                 faces.bold != null -> Triple(faces.bold, false, true)
                 else -> Triple(fonts.primary, true, true)
             }
+
             bold -> faces.bold?.let { Triple(it, false, false) } ?: Triple(fonts.primary, true, false)
+
             italic -> faces.italic?.let { Triple(it, false, false) } ?: Triple(fonts.primary, false, true)
+
             else -> return primary
         }
         return textPaint(face, sizePx).primaryFeatures().fakeStyle(fakeBold, fakeItalic)

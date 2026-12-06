@@ -73,7 +73,15 @@ fun AbyssTextField(
             .fillMaxWidth()
             .focusRequester(focusRequester)
             // A hidden label still names the field for screen readers.
-            .then(if (!showLabel && label.isNotEmpty()) Modifier.semantics { contentDescription = label } else Modifier),
+            .then(
+                if (!showLabel &&
+                    label.isNotEmpty()
+                ) {
+                    Modifier.semantics { contentDescription = label }
+                } else {
+                    Modifier
+                },
+            ),
         textStyle = (if (monospace) typography.code else typography.body).copy(textAlign = textAlign),
         label = if (showLabel && label.isNotEmpty()) {
             { Text(label) }

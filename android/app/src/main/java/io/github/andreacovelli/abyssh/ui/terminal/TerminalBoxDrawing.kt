@@ -115,7 +115,9 @@ internal class TerminalBoxDrawing {
     fun draw(canvas: Canvas, geometry: SpriteGeometry, codepoint: Int, color: Int) {
         when (codepoint) {
             in ARC_FIRST..ARC_LAST -> drawArc(canvas, geometry, codepoint, color)
+
             DIAGONAL_RISING, DIAGONAL_FALLING, DIAGONAL_CROSS -> drawDiagonals(canvas, geometry, codepoint, color)
+
             else -> {
                 val lines = BOX_LINES[codepoint - BOX_FIRST]
                 // All of a character's rectangles go in one path, so where they overlap

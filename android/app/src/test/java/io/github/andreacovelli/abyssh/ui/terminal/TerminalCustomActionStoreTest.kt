@@ -16,7 +16,8 @@ import org.junit.Test
  */
 class TerminalCustomActionStoreTest {
 
-    private fun roundTrip(groups: List<TerminalCustomKeyGroup>): List<TerminalCustomKeyGroup> = TerminalCustomActionStore.parse(TerminalCustomActionStore.serialize(groups))
+    private fun roundTrip(groups: List<TerminalCustomKeyGroup>): List<TerminalCustomKeyGroup> =
+        TerminalCustomActionStore.parse(TerminalCustomActionStore.serialize(groups))
 
     private fun group(keyLabel: String, vararg actions: TerminalCustomAction) =
         TerminalCustomKeyGroup(keyLabel = keyLabel, actions = actions.toList())
@@ -40,7 +41,7 @@ class TerminalCustomActionStoreTest {
                     TerminalCustomAction(label = "eq", payload = "FOO=bar=baz"),
                     TerminalCustomAction(label = "nl", payload = "line1\nline2"),
                     TerminalCustomAction(label = "quote", payload = "echo \"hi\""),
-                )
+                ),
             )
         assertEquals(TerminalCustomActionStore.normalize(groups), roundTrip(groups))
     }
@@ -72,7 +73,7 @@ class TerminalCustomActionStoreTest {
                     "g",
                     TerminalCustomAction(label = "withShortcut", payload = ":w", shortcut = "w"),
                     TerminalCustomAction(label = "noShortcut", payload = ":q"),
-                )
+                ),
             )
         assertEquals(TerminalCustomActionStore.normalize(groups), roundTrip(groups))
     }

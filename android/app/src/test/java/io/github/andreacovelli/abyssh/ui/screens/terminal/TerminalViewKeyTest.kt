@@ -9,8 +9,14 @@ import org.junit.Test
 class TerminalViewKeyTest {
     @Test
     fun shiftPageKeysScrollTheScrollbackOnTheNormalScreen() {
-        assertEquals(TerminalViewKey.ScrollPages(-1), terminalViewKey(GhosttyKey.pageUp, GhosttyMods.SHIFT, alternateScreen = false))
-        assertEquals(TerminalViewKey.ScrollPages(1), terminalViewKey(GhosttyKey.pageDown, GhosttyMods.SHIFT, alternateScreen = false))
+        assertEquals(
+            TerminalViewKey.ScrollPages(-1),
+            terminalViewKey(GhosttyKey.pageUp, GhosttyMods.SHIFT, alternateScreen = false),
+        )
+        assertEquals(
+            TerminalViewKey.ScrollPages(1),
+            terminalViewKey(GhosttyKey.pageDown, GhosttyMods.SHIFT, alternateScreen = false),
+        )
     }
 
     @Test
@@ -24,7 +30,14 @@ class TerminalViewKeyTest {
     fun ctrlPlusMinusAndZeroChangeTheFontSizeOnEitherScreen() {
         listOf(true, false).forEach { alternate ->
             assertEquals(TerminalViewKey.FontSize(1), terminalViewKey(GhosttyKey.equal, GhosttyMods.CTRL, alternate))
-            assertEquals(TerminalViewKey.FontSize(1), terminalViewKey(GhosttyKey.equal, GhosttyMods.CTRL or GhosttyMods.SHIFT, alternate))
+            assertEquals(
+                TerminalViewKey.FontSize(1),
+                terminalViewKey(
+                    GhosttyKey.equal,
+                    GhosttyMods.CTRL or GhosttyMods.SHIFT,
+                    alternate,
+                ),
+            )
             assertEquals(TerminalViewKey.FontSize(-1), terminalViewKey(GhosttyKey.minus, GhosttyMods.CTRL, alternate))
             assertEquals(TerminalViewKey.ResetFontSize, terminalViewKey(GhosttyKey.digit0, GhosttyMods.CTRL, alternate))
         }

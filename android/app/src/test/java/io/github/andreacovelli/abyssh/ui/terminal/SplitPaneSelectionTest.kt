@@ -19,7 +19,12 @@ class SplitPaneSelectionTest {
         textSnapshot(*rows, cols = rows.first().length).copy(
             panes = listOf(
                 TerminalPane(left, viewportScrollY = 0, appHandlesSelectionDrag = false, appTracksMouse = false),
-                TerminalPane(right, viewportScrollY = 7, appHandlesSelectionDrag = rightTracksMouse, appTracksMouse = rightTracksMouse),
+                TerminalPane(
+                    right,
+                    viewportScrollY = 7,
+                    appHandlesSelectionDrag = rightTracksMouse,
+                    appTracksMouse = rightTracksMouse,
+                ),
             ),
         )
 

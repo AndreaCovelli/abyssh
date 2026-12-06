@@ -58,7 +58,9 @@ internal class TmuxControlLink(
         ssh.setKeepalive(spec.keepaliveIntervalSeconds)
     }
 
-    override fun send(command: String, onReply: (TmuxControlEvent.Reply) -> Unit) = sendAll(listOf(command)) { onReply(it.single()) }
+    override fun send(command: String, onReply: (TmuxControlEvent.Reply) -> Unit) = sendAll(listOf(command)) {
+        onReply(it.single())
+    }
 
     override fun sendAll(commands: List<String>, onReplies: (List<TmuxControlEvent.Reply>) -> Unit) {
         if (commands.isEmpty()) return
@@ -79,7 +81,11 @@ internal class TmuxControlLink(
      * which holds off while the panes have too much output to write. [onOutput] hears of
      * everything that arrives, before it is parsed.
      */
-    suspend fun read(awaitRoom: suspend () -> Unit = {}, onOutput: () -> Unit = {}, onEvent: (TmuxControlEvent) -> Unit) {
+    suspend fun read(
+        awaitRoom: suspend () -> Unit = {},
+        onOutput: () -> Unit = {},
+        onEvent: (TmuxControlEvent) -> Unit,
+    ) {
         readSshChannel(ssh, pacer, outputWaiter, awaitRoom = awaitRoom) { chunk ->
             onOutput()
             parser.feed(chunk) { event ->

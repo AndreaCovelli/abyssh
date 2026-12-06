@@ -18,9 +18,7 @@ import io.github.andreacovelli.abyssh.ui.terminal.modifierStateForCustomAction
 import io.github.andreacovelli.abyssh.ui.terminal.toGhosttyKey
 
 /** Sends keys, text, mouse events, size, focus, and colors to the active terminal. */
-class TerminalInput internal constructor(
-    private val sessionRepository: TerminalSessionRepository,
-) {
+class TerminalInput internal constructor(private val sessionRepository: TerminalSessionRepository) {
     fun onCanvasSizeChanged(
         cols: Int,
         rows: Int,
@@ -31,7 +29,9 @@ class TerminalInput internal constructor(
     ) {
         if (cols > 0 && rows > 0 && cellWidth > 0 && cellHeight > 0) {
             // Kept for the tabs that open later, which have no engine to size yet.
-            sessionRepository.viewSize.set(TerminalGeometry(cols, rows, cellWidth, cellHeight, screenWidth, screenHeight))
+            sessionRepository.viewSize.set(
+                TerminalGeometry(cols, rows, cellWidth, cellHeight, screenWidth, screenHeight),
+            )
         }
         activeEngine?.resize(cols, rows, cellWidth, cellHeight, screenWidth, screenHeight)
     }
@@ -75,7 +75,15 @@ class TerminalInput internal constructor(
 
     /** Press, motion or release of a non-left button from a physical mouse, with [mods] held. */
     fun onMouseButton(button: Int, action: Int, mods: Int, x: Float, y: Float) {
-        sendMouseEvent(button, action, x, y, trackLastCell = true, held = action != TerminalMouseAction.Release, mods = mods)
+        sendMouseEvent(
+            button,
+            action,
+            x,
+            y,
+            trackLastCell = true,
+            held = action != TerminalMouseAction.Release,
+            mods = mods,
+        )
     }
 
     fun onAppSelectionDrag(action: Int, mods: Int, x: Float, y: Float) {
@@ -187,12 +195,7 @@ class TerminalInput internal constructor(
         sessionRepository.tabs.value.forEach { it.engine.setColorScheme(isDark) }
     }
 
-    fun onDefaultColorsChanged(
-        fg: IntArray?,
-        bg: IntArray?,
-        cursor: IntArray?,
-        palette: ByteArray?,
-    ) {
+    fun onDefaultColorsChanged(fg: IntArray?, bg: IntArray?, cursor: IntArray?, palette: ByteArray?) {
         sessionRepository.tabs.value.forEach { it.engine.setDefaultColors(fg, bg, cursor, palette) }
     }
 
@@ -201,10 +204,7 @@ class TerminalInput internal constructor(
 }
 
 /** The text a custom action types and the modifiers it holds while typing it. */
-internal data class CustomActionInput(
-    val text: String,
-    val modifiers: ModifierState,
-) {
+internal data class CustomActionInput(val text: String, val modifiers: ModifierState) {
     companion object {
         fun of(action: TerminalCustomAction): CustomActionInput {
             val decoded = decodeCustomActionValue(action.payload)

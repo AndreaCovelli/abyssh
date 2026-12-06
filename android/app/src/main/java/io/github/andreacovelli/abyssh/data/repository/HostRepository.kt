@@ -24,6 +24,5 @@ class HostRepository(private val dao: HostProfileDao) {
 
     suspend fun insertForImport(profile: HostProfile): Long = dao.insertForImport(profile)
 
-
     suspend fun clearKeyReference(keyId: Long) = dao.clearKeyReference(keyId)
 }

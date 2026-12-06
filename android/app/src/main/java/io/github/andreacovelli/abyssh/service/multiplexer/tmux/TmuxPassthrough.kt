@@ -62,7 +62,9 @@ internal class TmuxPassthrough {
         escape = false
         when (byte) {
             BACKSLASH -> inside = false
+
             ESC -> out.write(ESC.toInt())
+
             else -> {
                 out.write(ESC.toInt())
                 out.write(byte.toInt())
