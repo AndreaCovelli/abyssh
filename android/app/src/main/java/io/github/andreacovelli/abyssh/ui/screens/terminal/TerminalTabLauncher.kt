@@ -23,7 +23,7 @@ import io.github.andreacovelli.abyssh.service.terminal.TabSpec
 import io.github.andreacovelli.abyssh.ui.components.AbyssDialog
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
 import io.github.andreacovelli.abyssh.ui.screens.files.ConnectionTab
-import io.github.andreacovelli.abyssh.ui.security.verifyThen
+import io.github.andreacovelli.abyssh.ui.security.verifySessionAccessThen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,20 +64,14 @@ internal class TerminalTabLauncher(
         newSession: Boolean = false,
         onCancel: () -> Unit = {},
     ) {
-        if (!requiresVerification) {
-            openOrPrompt(spec, leaveOnCancel, newSession)
-            return
-        }
-        val localShell = spec.transport == Transport.LocalShell
-        verifyThen(
+        verifySessionAccessThen(
             context = context,
-            title = resources.getString(if (localShell) R.string.nav_verify_local_shell_title else R.string.terminal_verify_title),
-            subtitle = resources.getString(
-                if (localShell) R.string.nav_verify_local_shell_subtitle else R.string.terminal_verify_subtitle,
-            ),
+            resources = resources,
+            required = requiresVerification,
+            localShell = spec.transport == Transport.LocalShell,
             onCancel = onCancel,
         ) {
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            if (!requiresVerification || lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 openOrPrompt(spec, leaveOnCancel, newSession)
             }
         }
@@ -98,6 +92,7 @@ internal class TerminalTabLauncher(
                 vm.duplicateTab()
                 vm.files.selectPane(ConnectionTab.Terminal)
             }
+
             hostId != null -> openHost(hostId)
         }
     }
@@ -136,10 +131,13 @@ internal class TerminalTabLauncher(
     private fun launch(spec: TabSpec, newSession: Boolean) {
         when {
             !spec.usesRuntimeMultiplexer -> vm.openTab(spec)
+
             // A host that asks which session to use shows its sessions instead; cancelling
             // that keeps the tabs that are already open.
             newSession && spec.chooseSessionOnConnect -> vm.multiplexer.open(spec, leaveOnCancel = false)
+
             newSession -> vm.multiplexer.duplicate(spec)
+
             else -> vm.multiplexer.open(spec)
         }
     }

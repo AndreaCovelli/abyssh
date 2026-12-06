@@ -5,10 +5,7 @@ import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.AutoClearFocusBehavior
@@ -18,6 +15,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.ui.components.OnScreenKeyboardPolicy
+import io.github.andreacovelli.abyssh.ui.components.findActivity
 import io.github.andreacovelli.abyssh.ui.screens.files.ConnectionTab
 import io.github.andreacovelli.abyssh.ui.terminal.AbysshKeyBindings
 import io.github.andreacovelli.abyssh.ui.terminal.AccessoryBarPositions
@@ -108,24 +106,11 @@ internal fun rememberTerminalUiSettings(repo: SettingsRepository): TerminalUiSet
     )
 }
 
-/** The terminal font size: pinch zoom changes it here and in settings. */
-@Composable
-internal fun rememberTerminalFontSize(repo: SettingsRepository): MutableFloatState {
-    val stored by repo.terminalFontSize.collectAsStateWithLifecycle()
-    val size = remember { mutableFloatStateOf(clampFontSize(stored)) }
-    LaunchedEffect(stored) { size.floatValue = clampFontSize(stored) }
-    LaunchedEffect(size.floatValue) { repo.setTerminalFontSize(size.floatValue) }
-    return size
-}
-
-private fun clampFontSize(sizeSp: Float): Float =
-    sizeSp.coerceIn(SettingsRepository.MIN_TERMINAL_FONT_SIZE, SettingsRepository.MAX_TERMINAL_FONT_SIZE)
-
 @Composable
 internal fun KeepScreenOnEffect(enabled: Boolean) {
     val view = LocalView.current
     DisposableEffect(enabled, view) {
-        val window = (view.context as? Activity)?.window
+        val window = view.context.findActivity<Activity>()?.window
         if (enabled) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
@@ -219,9 +204,11 @@ internal fun rememberAbysshKeys(
 internal fun closingSwitcher(overlay: TerminalOverlayState, command: BuiltinCommand, run: () -> Unit): () -> Unit =
     when (command) {
         BuiltinCommand.Close, BuiltinCommand.KillWindow -> run
+
         BuiltinCommand.Tabs -> {
             { if (overlay.isSwitcherOpen) overlay.closeSwitcher() else run() }
         }
+
         else -> {
             {
                 overlay.closeSwitcher()

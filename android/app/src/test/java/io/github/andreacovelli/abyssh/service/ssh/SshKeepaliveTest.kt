@@ -99,7 +99,12 @@ class SshKeepaliveTest {
         assertTrue(keepalive.startProbe(SshProbe.NetworkChange))
         assertTrue(keepalive.startProbe(SshProbe.NetworkChange))
         assertEquals(
-            listOf("set 30x3", probeCall(SshProbe.Waiting), probeCall(SshProbe.NetworkChange), probeCall(SshProbe.NetworkChange)),
+            listOf(
+                "set 30x3",
+                probeCall(SshProbe.Waiting),
+                probeCall(SshProbe.NetworkChange),
+                probeCall(SshProbe.NetworkChange),
+            ),
             calls,
         )
     }

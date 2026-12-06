@@ -113,9 +113,6 @@ internal interface TmuxControlHost {
  * pane appears, then fed the pane's output. Calls return at once and run in order
  * on the session's own thread; [host] hears about window changes on the main thread.
  */
-// Connecting and reading cross JNI and the network, which throw many exception types;
-// each failure becomes the status the session's tabs show.
-@Suppress("TooGenericExceptionCaught")
 internal class TmuxControlSession(
     spec: TabSpec,
     private val scope: CoroutineScope,
@@ -172,7 +169,8 @@ internal class TmuxControlSession(
         TmuxWindowBindings(
             link = link,
             tabs = object : TmuxWindowTabs {
-                override fun open(windowId: Int, select: Boolean) = post { openWindowTab(this@TmuxControlSession, windowId, select) }
+                override fun open(windowId: Int, select: Boolean) =
+                    post { openWindowTab(this@TmuxControlSession, windowId, select) }
 
                 override fun close(view: TmuxPaneView) = post { closeWindowTab(this@TmuxControlSession, view) }
 
@@ -180,7 +178,9 @@ internal class TmuxControlSession(
 
                 override fun order(views: List<TmuxPaneView>) = post { orderWindowTabs(this@TmuxControlSession, views) }
 
-                override fun number(view: TmuxPaneView, number: Int) = post { numberWindowTab(this@TmuxControlSession, view, number) }
+                override fun number(view: TmuxPaneView, number: Int) = post {
+                    numberWindowTab(this@TmuxControlSession, view, number)
+                }
             },
             attached = { attached },
             onThread = ::onThread,
@@ -330,12 +330,18 @@ internal class TmuxControlSession(
     }
 
     /** Logs in and starts tmux; returns why that failed, or null when it started. */
+    // Connecting crosses JNI and the network, which throw many exception types; each failure
+    // becomes the status the session's tabs show.
+    @Suppress("TooGenericExceptionCaught")
     private fun open(): UiText? = try {
         val spec = spec
         when {
             !link.ssh.isAvailable() -> UiText.Resource(R.string.error_native_ssh_unavailable)
+
             spec.username.isBlank() -> UiText.Resource(R.string.error_username_required)
+
             localNetwork?.blocks(spec.host) == true -> UiText.Resource(R.string.error_local_network_denied)
+
             else -> {
                 // Once tmux has attached, a reconnect must find the same session: creating it
                 // again would show an empty session where the user expects theirs.
@@ -354,6 +360,9 @@ internal class TmuxControlSession(
         (e as? UiTextException)?.text ?: e.reason()
     }
 
+    // Reading crosses JNI and the network, which throw many exception types; each failure
+    // moves the session to onConnectionLost.
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun read() {
         val failure = try {
             link.read(paneBacklog::awaitRoom, probe::onOutput, ::onEvent)
@@ -406,18 +415,30 @@ internal class TmuxControlSession(
     private fun onEvent(event: TmuxControlEvent) {
         when (event) {
             is TmuxControlEvent.Output -> windows.output(event.paneId, event.data)
+
             is TmuxControlEvent.SessionChanged -> onSessionChanged(event.sessionId, event.name)
+
             is TmuxControlEvent.SessionRenamed -> {
-                identity.rename(event.sessionId, event.name)?.let { post { sessionRenamed(this@TmuxControlSession, it) } }
+                identity.rename(event.sessionId, event.name)?.let {
+                    post { sessionRenamed(this@TmuxControlSession, it) }
+                }
                 post { sessionsChanged(this@TmuxControlSession) }
             }
+
             TmuxControlEvent.WindowsChanged -> if (attached) windows.listWindows()
+
             is TmuxControlEvent.WindowRenamed -> windows.windowRenamed(event.windowId, event.name)
+
             is TmuxControlEvent.LayoutChanged -> windows.layoutChanged(event.windowId, event.layout)
+
             is TmuxControlEvent.Pause -> windows.paused(event.paneId)
+
             TmuxControlEvent.SessionsChanged -> post { sessionsChanged(this@TmuxControlSession) }
+
             is TmuxControlEvent.Exit -> onExit()
+
             is TmuxControlEvent.Text -> if (!attached) startupOutput.add(event.line)
+
             is TmuxControlEvent.Reply -> Unit
         }
     }
@@ -435,7 +456,8 @@ internal class TmuxControlSession(
             return
         }
         windows.forgetWindows()
-        _status.value = TmuxControlStatus(SessionStatus.Disconnected, UiText.Resource(R.string.tmux_control_ended, sessionName))
+        _status.value =
+            TmuxControlStatus(SessionStatus.Disconnected, UiText.Resource(R.string.tmux_control_ended, sessionName))
         post { controlEnded(this@TmuxControlSession) }
     }
 
@@ -484,6 +506,9 @@ internal class TmuxControlSession(
         link.send(TmuxControlCommands.clientSize(size.cols, size.rows))
     }
 
+    // Commands cross the SSH channel, which throws many exception types once dead; failures
+    // trigger onConnectionLost from the session thread.
+    @Suppress("TooGenericExceptionCaught")
     private fun onThread(block: () -> Unit) {
         if (disposed) return
         scope.launch(dispatcher) {

@@ -33,7 +33,11 @@ class TmuxPaneSeedTest {
     fun pushesHistoryIntoTheScrollbackThenDrawsTheScreen() {
         val state = TmuxPaneState(size = TmuxPaneSize(10, 3), cursorX = 2, cursorY = 1, historySize = 2)
 
-        val seed = String(TmuxPaneSeed.build(state, listOf("old 1", "old 2"), emptyList(), listOf("a", "", "c")), Charsets.UTF_8)
+        val seed =
+            String(
+                TmuxPaneSeed.build(state, listOf("old 1", "old 2"), emptyList(), listOf("a", "", "c")),
+                Charsets.UTF_8,
+            )
 
         assertEquals(
             "${esc}0mold 1\r\nold 2\r\n${esc}0m\n\n" +
@@ -62,7 +66,8 @@ class TmuxPaneSeedTest {
     fun skipsTheHistoryCaptureWhenThePaneHasNone() {
         val state = TmuxPaneState(size = TmuxPaneSize(10, 2))
 
-        val seed = String(TmuxPaneSeed.build(state, listOf("first screen line"), emptyList(), listOf("x")), Charsets.UTF_8)
+        val seed =
+            String(TmuxPaneSeed.build(state, listOf("first screen line"), emptyList(), listOf("x")), Charsets.UTF_8)
 
         assertEquals("${esc}0m${esc}1;1Hx${esc}0m${esc}1;1H", seed)
     }

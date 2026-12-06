@@ -3,9 +3,10 @@ package io.github.andreacovelli.abyssh.ui.screens.serverlist
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.room.withTransaction
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
@@ -45,9 +46,7 @@ import kotlinx.coroutines.withContext
 private const val MAX_SSH_CONFIG_BYTES = 1024 * 1024
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class ServerListViewModel(
-    application: Application,
-) : AndroidViewModel(application) {
+class ServerListViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getInstance(application)
     private val hostRepository = HostRepository(db.hostProfileDao())
     private val hostOrganization = db.hostOrganizationDao()
@@ -177,23 +176,12 @@ class ServerListViewModel(
         }
     }
 
-    val search: StateFlow<String> = searchQuery.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5_000),
-        "",
-    )
+    val search: StateFlow<String> = searchQuery.asStateFlow()
 
     companion object {
-        fun factory(application: Application): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    if (modelClass.isAssignableFrom(ServerListViewModel::class.java)) {
-                        @Suppress("UNCHECKED_CAST")
-                        return ServerListViewModel(application) as T
-                    }
-                    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-                }
-            }
+        fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
+            initializer { ServerListViewModel(application) }
+        }
     }
 }
 
@@ -205,10 +193,7 @@ class ServerListViewModel(
 data class OpenSession(val tabId: String, val label: String, val title: String?, val tmuxWindows: Int = 0)
 
 /** The open tabs shown on the server list. */
-data class OpenSessions(
-    val localShellTabs: Int = 0,
-    val sessionsByHost: Map<Long, List<OpenSession>> = emptyMap(),
-) {
+data class OpenSessions(val localShellTabs: Int = 0, val sessionsByHost: Map<Long, List<OpenSession>> = emptyMap()) {
     val hasLocalShell: Boolean get() = localShellTabs > 0
 
     fun sessionsFor(hostId: Long): List<OpenSession> = sessionsByHost[hostId].orEmpty()

@@ -8,22 +8,30 @@ import io.github.andreacovelli.abyssh.model.UiTextException
 import java.io.Closeable
 
 private const val TAG = "NativeSshService"
+private const val WAIT_WOKEN = 2
 
 /** The most input that may wait for a channel that takes nothing. */
 internal const val MAX_PENDING_WRITE_BYTES = 16L * 1024 * 1024
+
+/** Thrown by [NativeSshService.connect] when [HostKeyPolicy.verify] refuses the server's key. */
+internal class HostKeyRejectedException :
+    UiTextException(UiText.Resource(R.string.error_host_key_rejected), "Host key rejected")
+
+private fun passwordAuthFailure(nativeError: String?): Exception = when {
+    nativeError.isNullOrBlank() -> IllegalStateException("Native SSH password auth failed")
+
+    nativeError.contains("Keyboard-interactive auth failed", ignoreCase = true) -> UiTextException(
+        UiText.Resource(R.string.error_ssh_password_auth_disabled, nativeError),
+        nativeError,
+    )
+
+    else -> IllegalStateException(nativeError)
+}
 
 class NativeSshService(
     private val bridge: NativeSshBridge = NativeSshBridge(),
     private val hostKeyPolicy: HostKeyPolicy,
 ) : Closeable {
-    private fun passwordAuthFailure(nativeError: String?): Exception = when {
-        nativeError.isNullOrBlank() -> IllegalStateException("Native SSH password auth failed")
-        nativeError.contains("Keyboard-interactive auth failed", ignoreCase = true) -> UiTextException(
-            UiText.Resource(R.string.error_ssh_password_auth_disabled, nativeError),
-            nativeError,
-        )
-        else -> IllegalStateException(nativeError)
-    }
 
     private var handle: Long = 0L
 
@@ -72,7 +80,7 @@ class NativeSshService(
             bridge.nativeGetHostKey(handle)
                 ?: error("Missing server host key")
         if (!hostKeyPolicy.verify(host, port, algorithm, keyBytes)) {
-            throw UiTextException(UiText.Resource(R.string.error_host_key_rejected), "Host key rejected")
+            throw HostKeyRejectedException()
         }
 
         when (authMethod) {
@@ -80,15 +88,17 @@ class NativeSshService(
                 if (!bridge.nativeAuthenticateNone(handle)) {
                     error(
                         bridge.nativeGetLastError(handle)
-                            ?: "Server did not accept none authentication"
+                            ?: "Server did not accept none authentication",
                     )
                 }
             }
+
             AuthMethod.Password -> {
                 if (!bridge.nativeAuthenticatePassword(handle, password)) {
                     throw passwordAuthFailure(bridge.nativeGetLastError(handle))
                 }
             }
+
             AuthMethod.Key -> {
                 check(privateKeyPem.isNotBlank()) { "Missing in-app private key for key auth" }
                 val ok =
@@ -100,10 +110,11 @@ class NativeSshService(
                     )
                 if (!ok) {
                     error(
-                        bridge.nativeGetLastError(handle) ?: "Native SSH public key auth failed"
+                        bridge.nativeGetLastError(handle) ?: "Native SSH public key auth failed",
                     )
                 }
             }
+
             AuthMethod.KeyWithPassphrase -> {
                 check(privateKeyPem.isNotBlank()) { "Missing in-app private key for key auth" }
                 check(keyPassphrase.isNotBlank()) {
@@ -236,7 +247,6 @@ class NativeSshService(
         connect()
         return open()
     }
-
 
     fun isChannelEof(): Boolean {
         if (handle == 0L) return true
@@ -374,6 +384,16 @@ class NativeSshService(
      */
     fun waitReadable(wakeFd: Int, timeoutMs: Int): Int =
         if (handle == 0L) -1 else bridge.nativeWaitReadable(handle, wakeFd, timeoutMs)
+
+    /**
+     * Waits up to [timeoutMs] for output, for the socket to take data libssh2 is waiting
+     * to send, or for [cancelConnect]; returns -1 when it can't wait.
+     */
+    fun waitReadable(timeoutMs: Int): Int {
+        if (handle == 0L) return -1
+        if (cancellation.requested) return WAIT_WOKEN
+        return bridge.nativeWaitReadable(handle, cancellation.fdOrNone(), timeoutMs)
+    }
 
     override fun close() {
         pendingWrites.clear()

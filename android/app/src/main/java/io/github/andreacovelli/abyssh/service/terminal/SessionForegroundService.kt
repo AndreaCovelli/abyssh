@@ -39,12 +39,6 @@ class SessionForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return START_NOT_STICKY
-            }
-
             ACTION_DISCONNECT -> {
                 val app = applicationContext as Application
                 runCatching {
@@ -156,11 +150,7 @@ class SessionForegroundService : Service() {
                 .setColorized(true)
         }
 
-        val notification = notificationBuilder.build()
-        notification.flags = notification.flags or
-            Notification.FLAG_ONGOING_EVENT or
-            Notification.FLAG_NO_CLEAR
-        return notification
+        return notificationBuilder.build()
     }
 
     /**
@@ -187,7 +177,6 @@ class SessionForegroundService : Service() {
         private const val CHANNEL_ID = "abyssh_terminal_session"
         private const val NOTIFICATION_ID = 2002
         private const val ACTION_START = "io.github.andreacovelli.abyssh.action.START_SESSION_SERVICE"
-        private const val ACTION_STOP = "io.github.andreacovelli.abyssh.action.STOP_SESSION_SERVICE"
         private const val ACTION_DISCONNECT = "io.github.andreacovelli.abyssh.action.DISCONNECT_SESSION"
         private const val EXTRA_LABEL = "extra_label"
         private const val EXTRA_ENDS_SEVERAL = "extra_ends_several"
@@ -201,12 +190,12 @@ class SessionForegroundService : Service() {
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_LABEL, label)
                 .putExtra(EXTRA_ENDS_SEVERAL, endsSeveral)
-            return runCatching { context.startForegroundService(intent) }.onFailure { Log.e(TAG, "Session service start refused", it) }.isSuccess
+            return runCatching {
+                context.startForegroundService(intent)
+            }.onFailure { Log.e(TAG, "Session service start refused", it) }.isSuccess
         }
 
         fun stop(context: Context) {
-            val stopIntent = Intent(context, SessionForegroundService::class.java).setAction(ACTION_STOP)
-            runCatching { context.startService(stopIntent) }
             context.stopService(Intent(context, SessionForegroundService::class.java))
         }
     }

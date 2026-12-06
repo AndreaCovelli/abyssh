@@ -105,7 +105,8 @@ class KittyImageRestoreTest {
     /** Removes the image's placements and keeps the image, as d=i means. */
     private fun unplace(id: Int) = sendCommand("a=d,d=i,i=$id,q=2")
 
-    private fun sendCommand(command: String) = bridge.nativeWriteRemote(handle, "\u001b_G$command\u001b\\".toByteArray())
+    private fun sendCommand(command: String) =
+        bridge.nativeWriteRemote(handle, "\u001b_G$command\u001b\\".toByteArray())
 
     private fun uniformPng(color: Int): ByteArray {
         val bitmap = Bitmap.createBitmap(IMAGE_SIDE, IMAGE_SIDE, Bitmap.Config.ARGB_8888)

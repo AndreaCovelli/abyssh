@@ -2,12 +2,16 @@ package io.github.andreacovelli.abyssh.data.repository
 
 import android.database.sqlite.SQLiteConstraintException
 import io.github.andreacovelli.abyssh.data.db.SshKeyDao
+import io.github.andreacovelli.abyssh.data.uniqueName
 import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.service.ssh.Ed25519KeyGenerator
 import io.github.andreacovelli.abyssh.service.ssh.SshKeyImporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+
+private const val DEFAULT_GENERATED_KEY_NAME = "android-ed25519"
+private const val MAX_INSERT_ATTEMPTS = 5
 
 class SshKeyRepository(
     private val dao: SshKeyDao,
@@ -18,27 +22,28 @@ class SshKeyRepository(
 
     suspend fun getById(id: Long): SshKey? = dao.getById(id)
 
-    suspend fun getAll(): List<SshKey> = dao.getAll()
-
-    suspend fun insert(key: SshKey): Long = dao.insert(key)
-
     suspend fun deleteById(id: Long) = dao.deleteById(id)
 
+    /** Generates a new keypair without inserting it yet, using a currently unused name. */
+    suspend fun generateUnsaved(nameHint: String, passphrase: String = ""): KeyGenerationResult {
+        val base = nameHint.trim().ifBlank { DEFAULT_GENERATED_KEY_NAME }
+        val name = uniqueName(base, dao.getAllNames().toHashSet())
+        return try {
+            KeyGenerationResult.Success(withContext(Dispatchers.Default) { keyGenerator.generate(name, passphrase) })
+        } catch (_: IllegalStateException) {
+            KeyGenerationResult.Failed
+        }
+    }
+
+    /** Inserts [key] under a unique name based on [baseName], returning the saved key. */
+    suspend fun save(key: SshKey, baseName: String = key.name): SshKey =
+        insertUnique(key, baseName.trim().ifBlank { DEFAULT_GENERATED_KEY_NAME })
+
     suspend fun generate(nameHint: String, passphrase: String = ""): KeyGenerationResult {
-        val base = nameHint.trim().ifBlank { "android-ed25519" }
-        var name = uniquify(base, dao.getAll().mapTo(HashSet()) { it.name })
-        while (true) {
-            val key =
-                try {
-                    withContext(Dispatchers.Default) { keyGenerator.generate(name, passphrase) }
-                } catch (_: IllegalStateException) {
-                    return KeyGenerationResult.Failed
-                }
-            try {
-                return KeyGenerationResult.Success(key.copy(id = dao.insert(key)))
-            } catch (_: SQLiteConstraintException) {
-                name = uniquify(base, dao.getAll().mapTo(HashSet()) { it.name })
-            }
+        val base = nameHint.trim().ifBlank { DEFAULT_GENERATED_KEY_NAME }
+        return when (val generated = generateUnsaved(base, passphrase)) {
+            is KeyGenerationResult.Success -> KeyGenerationResult.Success(insertUnique(generated.key, base))
+            KeyGenerationResult.Failed -> KeyGenerationResult.Failed
         }
     }
 
@@ -49,31 +54,32 @@ class SshKeyRepository(
 
         val derived = withContext(Dispatchers.Default) { keyImporter.derivePublicKey(pem) }
         val base = nameHint.trim().ifBlank { "imported-key" }
-        var name = uniquify(base, dao.getAll().mapTo(HashSet()) { it.name })
-        while (true) {
-            val key =
-                SshKey(
-                    name = name,
-                    algorithm = derived?.algorithm?.let(::normalizeAlgorithm) ?: "imported",
-                    privateKeyPem = pem,
-                    publicKeyOpenSsh = derived?.publicKeyOpenSsh ?: "",
-                    createdAtEpochMs = System.currentTimeMillis(),
-                )
+        val key =
+            SshKey(
+                name = base,
+                algorithm = derived?.algorithm?.let(::normalizeAlgorithm) ?: "imported",
+                privateKeyPem = pem,
+                publicKeyOpenSsh = derived?.publicKeyOpenSsh ?: "",
+                createdAtEpochMs = System.currentTimeMillis(),
+            )
+        return ImportResult.Success(insertUnique(key, base), publicKeyDerived = derived != null)
+    }
+
+    private suspend fun insertUnique(key: SshKey, baseName: String): SshKey {
+        var lastError: SQLiteConstraintException? = null
+        repeat(MAX_INSERT_ATTEMPTS) {
             try {
-                return ImportResult.Success(
-                    key.copy(id = dao.insert(key)),
-                    publicKeyDerived = derived != null,
-                )
-            } catch (_: SQLiteConstraintException) {
-                name = uniquify(base, dao.getAll().mapTo(HashSet()) { it.name })
+                return dao.insertWithUniqueName(key, baseName)
+            } catch (e: SQLiteConstraintException) {
+                lastError = e
             }
         }
+        throw checkNotNull(lastError)
     }
 
     suspend fun rename(id: Long, newName: String): RenameResult {
         val name = newName.trim()
         if (name.isBlank()) return RenameResult.Blank
-        if (dao.nameExists(name, excludeId = id)) return RenameResult.NameTaken
         return try {
             dao.rename(id, name)
             RenameResult.Success
@@ -82,24 +88,12 @@ class SshKeyRepository(
         }
     }
 
-    private fun normalizeAlgorithm(keytype: String): String =
-        when {
-            keytype == "ssh-ed25519" -> "Ed25519"
-            keytype == "ssh-rsa" -> "RSA"
-            keytype == "ssh-dss" -> "DSA"
-            keytype.startsWith("ecdsa-") -> "ECDSA"
-            else -> keytype
-        }
-
-    private fun uniquify(base: String, existingNames: Set<String>): String {
-        if (base !in existingNames) return base
-        var index = 2
-        var candidate = "$base-$index"
-        while (candidate in existingNames) {
-            index += 1
-            candidate = "$base-$index"
-        }
-        return candidate
+    private fun normalizeAlgorithm(keytype: String): String = when {
+        keytype == "ssh-ed25519" -> "Ed25519"
+        keytype == "ssh-rsa" -> "RSA"
+        keytype == "ssh-dss" -> "DSA"
+        keytype.startsWith("ecdsa-") -> "ECDSA"
+        else -> keytype
     }
 }
 

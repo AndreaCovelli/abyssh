@@ -16,46 +16,14 @@ import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssCard
-import io.github.andreacovelli.abyssh.ui.components.AbyssSwitch
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
+import io.github.andreacovelli.abyssh.ui.components.SettingSwitchRow
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 
-/** A setting title and hint beside a switch. */
-@Composable
-internal fun SettingSwitchRow(
-    title: String,
-    hint: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = AbyssColors.current
-    val typography = AbyssTypography.current
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            AbyssText(title, style = typography.label)
-            AbyssText(hint, style = typography.bodySmall, color = colors.textMuted)
-        }
-        AbyssSwitch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
 /** A [SettingSwitchRow] on its own card. */
 @Composable
-internal fun SettingSwitchCard(
-    title: String,
-    hint: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
+internal fun SettingSwitchCard(title: String, hint: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     AbyssCard(modifier = Modifier.fillMaxWidth()) {
         SettingSwitchRow(
             title = title,
@@ -71,11 +39,7 @@ internal fun SettingSwitchCard(
 
 /** A setting title and summary beside a button that opens its editor. */
 @Composable
-internal fun SettingCustomizeRow(
-    title: String,
-    summary: String,
-    onCustomize: () -> Unit,
-) {
+internal fun SettingCustomizeRow(title: String, summary: String, onCustomize: () -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     Row(

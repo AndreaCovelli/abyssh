@@ -102,7 +102,10 @@ internal object TmuxControlCommands {
         val parts = line.trimStart().split(' ', limit = WINDOW_FIELDS)
         if (parts.size < WINDOW_FIELDS - 1) return@mapNotNull null
         val paneId = paneId(parts[3]) ?: return@mapNotNull null
-        val size = TmuxPaneSize(parts[4].toIntOrNull() ?: return@mapNotNull null, parts[5].toIntOrNull() ?: return@mapNotNull null)
+        val size = TmuxPaneSize(
+            parts[4].toIntOrNull() ?: return@mapNotNull null,
+            parts[5].toIntOrNull() ?: return@mapNotNull null,
+        )
         val layout = TmuxLayout.parse(parts[6])?.takeIf { it.pane(paneId) != null }
         TmuxWindow(
             id = windowId(parts[0]) ?: return@mapNotNull null,
@@ -132,7 +135,8 @@ internal object TmuxControlCommands {
         "rename-window -t @$windowId ${shellQuote(name.replace(CONTROL_CHARS, " ").trim().replace("#", "##"))}"
 
     /** Splits pane [paneId] in two, side by side when [sideBySide], else one above the other; the new pane becomes active. */
-    fun splitPane(paneId: Int, sideBySide: Boolean): String = "split-window ${if (sideBySide) "-h" else "-v"} -t %$paneId"
+    fun splitPane(paneId: Int, sideBySide: Boolean): String =
+        "split-window ${if (sideBySide) "-h" else "-v"} -t %$paneId"
 
     fun killPane(paneId: Int): String = "kill-pane -t %$paneId"
 

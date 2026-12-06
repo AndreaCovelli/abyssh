@@ -7,13 +7,8 @@ import io.github.andreacovelli.abyssh.service.ssh.HostKeyPolicy
 import io.github.andreacovelli.abyssh.service.ssh.NativeSshService
 import io.github.andreacovelli.abyssh.service.ssh.RemoteTerm
 import io.github.andreacovelli.abyssh.service.ssh.SshLogin
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.yield
 
-private const val READ_CHUNK_BYTES = 65536
-private const val DETACH_WAIT_READS = 10
-private const val DETACH_WAIT_MS = 20L
+private const val DETACH_TIMEOUT_MS = 200L
 
 /** Sends commands to tmux, which answers each with a reply block in the order they were sent. */
 internal interface TmuxCommandSink {
@@ -62,7 +57,9 @@ internal class TmuxControlLink(
         ssh.setKeepalive(spec.keepaliveIntervalSeconds)
     }
 
-    override fun send(command: String, onReply: (TmuxControlEvent.Reply) -> Unit) = sendAll(listOf(command)) { onReply(it.single()) }
+    override fun send(command: String, onReply: (TmuxControlEvent.Reply) -> Unit) = sendAll(listOf(command)) {
+        onReply(it.single())
+    }
 
     override fun sendAll(commands: List<String>, onReplies: (List<TmuxControlEvent.Reply>) -> Unit) {
         if (commands.isEmpty()) return
@@ -83,26 +80,15 @@ internal class TmuxControlLink(
      * which holds off while the panes have too much output to write. [onOutput] hears of
      * everything that arrives, before it is parsed.
      */
-    suspend fun read(awaitRoom: suspend () -> Unit = {}, onOutput: () -> Unit = {}, onEvent: (TmuxControlEvent) -> Unit) {
-        pacer.onActivity()
-        while (currentCoroutineContext().isActive) {
-            awaitRoom()
-            val chunk = ssh.read(READ_CHUNK_BYTES) ?: return
-            when {
-                chunk.isNotEmpty() -> {
-                    pacer.onActivity()
-                    onOutput()
-                    parser.feed(chunk) { event ->
-                        if (event is TmuxControlEvent.Reply) replies.removeFirstOrNull()?.invoke(event) else onEvent(event)
-                    }
-                    yield()
-                }
-                ssh.isChannelEof() -> return
-                // The read may have taken in the window adjust that lets queued commands
-                // out; once the channel is full again, the wait returns when it frees up.
-                ssh.hasPendingWrites && ssh.flushPendingWrites() -> pacer.onActivity()
-                // Block until output or other work for the thread, or poll when that can't wait.
-                !outputWaiter.awaitOutput { wakeFd -> ssh.waitReadable(wakeFd, MAX_OUTPUT_WAIT_MS) } -> pacer.idle()
+    suspend fun read(
+        awaitRoom: suspend () -> Unit = {},
+        onOutput: () -> Unit = {},
+        onEvent: (TmuxControlEvent) -> Unit,
+    ) {
+        readSshChannel(ssh, pacer, outputWaiter, awaitRoom = awaitRoom) { chunk ->
+            onOutput()
+            parser.feed(chunk) { event ->
+                if (event is TmuxControlEvent.Reply) replies.removeFirstOrNull()?.invoke(event) else onEvent(event)
             }
         }
     }
@@ -111,9 +97,15 @@ internal class TmuxControlLink(
     fun detachAndClose() {
         runCatching {
             ssh.write((TmuxControlCommands.DETACH + "\n").toByteArray(Charsets.UTF_8))
-            repeat(DETACH_WAIT_READS) {
-                if (ssh.read(READ_CHUNK_BYTES) == null || ssh.isChannelEof()) return@runCatching
-                Thread.sleep(DETACH_WAIT_MS)
+            val deadline = monotonicMillis() + DETACH_TIMEOUT_MS
+            while (true) {
+                val chunk = ssh.read(READ_CHUNK_BYTES) ?: return@runCatching
+                if (ssh.isChannelEof()) return@runCatching
+                if (chunk.isNotEmpty() || (ssh.hasPendingWrites && ssh.flushPendingWrites())) continue
+                val remainingMs = (deadline - monotonicMillis()).toInt()
+                if (remainingMs <= 0) return@runCatching
+                val wait = ssh.waitReadable(remainingMs)
+                if (wait == NativeWait.CANNOT_WAIT || wait == NativeWait.WOKEN) return@runCatching
             }
         }
         close()

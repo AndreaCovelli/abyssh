@@ -8,10 +8,7 @@ import io.github.andreacovelli.abyssh.service.terminal.TabSpec
 
 /** The terminal route: one saved host's tabs, or the local shell's. */
 @Immutable
-internal data class TerminalRoute(
-    val hostId: Long?,
-    val localShell: Boolean,
-) {
+internal data class TerminalRoute(val hostId: Long?, val localShell: Boolean) {
     fun owns(spec: TabSpec): Boolean = when {
         localShell -> spec.hostId == null && spec.transport == Transport.LocalShell
         hostId != null -> spec.hostId == hostId
@@ -23,7 +20,7 @@ internal data class TerminalRoute(
     companion object {
         val localShellSpec = TabSpec(
             hostId = null,
-            displayName = "local shell",
+            displayName = "",
             host = "localhost",
             username = "android",
             authMethod = AuthMethod.None,

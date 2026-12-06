@@ -209,7 +209,10 @@ internal class TransferCopy(
         if (offset > 0) {
             // The source ended before the bytes already sent, so it changed. Next time starts over.
             update { it.copy(doneBytes = 0) }
-            throw UiTextException(UiText.Resource(R.string.files_upload_incomplete), "Source is shorter than the partial file")
+            throw UiTextException(
+                UiText.Resource(R.string.files_upload_incomplete),
+                "Source is shorter than the partial file",
+            )
         }
         if (partial != null) remote.delete(temp, isDirectory = false)
         update { it.copy(started = true) }
@@ -219,28 +222,15 @@ internal class TransferCopy(
 
     private suspend fun sendFrom(source: InputStream, offset: Long): Long {
         val buffer = ByteArray(CHUNK_BYTES)
-        var sent = offset
-        var reported = offset
-        var closed = false
-        try {
-            while (true) {
-                pause()
-                val read = source.read(buffer)
-                if (read == -1) break
+        return streamChunks(offset, closeRemote = remote::closeWrite) {
+            val read = source.read(buffer)
+            if (read == -1) {
+                -1
+            } else {
                 remote.writeChunk(buffer.copyOf(read))
-                sent += read
-                if (sent - reported >= PROGRESS_STEP_BYTES) {
-                    reported = sent
-                    update { it.copy(doneBytes = sent) }
-                }
+                read
             }
-            remote.closeWrite()
-            closed = true
-        } finally {
-            update { it.copy(doneBytes = sent) }
-            if (!closed) withContext(NonCancellable) { runCatching { remote.closeWrite() } }
         }
-        return sent
     }
 
     /** Streams the remote file to the local file, continuing when the remote file hasn't changed. */
@@ -266,27 +256,43 @@ internal class TransferCopy(
     }
 
     private suspend fun receiveFrom(output: OutputStream, offset: Long) {
-        var received = offset
+        streamChunks(offset, closeRemote = remote::closeRead) {
+            val chunk = remote.readChunk(CHUNK_BYTES)
+            if (chunk.isEmpty()) {
+                -1
+            } else {
+                output.write(chunk)
+                chunk.size
+            }
+        }
+    }
+
+    private suspend fun streamChunks(
+        offset: Long,
+        closeRemote: suspend () -> Unit,
+        nextChunkBytes: suspend () -> Int,
+    ): Long {
+        var transferred = offset
         var reported = offset
         var closed = false
         try {
             while (true) {
                 pause()
-                val chunk = remote.readChunk(CHUNK_BYTES)
-                if (chunk.isEmpty()) break
-                output.write(chunk)
-                received += chunk.size
-                if (received - reported >= PROGRESS_STEP_BYTES) {
-                    reported = received
-                    update { it.copy(doneBytes = received) }
+                val count = nextChunkBytes()
+                if (count < 0) break
+                transferred += count
+                if (transferred - reported >= PROGRESS_STEP_BYTES) {
+                    reported = transferred
+                    update { it.copy(doneBytes = transferred) }
                 }
             }
-            remote.closeRead()
+            closeRemote()
             closed = true
         } finally {
-            update { it.copy(doneBytes = received) }
-            if (!closed) withContext(NonCancellable) { runCatching { remote.closeRead() } }
+            update { it.copy(doneBytes = transferred) }
+            if (!closed) withContext(NonCancellable) { runCatching { closeRemote() } }
         }
+        return transferred
     }
 
     // The copy loops don't suspend for long, so Stop and closing the tab are noticed here.

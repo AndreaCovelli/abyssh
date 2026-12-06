@@ -8,17 +8,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
-data class TerminalCustomAction(
-    val label: String,
-    val payload: String,
-    val shortcut: String? = null,
-)
+data class TerminalCustomAction(val label: String, val payload: String, val shortcut: String? = null)
 
 @Serializable
-data class TerminalCustomKeyGroup(
-    @SerialName("key") val keyLabel: String,
-    val actions: List<TerminalCustomAction>,
-)
+data class TerminalCustomKeyGroup(@SerialName("key") val keyLabel: String, val actions: List<TerminalCustomAction>)
 
 enum class CustomActionModifier(val label: String, val flag: String) {
     Ctrl("Ctrl", "ctrl"),
@@ -28,10 +21,7 @@ enum class CustomActionModifier(val label: String, val flag: String) {
     Enter("Enter", "enter"),
 }
 
-data class DecodedCustomActionValue(
-    val text: String,
-    val modifiers: Set<CustomActionModifier>,
-)
+data class DecodedCustomActionValue(val text: String, val modifiers: Set<CustomActionModifier>)
 
 private const val MOD_PREFIX = "[[abyss_mods:"
 private const val MOD_SUFFIX = "]]"
@@ -69,11 +59,11 @@ fun decodeCustomActionValue(payload: String): DecodedCustomActionValue {
 }
 
 fun modifierStateForCustomAction(modifiers: Set<CustomActionModifier>): ModifierState = ModifierState(
-        ctrl = CustomActionModifier.Ctrl in modifiers,
-        alt = CustomActionModifier.Alt in modifiers,
-        shift = CustomActionModifier.Shift in modifiers,
-        cmd = CustomActionModifier.Cmd in modifiers,
-    )
+    ctrl = CustomActionModifier.Ctrl in modifiers,
+    alt = CustomActionModifier.Alt in modifiers,
+    shift = CustomActionModifier.Shift in modifiers,
+    cmd = CustomActionModifier.Cmd in modifiers,
+)
 
 object TerminalCustomActionStore {
     // encodeDefaults is left at its default (false) so a null `shortcut` is omitted

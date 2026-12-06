@@ -31,7 +31,10 @@ internal val TmuxWindowCommands: List<Pair<BuiltinCommand, TmuxWindowAction?>> =
 )
 
 /** The shortcut handlers for the tmux window commands, for a tab that shows a tmux window. */
-internal fun tmuxCommandHandlers(vm: TerminalViewModel, overlay: TerminalOverlayState): Map<BuiltinCommand, () -> Unit> =
+internal fun tmuxCommandHandlers(
+    vm: TerminalViewModel,
+    overlay: TerminalOverlayState,
+): Map<BuiltinCommand, () -> Unit> =
     TmuxWindowCommands.associate { (command, action) -> command to { runTmuxCommand(vm, overlay, action) } }
 
 /**
@@ -48,8 +51,7 @@ internal fun runTmuxCommand(vm: TerminalViewModel, overlay: TerminalOverlayState
 }
 
 // The tab's title is the window's `index:name`.
-private fun tmuxWindowName(tab: TabSession): String =
-    tab.sessionState.value.title?.substringAfter(':').orEmpty()
+private fun tmuxWindowName(tab: TabSession): String = tab.sessionState.value.title?.substringAfter(':').orEmpty()
 
 /** Asks for the active tmux window's new name while [TerminalOverlayState.renamingWindow] is set. */
 @Composable

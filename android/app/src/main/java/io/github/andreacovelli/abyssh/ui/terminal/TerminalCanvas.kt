@@ -1,13 +1,13 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.runtime.DisposableEffect
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,18 +16,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
+import io.github.andreacovelli.abyssh.service.terminal.TerminalCellArea
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
 import kotlin.math.floor
 import kotlin.math.max
@@ -325,7 +327,11 @@ fun TerminalGridProbe(
 }
 
 @Composable
-private fun rememberTerminalTextPaints(fonts: TerminalFonts, fontSizeSp: Float, ligatures: Boolean): TerminalTextPaints {
+private fun rememberTerminalTextPaints(
+    fonts: TerminalFonts,
+    fontSizeSp: Float,
+    ligatures: Boolean,
+): TerminalTextPaints {
     val fontSizePx = with(LocalDensity.current) { fontSizeSp.sp.toPx() }
     return remember(fonts, fontSizePx, ligatures) { TerminalTextPaints(fonts, fontSizePx, ligatures) }
 }
@@ -338,14 +344,14 @@ private fun TerminalResizeEffect(
     target: Any?,
     onResize: (cols: Int, rows: Int, cellWidth: Int, cellHeight: Int, widthPx: Int, heightPx: Int) -> Unit,
 ) {
-    var lastResizedGrid by remember(target) { mutableStateOf(0 to 0) }
-    LaunchedEffect(canvasSize, cell, target) {
-        if (canvasSize.width <= 0 || canvasSize.height <= 0) return@LaunchedEffect
+    val lastResizedGrid = remember(target) { IntArray(2) }
+    SideEffect {
+        if (canvasSize.width <= 0 || canvasSize.height <= 0) return@SideEffect
         val cols = max(1, floor(canvasSize.width / cell.width).toInt())
         val rows = max(1, floor(canvasSize.height / cell.height).toInt())
-        val grid = cols to rows
-        if (grid != lastResizedGrid) {
-            lastResizedGrid = grid
+        if (cols != lastResizedGrid[0] || rows != lastResizedGrid[1]) {
+            lastResizedGrid[0] = cols
+            lastResizedGrid[1] = rows
             onResize(cols, rows, cell.widthPx, cell.heightPx, canvasSize.width, canvasSize.height)
         }
     }
@@ -358,23 +364,43 @@ private fun TerminalResizeEffect(
 private class SearchSpanCache {
     private var matches: List<SearchMatch>? = null
     private var current: SearchMatch? = null
-    private var viewport: Any? = null
+    private var viewportScrollY: Int = 0
+    private var rows: Int = -1
+    private var cols: Int = -1
+    private var activeArea: TerminalCellArea? = null
     private var spans: Map<Int, List<Pair<SearchSpan, Boolean>>> = emptyMap()
 
-    fun get(matches: List<SearchMatch>, current: SearchMatch?, snapshot: TerminalSnapshot): Map<Int, List<Pair<SearchSpan, Boolean>>> {
-        val viewport = listOf(snapshot.viewportScrollY, snapshot.rows, snapshot.cols, snapshot.activeArea)
-        if (matches !== this.matches || current != this.current || viewport != this.viewport) {
+    fun get(
+        matches: List<SearchMatch>,
+        current: SearchMatch?,
+        snapshot: TerminalSnapshot,
+    ): Map<Int, List<Pair<SearchSpan, Boolean>>> {
+        if (!sameMatches(matches, current) || !sameViewport(snapshot)) {
             this.matches = matches
             this.current = current
-            this.viewport = viewport
+            viewportScrollY = snapshot.viewportScrollY
+            rows = snapshot.rows
+            cols = snapshot.cols
+            activeArea = snapshot.activeArea
             spans = matches
                 .flatMap { match ->
-                    match.viewportSpans(snapshot.viewportScrollY, snapshot.rows, snapshot.cols, snapshot.activeArea).map { span -> span to (match == current) }
+                    match.viewportSpans(viewportScrollY, rows, cols, activeArea).map { span ->
+                        span to
+                            (match == current)
+                    }
                 }
                 .groupBy { it.first.row }
         }
         return spans
     }
+
+    private fun sameMatches(matches: List<SearchMatch>, current: SearchMatch?): Boolean =
+        matches === this.matches && current == this.current
+
+    private fun sameViewport(snapshot: TerminalSnapshot): Boolean = snapshot.viewportScrollY == viewportScrollY &&
+        snapshot.rows == rows &&
+        snapshot.cols == cols &&
+        snapshot.activeArea == activeArea
 }
 
 private fun TerminalSelection.shiftedBy(deltaCells: Int, focusToo: Boolean): TerminalSelection =

@@ -22,7 +22,7 @@ private data class YaziIcons(val dirs: IconMap, val files: IconMap, val exts: Ic
 
 // Matches one TOML entry: { name = "foo", text = "X", fg = "#aabbcc" }
 private val ENTRY_RE = Regex(
-    """name\s*=\s*"([^"]+)"\s*,\s*text\s*=\s*"([^"]+)"\s*,\s*fg\s*=\s*"#([0-9a-fA-F]{6})""""
+    """name\s*=\s*"([^"]+)"\s*,\s*text\s*=\s*"([^"]+)"\s*,\s*fg\s*=\s*"#([0-9a-fA-F]{6})"""",
 )
 
 private val cache = mutableMapOf<String, YaziIcons>()

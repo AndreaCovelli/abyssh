@@ -1,28 +1,15 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
-import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
-import kotlinx.coroutines.runBlocking
+import io.github.andreacovelli.abyssh.service.terminal.textSnapshot
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SelectionTextTest {
-    private val snapshot = TerminalSnapshot.fromCells(
-        cols = 3,
-        rows = 2,
-        cursorX = 0,
-        cursorY = 0,
-        cursorVisible = false,
-        defaultBgArgb = 0,
-        defaultFgArgb = 0,
-        codepoints = "abcdef".map { it.code }.toIntArray(),
-        fgArgb = IntArray(6),
-        bgArgb = IntArray(6),
-        flags = ByteArray(6),
-        viewportScrollY = 4,
-    )
+    private val snapshot = textSnapshot("abc", "def", viewportScrollY = 4)
 
     @Test
-    fun readsScreenCellsOffsetByTheViewportScroll() = runBlocking {
+    fun readsScreenCellsOffsetByTheViewportScroll() = runTest {
         var asked: List<Int>? = null
         val text = readSelectionText(snapshot, TerminalSelection(anchorIndex = 4, focusIndex = 1)) { a, b, c, d, _ ->
             asked = listOf(a, b, c, d)
@@ -34,19 +21,20 @@ class SelectionTextTest {
     }
 
     @Test
-    fun fallsBackToTheSnapshotWhenTheTerminalHasNoText() = runBlocking {
-        val text = readSelectionText(snapshot, TerminalSelection(anchorIndex = 1, focusIndex = 4)) { _, _, _, _, _ -> null }
+    fun fallsBackToTheSnapshotWhenTheTerminalHasNoText() = runTest {
+        val text =
+            readSelectionText(snapshot, TerminalSelection(anchorIndex = 1, focusIndex = 4)) { _, _, _, _, _ -> null }
 
         assertEquals("bc\nde", text)
     }
 
     @Test
-    fun readsTheSnapshotWithoutAReader() = runBlocking {
+    fun readsTheSnapshotWithoutAReader() = runTest {
         assertEquals("abc", readSelectionText(snapshot, TerminalSelection(anchorIndex = 0, focusIndex = 2), null))
     }
 
     @Test
-    fun asksForARectangleByItsCorners() = runBlocking {
+    fun asksForARectangleByItsCorners() = runTest {
         var asked: List<Any>? = null
         val selection = TerminalSelection(anchorIndex = 4, focusIndex = 2, rectangle = true)
         readSelectionText(snapshot, selection) { a, b, c, d, rectangle ->
@@ -58,7 +46,7 @@ class SelectionTextTest {
     }
 
     @Test
-    fun aRectangleFallsBackToItsColumnsInTheSnapshot() = runBlocking {
+    fun aRectangleFallsBackToItsColumnsInTheSnapshot() = runTest {
         val selection = TerminalSelection(anchorIndex = 4, focusIndex = 2, rectangle = true)
 
         assertEquals("bc\nef", readSelectionText(snapshot, selection) { _, _, _, _, _ -> null })

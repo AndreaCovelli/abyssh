@@ -42,15 +42,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import io.github.andreacovelli.abyssh.R
+import io.github.andreacovelli.abyssh.data.repository.AccessoryBarSettings
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssCard
 import io.github.andreacovelli.abyssh.ui.components.AbyssExpandIcon
-import io.github.andreacovelli.abyssh.ui.components.AbyssSegmentedControl
 import io.github.andreacovelli.abyssh.ui.components.AbyssSectionHeader
+import io.github.andreacovelli.abyssh.ui.components.AbyssSegmentedControl
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
+import io.github.andreacovelli.abyssh.ui.components.SettingSwitchRow
 import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalTabMode
 import io.github.andreacovelli.abyssh.ui.terminal.AccessoryBarPosition
 import io.github.andreacovelli.abyssh.ui.terminal.AccessoryBarPositions
@@ -67,28 +69,28 @@ private val MAX_FONT_SIZE = SettingsRepository.MAX_TERMINAL_FONT_SIZE.toInt()
 @Composable
 internal fun TerminalSettings(
     state: TerminalSettingsState,
-    actions: TerminalSettingsActions,
+    viewModel: SettingsViewModel,
     onOpenSheet: (SettingsSheet) -> Unit,
 ) {
     AbyssSectionHeader(stringResource(R.string.settings_section_terminal))
     Spacer(modifier = Modifier.height(12.dp))
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        FontSizeCard(fontSize = state.fontSize, onFontSizeChanged = actions::setFontSize)
-        ScrollbackCard(scrollbackMb = state.scrollbackMb, onScrollbackChanged = actions::setScrollbackMb)
-        TabModeCard(tabMode = state.tabMode, onTabModeChanged = actions::setTabMode)
-        TerminalTextSettingsCards(state = state.text, actions = actions.text)
+        FontSizeCard(fontSize = state.fontSize, onFontSizeChanged = viewModel::setFontSize)
+        ScrollbackCard(scrollbackMb = state.scrollbackMb, onScrollbackChanged = viewModel::setScrollbackMb)
+        TabModeCard(tabMode = state.tabMode, onTabModeChanged = viewModel::setTabMode)
+        TerminalTextSettingsCards(state = state.text, text = viewModel.text)
         AccessoryKeysCard(
             layoutIds = state.accessoryLayoutIds,
             singleRow = state.accessoryBarSingleRow,
-            onSingleRowChanged = actions::setAccessoryBarSingleRow,
+            onSingleRowChanged = viewModel::setAccessoryBarSingleRow,
             positions = state.accessoryBarPositions,
-            positionActions = actions.accessoryBar,
+            accessoryBar = viewModel.accessoryBar,
             onCustomize = { onOpenSheet(SettingsSheet.AccessoryLayout) },
         )
         CustomActionsCard(
             state = state,
-            onShowFabChanged = actions::setShowCustomActionsFab,
+            onShowFabChanged = viewModel::setShowCustomActionsFab,
             onCustomize = { onOpenSheet(SettingsSheet.CustomActions) },
         )
         AppCommandsCard(
@@ -99,61 +101,61 @@ internal fun TerminalSettings(
             title = stringResource(R.string.settings_local_shell),
             hint = stringResource(R.string.settings_local_shell_hint),
             checked = state.localShellEnabled,
-            onCheckedChange = actions::setLocalShellEnabled,
+            onCheckedChange = viewModel::setLocalShellEnabled,
         )
         SettingSwitchCard(
             title = stringResource(R.string.settings_remote_clipboard),
             hint = stringResource(R.string.settings_remote_clipboard_hint),
             checked = state.remoteClipboardWriteEnabled,
-            onCheckedChange = actions::setRemoteClipboardWriteEnabled,
+            onCheckedChange = viewModel::setRemoteClipboardWriteEnabled,
         )
         SettingSwitchCard(
             title = stringResource(R.string.settings_ctrl_v_pastes),
             hint = stringResource(R.string.settings_ctrl_v_pastes_hint),
             checked = state.ctrlVPastes,
-            onCheckedChange = actions.keys::setCtrlVPastes,
+            onCheckedChange = viewModel::setCtrlVPastes,
         )
         SettingSwitchCard(
             title = stringResource(R.string.settings_tmux_prefix_keys),
             hint = stringResource(R.string.settings_tmux_prefix_keys_hint),
             checked = state.tmuxPrefixKeys,
-            onCheckedChange = actions.keys::setTmuxPrefixKeys,
+            onCheckedChange = viewModel::setTmuxPrefixKeys,
         )
         SettingSwitchCard(
             title = stringResource(R.string.settings_volume_keys_as_arrows),
             hint = stringResource(R.string.settings_volume_keys_as_arrows_hint),
             checked = state.volumeKeysAsArrows,
-            onCheckedChange = actions.keys::setVolumeKeysAsArrows,
+            onCheckedChange = viewModel::setVolumeKeysAsArrows,
         )
         SettingSwitchCard(
             title = stringResource(R.string.settings_keep_screen_awake),
             hint = stringResource(R.string.settings_keep_screen_awake_hint),
             checked = state.keepScreenAwake,
-            onCheckedChange = actions::setKeepScreenAwake,
+            onCheckedChange = viewModel::setKeepScreenAwake,
         )
         SettingSwitchCard(
             title = stringResource(R.string.settings_pause_hidden_output),
             hint = stringResource(R.string.settings_pause_hidden_output_hint),
             checked = state.pauseHiddenOutput,
-            onCheckedChange = actions.connection::setPauseHiddenOutput,
+            onCheckedChange = viewModel::setPauseHiddenOutput,
         )
         SettingSwitchCard(
             title = stringResource(R.string.settings_match_display_refresh_rate),
             hint = stringResource(R.string.settings_match_display_refresh_rate_hint),
             checked = state.matchDisplayRefreshRate,
-            onCheckedChange = actions::setMatchDisplayRefreshRate,
+            onCheckedChange = viewModel::setMatchDisplayRefreshRate,
         )
         SettingSwitchCard(
             title = stringResource(R.string.settings_hide_screen_contents),
             hint = stringResource(R.string.settings_hide_screen_contents_hint),
             checked = state.hideScreenContents,
-            onCheckedChange = actions::setHideScreenContents,
+            onCheckedChange = viewModel::setHideScreenContents,
         )
         SettingSwitchCard(
             title = stringResource(R.string.settings_swipe_typing),
             hint = stringResource(R.string.settings_swipe_typing_hint),
             checked = state.swipeTyping,
-            onCheckedChange = actions::setSwipeTyping,
+            onCheckedChange = viewModel.keyboard::setSwipeTyping,
         )
         // Swipe typing turns the keyboard's suggestions on, so this switch has nothing to change.
         if (!state.swipeTyping) {
@@ -161,10 +163,10 @@ internal fun TerminalSettings(
                 title = stringResource(R.string.settings_disable_autocorrect),
                 hint = stringResource(R.string.settings_disable_autocorrect_hint),
                 checked = state.disableAutocorrect,
-                onCheckedChange = actions::setDisableAutocorrect,
+                onCheckedChange = viewModel.keyboard::setDisableAutocorrect,
             )
         }
-        EchoPredictionCard(mode = state.echoPrediction, onModeChanged = actions::setEchoPrediction)
+        EchoPredictionCard(mode = state.echoPrediction, onModeChanged = viewModel.keyboard::setEchoPrediction)
     }
 }
 
@@ -202,10 +204,7 @@ private fun FontSizeField(current: Int, onFontSizeChanged: (Float) -> Unit) {
 private const val FONT_SIZE_FIELD_DIGITS = 2
 
 @Composable
-private fun FontSizeCard(
-    fontSize: Float,
-    onFontSizeChanged: (Float) -> Unit,
-) {
+private fun FontSizeCard(fontSize: Float, onFontSizeChanged: (Float) -> Unit) {
     val typography = AbyssTypography.current
     val current = fontSize.roundToInt()
 
@@ -241,10 +240,7 @@ private fun FontSizeCard(
 }
 
 @Composable
-private fun ScrollbackCard(
-    scrollbackMb: Int,
-    onScrollbackChanged: (Int) -> Unit,
-) {
+private fun ScrollbackCard(scrollbackMb: Int, onScrollbackChanged: (Int) -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val options = SettingsRepository.TERMINAL_SCROLLBACK_OPTIONS_MB
@@ -274,12 +270,7 @@ private fun ScrollbackCard(
 }
 
 @Composable
-private fun FontSizeStepButton(
-    icon: Int,
-    contentDescription: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
+private fun FontSizeStepButton(icon: Int, contentDescription: String, enabled: Boolean, onClick: () -> Unit) {
     AbyssButton(
         onClick = onClick,
         variant = AbyssButtonVariant.Outlined,
@@ -293,10 +284,7 @@ private fun FontSizeStepButton(
 }
 
 @Composable
-private fun TabModeCard(
-    tabMode: TerminalTabMode,
-    onTabModeChanged: (TerminalTabMode) -> Unit,
-) {
+private fun TabModeCard(tabMode: TerminalTabMode, onTabModeChanged: (TerminalTabMode) -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val density = LocalDensity.current
@@ -351,11 +339,7 @@ private fun TabModeCard(
 }
 
 @Composable
-private fun TabModeMenu(
-    selected: TerminalTabMode,
-    minWidth: Dp,
-    onSelect: (TerminalTabMode) -> Unit,
-) {
+private fun TabModeMenu(selected: TerminalTabMode, minWidth: Dp, onSelect: (TerminalTabMode) -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val shape = RoundedCornerShape(16.dp)
@@ -397,7 +381,7 @@ private fun AccessoryKeysCard(
     singleRow: Boolean,
     onSingleRowChanged: (Boolean) -> Unit,
     positions: AccessoryBarPositions,
-    positionActions: AccessoryBarActions,
+    accessoryBar: AccessoryBarSettings,
     onCustomize: () -> Unit,
 ) {
     val colors = AbyssColors.current
@@ -426,7 +410,7 @@ private fun AccessoryKeysCard(
                 checked = singleRow,
                 onCheckedChange = onSingleRowChanged,
             )
-            AccessoryBarPositionRows(positions = positions, actions = positionActions)
+            AccessoryBarPositionRows(positions = positions, accessoryBar = accessoryBar)
             if (selectedEntries.isEmpty()) {
                 AbyssText(
                     stringResource(R.string.settings_accessory_keys_hint),
@@ -454,7 +438,7 @@ private fun AccessoryKeysCard(
 
 /** Where the accessory bar sits, chosen for portrait and for landscape. */
 @Composable
-private fun AccessoryBarPositionRows(positions: AccessoryBarPositions, actions: AccessoryBarActions) {
+private fun AccessoryBarPositionRows(positions: AccessoryBarPositions, accessoryBar: AccessoryBarSettings) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val labels = mapOf(
@@ -471,19 +455,27 @@ private fun AccessoryBarPositionRows(positions: AccessoryBarPositions, actions: 
             color = colors.textMuted,
         )
     }
-    AbyssText(stringResource(R.string.settings_bar_position_portrait), style = typography.bodySmall, color = colors.textSecondary)
+    AbyssText(
+        stringResource(R.string.settings_bar_position_portrait),
+        style = typography.bodySmall,
+        color = colors.textSecondary,
+    )
     AbyssSegmentedControl(
         options = AccessoryBarPosition.entries,
         labels = labels,
         selected = positions.portrait,
-        onSelect = actions::setPortraitPosition,
+        onSelect = accessoryBar::setPortraitPosition,
     )
-    AbyssText(stringResource(R.string.settings_bar_position_landscape), style = typography.bodySmall, color = colors.textSecondary)
+    AbyssText(
+        stringResource(R.string.settings_bar_position_landscape),
+        style = typography.bodySmall,
+        color = colors.textSecondary,
+    )
     AbyssSegmentedControl(
         options = AccessoryBarPosition.entries,
         labels = labels,
         selected = positions.landscape,
-        onSelect = actions::setLandscapePosition,
+        onSelect = accessoryBar::setLandscapePosition,
     )
 }
 
@@ -527,10 +519,7 @@ private fun CustomActionsCard(
 }
 
 @Composable
-private fun AppCommandsCard(
-    builtinShortcuts: Map<String, String>,
-    onCustomize: () -> Unit,
-) {
+private fun AppCommandsCard(builtinShortcuts: Map<String, String>, onCustomize: () -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val boundCount = builtinShortcuts.count { it.value.isNotEmpty() }

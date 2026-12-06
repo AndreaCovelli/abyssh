@@ -1,6 +1,8 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
+import io.github.andreacovelli.abyssh.service.terminal.testSnapshot
+import io.github.andreacovelli.abyssh.service.terminal.textSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -35,7 +37,8 @@ class TerminalFrameTest {
 
     @Test
     fun `inverse cells swap colors unless selected`() {
-        val flags = byteArrayOf(TerminalSnapshot.CELL_FLAG_INVERSE.toByte(), TerminalSnapshot.CELL_FLAG_INVERSE.toByte())
+        val flags =
+            byteArrayOf(TerminalSnapshot.CELL_FLAG_INVERSE.toByte(), TerminalSnapshot.CELL_FLAG_INVERSE.toByte())
         val row = row("ab", flags = flags, selection = 1..1, colors = colors.copy(selectionForeground = selFg))
 
         assertEquals(fg, row.backgroundAt(0))
@@ -69,7 +72,12 @@ class TerminalFrameTest {
     fun `underlines don't split a text run`() {
         val underline = TerminalSnapshot.UNDERLINE_CURLY.toByte()
 
-        assertEquals(4, row("abcd", decorations = byteArrayOf(0, underline, underline, 0)).textRunEnd(0) { PAINT_PRIMARY })
+        assertEquals(
+            4,
+            row("abcd", decorations = byteArrayOf(0, underline, underline, 0)).textRunEnd(0) {
+                PAINT_PRIMARY
+            },
+        )
     }
 
     @Test
@@ -122,15 +130,10 @@ class TerminalFrameTest {
         colors: TerminalCanvasColors = this.colors,
         blinkTextHidden: Boolean = false,
     ) = TerminalFrame(
-        snapshot = TerminalSnapshot.fromCells(
-            cols = text.length,
-            rows = 1,
-            cursorX = 0,
-            cursorY = 0,
-            cursorVisible = false,
+        snapshot = textSnapshot(
+            text,
             defaultBgArgb = bg,
             defaultFgArgb = fg,
-            codepoints = IntArray(text.length) { text[it].code },
             fgArgb = fgs,
             bgArgb = bgs,
             flags = flags,
@@ -168,18 +171,13 @@ class TerminalFrameTest {
     @Test
     fun `a row's selected columns are the selection inside it`() {
         val frame = TerminalFrame(
-            snapshot = TerminalSnapshot.fromCells(
+            snapshot = testSnapshot(
                 cols = 4,
                 rows = 3,
-                cursorX = 0,
-                cursorY = 0,
-                cursorVisible = false,
                 defaultBgArgb = bg,
                 defaultFgArgb = fg,
-                codepoints = IntArray(12),
                 fgArgb = IntArray(12),
                 bgArgb = IntArray(12),
-                flags = ByteArray(12),
             ),
             cell = cell,
             colors = colors,
@@ -196,18 +194,13 @@ class TerminalFrameTest {
     @Test
     fun `a rectangle selects the same columns in every row it spans`() {
         val frame = TerminalFrame(
-            snapshot = TerminalSnapshot.fromCells(
+            snapshot = testSnapshot(
                 cols = 4,
                 rows = 3,
-                cursorX = 0,
-                cursorY = 0,
-                cursorVisible = false,
                 defaultBgArgb = bg,
                 defaultFgArgb = fg,
-                codepoints = IntArray(12),
                 fgArgb = IntArray(12),
                 bgArgb = IntArray(12),
-                flags = ByteArray(12),
             ),
             cell = cell,
             colors = colors,

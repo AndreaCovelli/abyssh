@@ -1,15 +1,5 @@
 package io.github.andreacovelli.abyssh.ui.screens.settings
 
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
-import androidx.compose.runtime.produceState
-import androidx.compose.material3.Icon
-import androidx.compose.ui.res.painterResource
-import androidx.compose.foundation.layout.size
-import io.github.andreacovelli.abyssh.ui.components.AbyssSectionHeader
-import io.github.andreacovelli.abyssh.ui.components.AbyssExpandIcon
-import io.github.andreacovelli.abyssh.R
-import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -24,16 +14,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -41,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -49,17 +44,23 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
-import io.github.andreacovelli.abyssh.ui.components.AbyssSwitch
+import io.github.andreacovelli.abyssh.ui.components.AbyssExpandIcon
+import io.github.andreacovelli.abyssh.ui.components.AbyssSectionHeader
 import io.github.andreacovelli.abyssh.ui.components.AbyssSegmentedControl
+import io.github.andreacovelli.abyssh.ui.components.AbyssSwitch
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
+import io.github.andreacovelli.abyssh.ui.components.SettingSwitchRow
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 import io.github.andreacovelli.abyssh.ui.theme.GhosttyTheme
 import io.github.andreacovelli.abyssh.ui.theme.GhosttyThemeRegistry
 import io.github.andreacovelli.abyssh.ui.theme.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun ThemeSelectorSection(
@@ -111,11 +112,13 @@ internal fun ThemeSelectorSection(
             onThemeSelected = onDarkThemeSelected,
             themeByName = themeByName,
         )
+
         ThemeMode.Light -> SingleThemePicker(
             currentTheme = lightThemeName,
             onThemeSelected = onLightThemeSelected,
             themeByName = themeByName,
         )
+
         ThemeMode.System -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AbyssText(stringResource(R.string.theme_dark), style = typography.labelSmall, color = colors.textMuted)
             SingleThemePicker(
@@ -135,10 +138,7 @@ internal fun ThemeSelectorSection(
 }
 
 @Composable
-private fun ThemeModePills(
-    themeMode: ThemeMode,
-    onThemeModeChanged: (ThemeMode) -> Unit,
-) {
+private fun ThemeModePills(themeMode: ThemeMode, onThemeModeChanged: (ThemeMode) -> Unit) {
     AbyssSegmentedControl(
         options = ThemeMode.entries,
         labels = ThemeMode.entries.associateWith { stringResource(it.label) },
@@ -159,7 +159,13 @@ private fun SingleThemePicker(
     var expanded by rememberSaveable { mutableStateOf(false) }
     val filteredThemes = remember(themeByName.keys, themeQuery) {
         val query = themeQuery.trim()
-        if (query.isEmpty()) themeByName.keys.toList() else themeByName.keys.filter { it.contains(query, ignoreCase = true) }
+        if (query.isEmpty()) {
+            themeByName.keys.toList()
+        } else {
+            themeByName.keys.filter {
+                it.contains(query, ignoreCase = true)
+            }
+        }
     }
     var showPreview by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -191,7 +197,11 @@ private fun SingleThemePicker(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AbyssText(stringResource(R.string.theme_show_preview), style = typography.label, color = colors.textSecondary)
+                AbyssText(
+                    stringResource(R.string.theme_show_preview),
+                    style = typography.label,
+                    color = colors.textSecondary,
+                )
                 AbyssSwitch(checked = showPreview, onCheckedChange = { showPreview = it })
             }
         }
@@ -221,11 +231,7 @@ private fun SingleThemePicker(
 // ─── Shared widgets ─────────────────────────────────────────────────────────
 
 @Composable
-private fun ThemePickerButton(
-    currentTheme: String,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-) {
+private fun ThemePickerButton(currentTheme: String, expanded: Boolean, onToggle: () -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     AbyssButton(
@@ -347,7 +353,11 @@ private fun ThemePreview(theme: GhosttyTheme, name: String) {
                 Box(
                     modifier = Modifier.width(6.dp).height(6.dp).background(colors.accent),
                 )
-                AbyssText(stringResource(R.string.settings_accessory_preview), style = typography.labelSmall, color = colors.textSecondary)
+                AbyssText(
+                    stringResource(R.string.settings_accessory_preview),
+                    style = typography.labelSmall,
+                    color = colors.textSecondary,
+                )
             }
             AbyssText(name, style = typography.labelSmall, color = colors.textMuted)
         }
@@ -385,7 +395,11 @@ private fun ThemePreviewBody(theme: GhosttyTheme) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AbyssText("→ ", style = mono, color = theme.palette[2])
             AbyssText("bat ", style = mono, color = theme.palette[4])
-            AbyssText("main.zig", style = mono.copy(textDecoration = TextDecoration.Underline), color = theme.palette[6])
+            AbyssText(
+                "main.zig",
+                style = mono.copy(textDecoration = TextDecoration.Underline),
+                color = theme.palette[6],
+            )
         }
         BatPreview(theme = theme, style = mono)
 
@@ -393,7 +407,10 @@ private fun ThemePreviewBody(theme: GhosttyTheme) {
             AbyssText("$ ", style = mono, color = theme.foreground)
             Box(modifier = Modifier.height(10.dp).width(5.dp).background(theme.cursorColor))
         }
-        Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             theme.palette.forEach { paletteColor ->
                 Box(modifier = Modifier.weight(1f).height(10.dp).background(paletteColor))
             }
@@ -406,7 +423,10 @@ private fun BatPreview(theme: GhosttyTheme, style: TextStyle) {
     val chromeColor = theme.palette[8]
     val rule = "─".repeat(40)
 
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
         BasicText(text = "───────┬$rule", style = style.copy(color = chromeColor))
         BasicText(
             text = buildAnnotatedString {
@@ -436,7 +456,8 @@ private enum class TokenRole {
     Type,
     String,
     Number,
-    Function;
+    Function,
+    ;
 
     fun color(theme: GhosttyTheme): Color = when (this) {
         Standard -> theme.foreground

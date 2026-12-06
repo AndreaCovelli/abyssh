@@ -28,7 +28,12 @@ enum class BuiltinCommand(
     Close("close", R.string.command_close, R.string.command_close_description, 'q'),
     Search("search", R.string.command_search, R.string.command_search_description, 'f'),
     Zoom("zoom", R.string.command_zoom, R.string.command_zoom_description, 'z'),
-    PreviousPrompt("previous_prompt", R.string.command_previous_prompt, R.string.command_previous_prompt_description, 'k'),
+    PreviousPrompt(
+        "previous_prompt",
+        R.string.command_previous_prompt,
+        R.string.command_previous_prompt_description,
+        'k',
+    ),
     NextPrompt("next_prompt", R.string.command_next_prompt, R.string.command_next_prompt_description, 'j'),
 
     // tmux control mode only: the menu shows these on a tmux window's tab.

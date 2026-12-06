@@ -76,7 +76,7 @@ class ZmxMultiplexerTest {
     fun parsesSessionListWithLeadingAndTrailingWhitespace() {
         val sessions = ZmxMultiplexer.parseSessions(
             "  name=main\tpid=123\tclients=1\tcreated=0\tstart_dir=/tmp\n " +
-                    "  name=work\tpid=456\tclients=0\tcreated=1\n ",
+                "  name=work\tpid=456\tclients=0\tcreated=1\n ",
         )
 
         assertEquals(

@@ -61,6 +61,7 @@ object DataKeyStore {
         if (hadFile) {
             when (val saved = withRetries { openSaved(file, wrappingAlias) }) {
                 is Saved.Opened -> return Loaded(saved.key, created = false)
+
                 is Saved.Lost -> {
                     Log.w(TAG, "saved data key is lost (${saved.reason}), starting over")
                     if (saved.wrappingKeyBroken) withRetries { keyStore().deleteEntry(wrappingAlias) }
@@ -81,7 +82,11 @@ object DataKeyStore {
                 null
             } ?: return Saved.Lost("wrapping key unusable", wrappingKeyBroken = true)
         val stored = file.readFully()
-        if (stored.size != IV_BYTES + KEY_BYTES + TAG_BYTES) return Saved.Lost("file is ${stored.size} bytes", wrappingKeyBroken = false)
+        if (stored.size !=
+            IV_BYTES + KEY_BYTES + TAG_BYTES
+        ) {
+            return Saved.Lost("file is ${stored.size} bytes", wrappingKeyBroken = false)
+        }
         return try {
             Saved.Opened(SecretKeySpec(unwrap(wrapping, stored), "AES"))
         } catch (_: AEADBadTagException) {

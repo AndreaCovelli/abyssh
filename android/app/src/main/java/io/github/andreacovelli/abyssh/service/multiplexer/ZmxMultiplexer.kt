@@ -11,33 +11,28 @@ object ZmxMultiplexer : Multiplexer {
         "if ! command -v zmx >/dev/null 2>&1; then printf 'zmx executable not found\\n' >&2; (exit 127); " +
             "else zmx list 2>/dev/null; fi"
 
-    override fun parseSessions(output: String): List<RemoteMultiplexerSession> =
-        output
-            .lineSequence()
-            .mapNotNull { line ->
-                val trimmed = line.trim()
-                if (trimmed.isBlank()) return@mapNotNull null
-                val fields = trimmed
-                    .split('\t')
-                    .mapNotNull { part ->
-                        val separator = part.indexOf('=')
-                        if (separator <= 0) return@mapNotNull null
-                        part.substring(0, separator) to part.substring(separator + 1)
-                    }
-                    .toMap()
-                val name = fields["name"]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                RemoteMultiplexerSession(
-                    name = name,
-                    clients = fields["clients"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
-                )
-            }
-            .toList()
+    override fun parseSessions(output: String): List<RemoteMultiplexerSession> = output
+        .lineSequence()
+        .mapNotNull { line ->
+            val trimmed = line.trim()
+            if (trimmed.isBlank()) return@mapNotNull null
+            val fields = trimmed
+                .split('\t')
+                .mapNotNull { part ->
+                    val separator = part.indexOf('=')
+                    if (separator <= 0) return@mapNotNull null
+                    part.substring(0, separator) to part.substring(separator + 1)
+                }
+                .toMap()
+            val name = fields["name"]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            RemoteMultiplexerSession(
+                name = name,
+                clients = fields["clients"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+            )
+        }
+        .toList()
 
-    override fun launchCommand(
-        sessionName: String,
-        createIfMissing: Boolean,
-        trustedRemoteName: Boolean,
-    ): String {
+    override fun launchCommand(sessionName: String, createIfMissing: Boolean, trustedRemoteName: Boolean): String {
         val target = shellQuote(sessionName)
         return if (createIfMissing) {
             "exec zmx attach $target"

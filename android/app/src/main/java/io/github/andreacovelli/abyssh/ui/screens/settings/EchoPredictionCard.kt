@@ -18,10 +18,7 @@ import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 
 /** Chooses when typed text shows before the host echoes it. */
 @Composable
-internal fun EchoPredictionCard(
-    mode: EchoPredictionMode,
-    onModeChanged: (EchoPredictionMode) -> Unit,
-) {
+internal fun EchoPredictionCard(mode: EchoPredictionMode, onModeChanged: (EchoPredictionMode) -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val labels = mapOf(

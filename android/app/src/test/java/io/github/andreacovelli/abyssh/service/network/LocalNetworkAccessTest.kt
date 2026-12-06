@@ -20,8 +20,14 @@ class LocalNetworkAccessTest {
     @Test
     fun publicAndLoopbackAddressesAreNot() {
         val remote = listOf(
-            "8.8.8.8", "172.32.0.1", "100.63.255.255", "100.128.0.1", "127.0.0.1", "0.0.0.0",
-            "2001:4860:4860::8888", "::1",
+            "8.8.8.8",
+            "172.32.0.1",
+            "100.63.255.255",
+            "100.128.0.1",
+            "127.0.0.1",
+            "0.0.0.0",
+            "2001:4860:4860::8888",
+            "::1",
         )
         assertEquals(emptyList<String>(), remote.filter(::isLocal))
     }

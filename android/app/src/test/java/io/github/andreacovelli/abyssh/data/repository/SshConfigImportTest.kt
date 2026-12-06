@@ -46,7 +46,8 @@ class SshConfigImportTest {
 
     @Test
     fun `a name in use gets a number`() {
-        val plan = planSshConfigImport(config(SshConfigHost("web", "other.example.org", 22, "me", false)), listOf(existing))
+        val plan =
+            planSshConfigImport(config(SshConfigHost("web", "other.example.org", 22, "me", false)), listOf(existing))
         assertEquals("web-2", plan.hosts.single().name)
     }
 

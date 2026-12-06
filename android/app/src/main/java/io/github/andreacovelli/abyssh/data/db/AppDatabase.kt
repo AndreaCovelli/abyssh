@@ -52,8 +52,8 @@ abstract class AppDatabase : RoomDatabase() {
         private var instance: AppDatabase? = null
 
         fun getInstance(context: Context): AppDatabase = instance ?: synchronized(this) {
-                instance ?: open(context.applicationContext).also { instance = it }
-            }
+            instance ?: open(context.applicationContext).also { instance = it }
+        }
 
         private fun open(context: Context): AppDatabase {
             // Loading the key reaches the Keystore and the disk, so it waits until Room

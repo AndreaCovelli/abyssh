@@ -25,7 +25,8 @@ class TerminalSnapshotRowsTest {
         val extrasOffset = cellsStart + rows.size * cols * 15
         val extrasSize = 4 + extras.values.sumOf { 8 + it.size * 4 }
         val raw = ByteBuffer.allocate(extrasOffset + extrasSize).order(ByteOrder.LITTLE_ENDIAN)
-        val header = intArrayOf(cols, lines.size, cursorX, 0, 1, 0, 0, 0, 255, 255, 255, extrasOffset, 0, 0, 0, 0, cursorBlink)
+        val header =
+            intArrayOf(cols, lines.size, cursorX, 0, 1, 0, 0, 0, 255, 255, 255, extrasOffset, 0, 0, 0, 0, cursorBlink)
         header.forEach { raw.putInt(it) }
         raw.putInt(rows.size)
         rows.forEach { raw.putInt(it) }
@@ -53,7 +54,9 @@ class TerminalSnapshotRowsTest {
         return raw
     }
 
-    private fun TerminalSnapshot.line(row: Int): String = (0 until cols).map { codepointAt(row * cols + it).toChar() }.joinToString("")
+    private fun TerminalSnapshot.line(row: Int): String = (0 until cols).map {
+        codepointAt(row * cols + it).toChar()
+    }.joinToString("")
 
     @Test
     fun `a partial snapshot reuses the rows it leaves out`() {
@@ -158,8 +161,12 @@ class TerminalSnapshotRowsTest {
 
     @Test
     fun `the cursor blinks as the app asked, else as the setting says`() {
-        val asked = TerminalSnapshot.fromByteBuffer(encode(listOf("ab"), cursorBlink = TerminalSnapshot.CURSOR_BLINK_BLINKING))
-        val steady = TerminalSnapshot.fromByteBuffer(encode(listOf("ab"), cursorBlink = TerminalSnapshot.CURSOR_BLINK_STEADY))
+        val asked = TerminalSnapshot.fromByteBuffer(
+            encode(listOf("ab"), cursorBlink = TerminalSnapshot.CURSOR_BLINK_BLINKING),
+        )
+        val steady = TerminalSnapshot.fromByteBuffer(
+            encode(listOf("ab"), cursorBlink = TerminalSnapshot.CURSOR_BLINK_STEADY),
+        )
         val unset = TerminalSnapshot.fromByteBuffer(encode(listOf("ab")))
 
         assertEquals(TerminalSnapshot.CURSOR_BLINK_BLINKING, asked.cursorBlink)

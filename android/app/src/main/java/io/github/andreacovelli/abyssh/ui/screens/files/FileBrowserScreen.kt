@@ -1,19 +1,5 @@
 package io.github.andreacovelli.abyssh.ui.screens.files
 
-import io.github.andreacovelli.abyssh.ui.components.asString
-import io.github.andreacovelli.abyssh.ui.components.onSecondaryClick
-
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.draw.clip
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.ui.res.painterResource
-import io.github.andreacovelli.abyssh.ui.components.AbyssIconButton
-import io.github.andreacovelli.abyssh.R
-import io.github.andreacovelli.abyssh.service.terminal.FileTransfer
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
@@ -33,6 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,10 +33,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.andreacovelli.abyssh.R
+import io.github.andreacovelli.abyssh.service.terminal.FileTransfer
+import io.github.andreacovelli.abyssh.ui.components.AbyssIconButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
+import io.github.andreacovelli.abyssh.ui.components.asString
+import io.github.andreacovelli.abyssh.ui.components.onSecondaryClick
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 
@@ -93,7 +92,13 @@ fun FileBrowserScreen(
     // Back returns to the terminal from the home folder, as from the top of the tree; the
     // Up button goes on above home, up to the root.
     val goUpOrBack = {
-        if (state.currentPath == "/" || state.currentPath == state.resolvedHomePath) actions.onBackToTerminal() else actions.onGoUp()
+        if (state.currentPath == "/" ||
+            state.currentPath == state.resolvedHomePath
+        ) {
+            actions.onBackToTerminal()
+        } else {
+            actions.onGoUp()
+        }
     }
     BackHandler(onBack = goUpOrBack)
     // Registered later, so back clears a filter before it leaves the folder.
@@ -210,11 +215,15 @@ private fun FileBrowserStatus(
     val typography = AbyssTypography.current
     when {
         state.isLoading -> AbyssText(stringResource(R.string.files_loading), style = typography.body)
+
         state.error != null -> AbyssText(state.error.asString(), style = typography.body, color = colors.error)
+
         state.entries.isEmpty() ->
             AbyssText(stringResource(R.string.files_empty), style = typography.body, color = colors.textMuted)
+
         filteredEntries.isEmpty() ->
             AbyssText(stringResource(R.string.files_no_matches), style = typography.body, color = colors.textMuted)
+
         else -> list()
     }
 }
@@ -278,7 +287,9 @@ private fun FileEntryRow(
                 }
                 if (entry.type != FileEntryType.Directory) {
                     FileMenuItem(stringResource(R.string.action_open), colors.textPrimary) { choose(actions.onOpen) }
-                    FileMenuItem(stringResource(R.string.action_download), colors.textPrimary) { choose(actions.onDownload) }
+                    FileMenuItem(stringResource(R.string.action_download), colors.textPrimary) {
+                        choose(actions.onDownload)
+                    }
                 }
                 FileMenuItem(stringResource(R.string.action_rename), colors.textPrimary) { choose(actions.onRename) }
                 FileMenuItem(stringResource(R.string.action_delete), colors.error) { choose(actions.onDelete) }

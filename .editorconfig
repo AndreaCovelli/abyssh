@@ -13,7 +13,8 @@ max_line_length = 120
 ij_kotlin_allow_trailing_comma = true
 ij_kotlin_allow_trailing_comma_on_call_site = true
 ktlint_code_style = android_studio
-ktlint_function_naming_ignore_when_annotated_with = Composable
+ktlint_standard_filename = disabled
+ktlint_function_naming_ignore_when_annotated_with = Composable,Test,ParameterizedTest
 
 [*.{yml,yaml,json,toml}]
 indent_style = space

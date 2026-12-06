@@ -1,21 +1,17 @@
 package io.github.andreacovelli.abyssh.service.ssh
 
+import io.github.andreacovelli.abyssh.service.NativeLibrary
+
 // One external fun per JNI export in zig-src/src/bridge.
 @Suppress("TooManyFunctions")
 class NativeSshBridge {
-    companion object {
-        private val loadError: Throwable? =
-            runCatching { System.loadLibrary("abyssh_jni") }.exceptionOrNull()
+    init {
+        NativeLibrary.ensureLoaded()
     }
 
-    fun isLoaded(): Boolean = loadError == null
+    fun isLoaded(): Boolean = NativeLibrary.isLoaded()
 
-    fun nativeStatus(): String = if (loadError == null) {
-            "loaded"
-        } else {
-            val message = loadError.message?.takeIf { it.isNotBlank() } ?: "unknown"
-            "not loaded (${loadError::class.simpleName}: $message)"
-        }
+    fun nativeStatus(): String = NativeLibrary.status()
 
     external fun nativeCreateSession(): Long
 
@@ -29,7 +25,13 @@ class NativeSshBridge {
      * the key types to ask for first, comma-separated, as [nativeGetHostKeyAlgorithm]
      * names them (`ED25519,RSA`); empty keeps the default order.
      */
-    external fun nativeConnect(handle: Long, host: String, port: Int, username: String, preferredHostKeyTypes: String): Boolean
+    external fun nativeConnect(
+        handle: Long,
+        host: String,
+        port: Int,
+        username: String,
+        preferredHostKeyTypes: String,
+    ): Boolean
 
     external fun nativeGetLastError(handle: Long): String?
 
@@ -78,13 +80,7 @@ class NativeSshBridge {
     external fun nativeRunSideCommand(handle: Long, command: String, timeoutMs: Int): ByteArray?
 
     /** Sends the PTY size: 1 once sent, 0 when the send buffer stays full, -1 on failure. */
-    external fun nativeResize(
-        handle: Long,
-        cols: Int,
-        rows: Int,
-        widthPx: Int,
-        heightPx: Int,
-    ): Int
+    external fun nativeResize(handle: Long, cols: Int, rows: Int, widthPx: Int, heightPx: Int): Int
 
     /** What stdout and stderr hold now, empty when nothing has arrived, or null when the read fails. */
     external fun nativeRead(handle: Long, maxBytes: Int): ByteArray?

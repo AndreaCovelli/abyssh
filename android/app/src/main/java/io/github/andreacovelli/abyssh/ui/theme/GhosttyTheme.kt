@@ -41,7 +41,7 @@ data class GhosttyTheme(
                     } else {
                         props[key] = value
                     }
-            }
+                }
 
             val bg = parseHexColor(props["background"] ?: "#000000")
             val fg = parseHexColor(props["foreground"] ?: "#ffffff")
@@ -217,8 +217,7 @@ fun Color.toRgbIntArray(): IntArray = intArrayOf(
     (blue * 255f).roundToInt().coerceIn(0, 255),
 )
 
-private fun colorChannelToByte(value: Float): Byte =
-    (value * 255f).roundToInt().coerceIn(0, 255).toByte()
+private fun colorChannelToByte(value: Float): Byte = (value * 255f).roundToInt().coerceIn(0, 255).toByte()
 
 private fun defaultTerminalPaletteColor(index: Int): Color {
     if (index in DEFAULT_ANSI_COLORS.indices) {

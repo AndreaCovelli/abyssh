@@ -12,13 +12,17 @@ import kotlinx.serialization.json.Json
  * still run it.
  */
 @Serializable
-data class ShortcutMenuLayout(
-    val order: List<String> = emptyList(),
-    val hidden: Set<String> = emptySet(),
-) {
+data class ShortcutMenuLayout(val order: List<String> = emptyList(), val hidden: Set<String> = emptySet()) {
     fun isShown(id: String): Boolean = id !in hidden
 
-    fun withShown(id: String, shown: Boolean): ShortcutMenuLayout = copy(hidden = if (shown) hidden - id else hidden + id)
+    fun withShown(id: String, shown: Boolean): ShortcutMenuLayout = copy(
+        hidden = if (shown) {
+            hidden - id
+        } else {
+            hidden +
+                id
+        },
+    )
 
     /**
      * [ids], given in their default order, in this layout's order. An item the layout

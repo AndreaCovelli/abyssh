@@ -7,22 +7,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HostSectionsTest {
-    private fun host(
-        id: Long,
-        name: String,
-        group: String = "",
-        favorite: Boolean = false,
-        lastConnected: Long = 0L,
-    ) = HostProfile(
-        id = id,
-        name = name,
-        host = "$name.example.org",
-        port = 22,
-        username = "me",
-        groupName = group,
-        favorite = favorite,
-        lastConnectedAtEpochMs = lastConnected,
-    )
+    private fun host(id: Long, name: String, group: String = "", favorite: Boolean = false, lastConnected: Long = 0L) =
+        HostProfile(
+            id = id,
+            name = name,
+            host = "$name.example.org",
+            port = 22,
+            username = "me",
+            groupName = group,
+            favorite = favorite,
+            lastConnectedAtEpochMs = lastConnected,
+        )
 
     @Test
     fun `no hosts make no sections`() {
@@ -46,19 +41,28 @@ class HostSectionsTest {
         )
         assertEquals(listOf("", "home", "Work", ""), sections.map { it.groupName })
         // A favourite shows once, among the favourites.
-        assertEquals(listOf(listOf(4L), listOf(3L), listOf(2L), listOf(1L)), sections.map { s -> s.hosts.map { it.id } })
+        assertEquals(
+            listOf(listOf(4L), listOf(3L), listOf(2L), listOf(1L)),
+            sections.map { s ->
+                s.hosts.map { it.id }
+            },
+        )
     }
 
     @Test
     fun `groups differing in capitals or spaces are one group`() {
-        val sections = organizeHosts(listOf(host(1, "a", group = "Work"), host(2, "b", group = " work ")), HostSort.Name)
+        val sections =
+            organizeHosts(listOf(host(1, "a", group = "Work"), host(2, "b", group = " work ")), HostSort.Name)
         assertEquals("Work", sections.single().groupName)
         assertEquals(2, sections.single().hosts.size)
     }
 
     @Test
     fun `a blank group counts as none`() {
-        assertEquals(HostSectionKind.Ungrouped, organizeHosts(listOf(host(1, "a", group = "  ")), HostSort.Name).single().kind)
+        assertEquals(
+            HostSectionKind.Ungrouped,
+            organizeHosts(listOf(host(1, "a", group = "  ")), HostSort.Name).single().kind,
+        )
     }
 
     @Test
@@ -70,13 +74,16 @@ class HostSectionsTest {
 
     @Test
     fun `names sort without regard to capitals`() {
-        val names = organizeHosts(listOf(host(1, "b"), host(2, "A"), host(3, "C")), HostSort.Name).single().hosts.map { it.name }
+        val names = organizeHosts(listOf(host(1, "b"), host(2, "A"), host(3, "C")), HostSort.Name).single().hosts.map {
+            it.name
+        }
         assertEquals(listOf("A", "b", "C"), names)
     }
 
     @Test
     fun `last connected sorts newest first, with hosts never connected last by name`() {
-        val hosts = listOf(host(1, "b"), host(2, "a"), host(3, "old", lastConnected = 10), host(4, "new", lastConnected = 20))
+        val hosts =
+            listOf(host(1, "b"), host(2, "a"), host(3, "old", lastConnected = 10), host(4, "new", lastConnected = 20))
         val names = organizeHosts(hosts, HostSort.LastConnected).single().hosts.map { it.name }
         assertEquals(listOf("new", "old", "a", "b"), names)
     }

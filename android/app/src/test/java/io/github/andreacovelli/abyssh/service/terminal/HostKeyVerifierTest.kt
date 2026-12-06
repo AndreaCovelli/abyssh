@@ -7,9 +7,11 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -48,7 +50,7 @@ class HostKeyVerifierTest {
     }
 
     @Test
-    fun `an unknown key is saved once the user accepts it`() {
+    fun `an unknown key is saved once the user accepts it`() = runTest {
         val result = verifyInBackground("h", 22, "ED25519", trusted)
         val prompt = awaitPrompt()
         assertEquals("h", prompt.host)
@@ -62,7 +64,7 @@ class HostKeyVerifierTest {
     }
 
     @Test
-    fun `a changed key is rejected and the trusted one kept`() {
+    fun `a changed key is rejected and the trusted one kept`() = runTest {
         store.saveKey("h", 22, "ED25519", trusted)
 
         val result = verifyInBackground("h", 22, "ED25519", other)
@@ -74,7 +76,7 @@ class HostKeyVerifierTest {
     }
 
     @Test
-    fun `a key of another type counts as changed`() {
+    fun `a key of another type counts as changed`() = runTest {
         store.saveKey("h", 22, "ED25519", trusted)
 
         val result = verifyInBackground("h", 22, "RSA", other)
@@ -86,7 +88,7 @@ class HostKeyVerifierTest {
     }
 
     @Test
-    fun `cancelling ends the wait without trusting the key`() {
+    fun `cancelling ends the wait without trusting the key`() = runTest {
         val result = verifyInBackground("h", 22, "ED25519", trusted)
         awaitPrompt()
 
@@ -101,7 +103,7 @@ class HostKeyVerifierTest {
     private fun verifyInBackground(host: String, port: Int, algorithm: String, key: ByteArray) =
         CompletableFuture.supplyAsync { verifier.verify(host, port, algorithm, key) }
 
-    private fun awaitPrompt(): HostKeyPrompt = runBlocking {
+    private suspend fun awaitPrompt(): HostKeyPrompt = withContext(Dispatchers.Default) {
         withTimeout(5_000) { verifier.prompt.filterNotNull().first() }
     }
 }

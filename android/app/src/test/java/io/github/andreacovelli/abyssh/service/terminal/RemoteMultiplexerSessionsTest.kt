@@ -5,7 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.andreacovelli.abyssh.model.MultiplexerType
 import io.github.andreacovelli.abyssh.service.multiplexer.RemoteMultiplexerSession
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyStore
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -34,7 +34,7 @@ class RemoteMultiplexerSessionsTest {
         RemoteMultiplexerSessions(preflight = preflight, tmuxControl = { control }, tabs = { emptyList() })
 
     @Test
-    fun `an open tmux connection lists the sessions without a new SSH connection`() = runBlocking {
+    fun `an open tmux connection lists the sessions without a new SSH connection`() = runTest {
         val listed = listOf(RemoteMultiplexerSession(name = "abyssh-1", clients = 1))
 
         val result = sessions { listed }.list(SPEC)
@@ -44,7 +44,7 @@ class RemoteMultiplexerSessionsTest {
     }
 
     @Test
-    fun `a tmux connection that can't list falls back to a new SSH connection`() = runBlocking {
+    fun `a tmux connection that can't list falls back to a new SSH connection`() = runTest {
         // Unit tests run without the native library, so the new connection fails.
         val result = runCatching { sessions { null }.list(SPEC) }
 
@@ -53,7 +53,7 @@ class RemoteMultiplexerSessionsTest {
     }
 
     @Test
-    fun `without a tmux connection the sessions come from a new SSH connection`() = runBlocking {
+    fun `without a tmux connection the sessions come from a new SSH connection`() = runTest {
         runCatching { sessions(null).list(SPEC) }
 
         assertEquals(1, probes)

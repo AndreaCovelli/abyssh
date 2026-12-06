@@ -43,6 +43,7 @@ internal class SessionForegroundTracker(private val context: Context) {
                 this.label = label
                 this.endsSeveral = endsSeveral
             }
+
             label == null && running -> {
                 SessionForegroundService.stop(context)
                 running = false

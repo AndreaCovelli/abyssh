@@ -11,10 +11,11 @@ fun interface HostKeyPolicy {
 }
 
 /** A policy that decides with [verify] and asks the handshake for the key types this store trusts. */
-fun HostKeyStore.policy(verify: (host: String, port: Int, algorithm: String, keyBytes: ByteArray) -> Boolean): HostKeyPolicy =
-    object : HostKeyPolicy {
-        override fun verify(host: String, port: Int, algorithm: String, keyBytes: ByteArray): Boolean =
-            verify(host, port, algorithm, keyBytes)
+fun HostKeyStore.policy(
+    verify: (host: String, port: Int, algorithm: String, keyBytes: ByteArray) -> Boolean,
+): HostKeyPolicy = object : HostKeyPolicy {
+    override fun verify(host: String, port: Int, algorithm: String, keyBytes: ByteArray): Boolean =
+        verify(host, port, algorithm, keyBytes)
 
-        override fun trustedAlgorithms(host: String, port: Int): List<String> = storedAlgorithms(host, port)
-    }
+    override fun trustedAlgorithms(host: String, port: Int): List<String> = storedAlgorithms(host, port)
+}

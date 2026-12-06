@@ -44,15 +44,15 @@ class SftpSession internal constructor(
     override suspend fun fileInfo(path: String): RemoteFileInfo? = withContext(dispatcher) { ssh.sftp.fileInfo(path) }
 
     /** Opens [path] for [readChunk], from [offset]. */
-    override suspend fun openRead(path: String, offset: Long) = withContext(dispatcher) { ssh.sftp.openRead(path, offset) }
+    override suspend fun openRead(path: String, offset: Long) =
+        withContext(dispatcher) { ssh.sftp.openRead(path, offset) }
 
     /** The next bytes of the file [openRead] opened, up to [maxBytes]; empty at its end. */
     override suspend fun readChunk(maxBytes: Int): ByteArray = withContext(dispatcher) { ssh.sftp.readChunk(maxBytes) }
 
     override suspend fun closeRead() = withContext(dispatcher) { ssh.sftp.closeRead() }
 
-    override suspend fun delete(path: String, isDirectory: Boolean) =
-        withContext(dispatcher) {
-            if (isDirectory) ssh.sftp.deleteDirectory(path) else ssh.sftp.deleteFile(path)
-        }
+    override suspend fun delete(path: String, isDirectory: Boolean) = withContext(dispatcher) {
+        if (isDirectory) ssh.sftp.deleteDirectory(path) else ssh.sftp.deleteFile(path)
+    }
 }

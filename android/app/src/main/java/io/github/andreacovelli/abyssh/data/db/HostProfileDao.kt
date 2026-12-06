@@ -3,6 +3,7 @@ package io.github.andreacovelli.abyssh.data.db
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
+import androidx.room.MapColumn
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
@@ -64,13 +65,19 @@ abstract class HostProfileDao(private val db: AppDatabase) {
 
     @Query(
         "SELECT keyId AS keyId, COUNT(*) AS count FROM host_profiles " +
-            "WHERE keyId IS NOT NULL GROUP BY keyId"
+            "WHERE keyId IS NOT NULL GROUP BY keyId",
     )
-    abstract fun observeKeyUsage(): Flow<List<KeyUsageCount>>
+    abstract fun observeKeyUsage(): Flow<
+        Map<
+            @MapColumn("keyId")
+            Long,
+            @MapColumn("count")
+            Int,
+            >,
+        >
 
     /** The names of hosts with a saved password or passphrase that can't be opened. */
-    suspend fun unreadableNames(): List<String> =
-        getAllSealed().filter { unreadable(it).any }.map { it.name }
+    suspend fun unreadableNames(): List<String> = getAllSealed().filter { unreadable(it).any }.map { it.name }
 
     /** Which saved secrets of the host with this [id] can't be opened. */
     suspend fun unreadableSecrets(id: Long): SavedSecrets = getByIdSealed(id)?.let(::unreadable) ?: SavedSecrets()
@@ -100,11 +107,10 @@ abstract class HostProfileDao(private val db: AppDatabase) {
         updateSecretsSealed(id, sealed.password, sealed.keyPassphrase)
     }
 
-    private fun seal(profile: HostProfile, id: Long): HostProfile =
-        profile.copy(
-            password = db.secretBox.seal(profile.password, SecretBox.hostPassword(id)),
-            keyPassphrase = db.secretBox.seal(profile.keyPassphrase, SecretBox.hostKeyPassphrase(id)),
-        )
+    private fun seal(profile: HostProfile, id: Long): HostProfile = profile.copy(
+        password = db.secretBox.seal(profile.password, SecretBox.hostPassword(id)),
+        keyPassphrase = db.secretBox.seal(profile.keyPassphrase, SecretBox.hostKeyPassphrase(id)),
+    )
 
     // An empty value means "nothing typed" for a secret that read as empty only because it
     // can't be opened, so it replaces the stored value only when listed in [discard].
@@ -120,22 +126,18 @@ abstract class HostProfileDao(private val db: AppDatabase) {
         )
     }
 
-    private fun unreadable(sealed: HostProfile) =
-        SavedSecrets(
-            password = db.secretBox.openOrNull(sealed.password, SecretBox.hostPassword(sealed.id)) == null,
-            keyPassphrase =
-                db.secretBox.openOrNull(sealed.keyPassphrase, SecretBox.hostKeyPassphrase(sealed.id)) == null,
-        )
+    private fun unreadable(sealed: HostProfile) = SavedSecrets(
+        password = db.secretBox.openOrNull(sealed.password, SecretBox.hostPassword(sealed.id)) == null,
+        keyPassphrase =
+            db.secretBox.openOrNull(sealed.keyPassphrase, SecretBox.hostKeyPassphrase(sealed.id)) == null,
+    )
 
-    private fun open(profile: HostProfile): HostProfile =
-        profile.copy(
-            password = db.secretBox.openOrNull(profile.password, SecretBox.hostPassword(profile.id)).orEmpty(),
-            keyPassphrase =
-                db.secretBox.openOrNull(profile.keyPassphrase, SecretBox.hostKeyPassphrase(profile.id)).orEmpty(),
-        )
+    private fun open(profile: HostProfile): HostProfile = profile.copy(
+        password = db.secretBox.openOrNull(profile.password, SecretBox.hostPassword(profile.id)).orEmpty(),
+        keyPassphrase =
+            db.secretBox.openOrNull(profile.keyPassphrase, SecretBox.hostKeyPassphrase(profile.id)).orEmpty(),
+    )
 }
-
-data class KeyUsageCount(val keyId: Long, val count: Int)
 
 /** A selection of the secrets saved with a host. */
 data class SavedSecrets(val password: Boolean = false, val keyPassphrase: Boolean = false) {

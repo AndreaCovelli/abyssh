@@ -2,7 +2,7 @@ package io.github.andreacovelli.abyssh.ui.screens.terminal
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
+import io.github.andreacovelli.abyssh.service.terminal.testSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -131,17 +131,11 @@ class TerminalZoomStateTest {
         assertEquals(Offset(500f, 1000f), snapshot.copy(cursorY = 2).cursorFocus(size))
     }
 
-    private fun snapshot(cursorX: Int, cursorY: Int, visible: Boolean) = TerminalSnapshot.fromCells(
+    private fun snapshot(cursorX: Int, cursorY: Int, visible: Boolean) = testSnapshot(
         cols = 10,
         rows = 2,
         cursorX = cursorX,
         cursorY = cursorY,
         cursorVisible = visible,
-        defaultBgArgb = 0,
-        defaultFgArgb = 0,
-        codepoints = IntArray(20),
-        fgArgb = IntArray(20),
-        bgArgb = IntArray(20),
-        flags = ByteArray(20),
     )
 }

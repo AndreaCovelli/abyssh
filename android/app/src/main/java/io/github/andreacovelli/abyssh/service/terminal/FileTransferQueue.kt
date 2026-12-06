@@ -4,6 +4,7 @@ import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.model.UiTextException
 import io.github.andreacovelli.abyssh.model.toUiText
+import io.github.andreacovelli.abyssh.service.suspendRunCatching
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -53,7 +54,14 @@ class FileTransferQueue internal constructor(
     val events: SharedFlow<TransferEvent> = eventFlow.asSharedFlow()
 
     /** Uploads [localUri] to [remotePath]. [existingMode] is the mode of a file it may replace. */
-    fun enqueueUpload(tabId: String, remotePath: String, name: String, localUri: String, size: Long, existingMode: Int?) {
+    fun enqueueUpload(
+        tabId: String,
+        remotePath: String,
+        name: String,
+        localUri: String,
+        size: Long,
+        existingMode: Int?,
+    ) {
         enqueue(
             FileTransfer(
                 id = nextId.incrementAndGet(),
@@ -112,7 +120,7 @@ class FileTransferQueue internal constructor(
         stopRequests -= id
         scope.launch(ioDispatcher) {
             val remote = if (row.kind == TransferKind.Upload && row.started) {
-                runCatching { remoteFor(row.tabId) }.getOrNull()
+                suspendRunCatching { remoteFor(row.tabId) }.getOrNull()
             } else {
                 null
             }
@@ -154,9 +162,9 @@ class FileTransferQueue internal constructor(
     private suspend fun cleanUp(row: FileTransfer, remote: RemoteTransferFiles?) {
         if (!row.started) return
         if (row.kind == TransferKind.Upload) {
-            runCatching { remote?.delete(checkNotNull(row.tempPath), isDirectory = false) }
+            suspendRunCatching { remote?.delete(checkNotNull(row.tempPath), isDirectory = false) }
         } else {
-            runCatching { local.delete(row.localUri) }
+            suspendRunCatching { local.delete(row.localUri) }
         }
     }
 
@@ -245,7 +253,9 @@ class FileTransferQueue internal constructor(
                 synchronized(lock) { uploadsFinished.merge(transfer.tabId, 1, Int::plus) }
                 eventFlow.tryEmit(TransferEvent.Uploaded(transfer.tabId))
             }
+
             TransferKind.Download -> eventFlow.tryEmit(TransferEvent.Downloaded(transfer.name))
+
             TransferKind.Open -> eventFlow.tryEmit(TransferEvent.ReadyToOpen(transfer.name, transfer.localUri))
         }
     }

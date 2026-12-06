@@ -17,23 +17,15 @@ class TmuxWindowCompositorTest {
     private val sideBySide = TmuxLayout.parse("0000,7x2,0,0{3x2,0,0,1,3x2,4,0,2}")!!
     private val nested = TmuxLayout.parse("0000,7x5,0,0{3x5,0,0,1,3x5,4,0[3x2,4,0,2,3x2,4,3,3]}")!!
 
-    private fun pane(vararg lines: String, cursorX: Int = 0, cursorY: Int = 0): TerminalSnapshot {
-        val cols = lines.first().length
-        val cells = lines.joinToString("")
-        return TerminalSnapshot.fromCells(
-            cols = cols,
-            rows = lines.size,
-            cursorX = cursorX,
-            cursorY = cursorY,
-            cursorVisible = true,
-            defaultBgArgb = BG,
-            defaultFgArgb = FG,
-            codepoints = IntArray(cells.length) { cells[it].code },
-            fgArgb = IntArray(cells.length) { FG },
-            bgArgb = IntArray(cells.length) { BG },
-            flags = ByteArray(cells.length),
-        )
-    }
+    private fun pane(vararg lines: String, cursorX: Int = 0, cursorY: Int = 0): TerminalSnapshot = textSnapshot(
+        *lines,
+        cols = lines.first().length,
+        cursorX = cursorX,
+        cursorY = cursorY,
+        cursorVisible = true,
+        defaultBgArgb = BG,
+        defaultFgArgb = FG,
+    )
 
     private fun TerminalSnapshot.line(row: Int): String =
         rowData[row].codepoints.joinToString("") { if (it == 0) " " else Character.toString(it) }
@@ -55,7 +47,11 @@ class TmuxWindowCompositorTest {
     @Test
     fun `each pane keeps its own scroll and mouse modes`() {
         val vim = pane("xyz", "uvw").copy(appTracksMouse = true, appHandlesSelectionDrag = true, viewportScrollY = 9)
-        val window = TmuxWindowCompositor().compose(sideBySide, mapOf(1 to pane("abc", "def"), 2 to vim), activePane = 1)!!
+        val window = TmuxWindowCompositor().compose(
+            sideBySide,
+            mapOf(1 to pane("abc", "def"), 2 to vim),
+            activePane = 1,
+        )!!
 
         assertEquals(
             listOf(
@@ -108,7 +104,10 @@ class TmuxWindowCompositorTest {
     fun `a window of one pane is that pane's snapshot`() {
         val only = pane("abc", "def")
 
-        assertSame(only, TmuxWindowCompositor().compose(TmuxLayout.parse("0000,3x2,0,0,5")!!, mapOf(5 to only), activePane = 5))
+        assertSame(
+            only,
+            TmuxWindowCompositor().compose(TmuxLayout.parse("0000,3x2,0,0,5")!!, mapOf(5 to only), activePane = 5),
+        )
         assertNull(TmuxWindowCompositor().compose(sideBySide, emptyMap(), activePane = 1))
     }
 }

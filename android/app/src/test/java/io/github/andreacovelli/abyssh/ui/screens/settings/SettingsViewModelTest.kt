@@ -48,7 +48,7 @@ class SettingsViewModelTest {
         vm.setFontSize(20f)
         vm.setLocalShellEnabled(false)
         vm.setScrollbackMb(25)
-        vm.connection.setPauseHiddenOutput(true)
+        vm.setPauseHiddenOutput(true)
 
         assertEquals(true, repository.appLockEnabled.value)
         assertEquals(20f, repository.terminalFontSize.value)

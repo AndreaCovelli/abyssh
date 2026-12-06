@@ -121,7 +121,9 @@ internal fun MultiplexerSessionPanel(
         ) {
             PanelButton(stringResource(R.string.action_refresh), onClick = onRefresh)
             PanelButton(
-                stringResource(if (creating) R.string.multiplexer_creating_session else R.string.multiplexer_new_session),
+                stringResource(
+                    if (creating) R.string.multiplexer_creating_session else R.string.multiplexer_new_session,
+                ),
                 onClick = onNew,
                 enabled = !creating,
             )

@@ -146,8 +146,8 @@ private fun SelectionMenu(
 private fun SelectionMenuButton(
     label: String,
     onClick: () -> Unit,
-    active: Boolean = false,
     modifier: Modifier = Modifier,
+    active: Boolean = false,
 ) {
     val colors = AbyssColors.current
     val color = if (active) colors.accent else colors.textMuted

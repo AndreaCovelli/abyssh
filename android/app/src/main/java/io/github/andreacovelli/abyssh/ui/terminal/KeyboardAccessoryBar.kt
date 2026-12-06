@@ -1,11 +1,6 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -93,14 +88,34 @@ fun KeyboardAccessoryBar(
     val keyPadding = stripKeyPadding(vertical)
     // Shift lights up while Caps Lock is on, though it sends no Shift of its own.
     val shownModifiers =
-        if (capsLockOn) modifierState.copy(shift = true, locked = modifierState.locked + TerminalModifier.Shift) else modifierState
+        if (capsLockOn) {
+            modifierState.copy(
+                shift = true,
+                locked = modifierState.locked + TerminalModifier.Shift,
+            )
+        } else {
+            modifierState
+        }
     var expandedGroupId by remember { mutableStateOf<String?>(null) }
     val expandedGroup = entries.firstNotNullOfOrNull { entry ->
         (entry as? ResolvedAccessoryEntry.Group)?.group?.takeIf { it.id == expandedGroupId }
     }
 
     val keys = buildList {
-        add(StripKey { ShortcutsButton(onAbysshKey = onAbysshKey, active = abysshKeyActive, buttonPadding = keyPadding) })
+        // Starts the shortcut prefix first so it stays in view when the single-row bar scrolls.
+        if (onAbysshKey != null) {
+            add(
+                StripKey {
+                    AccessoryIconKey(
+                        icon = R.drawable.ic_bolt,
+                        contentDescription = stringResource(R.string.accessory_shortcuts),
+                        onClick = onAbysshKey,
+                        buttonPadding = keyPadding,
+                        active = abysshKeyActive,
+                    )
+                },
+            )
+        }
         entries.forEach { entry ->
             add(
                 StripKey {
@@ -117,18 +132,45 @@ fun KeyboardAccessoryBar(
                 },
             )
         }
-        add(StripKey { FilesButton(onOpenFiles = onOpenFiles, buttonPadding = keyPadding) })
-        add(StripKey { ZoomButton(onZoom = onZoom, active = zoomActive, buttonPadding = keyPadding) })
-        // Set apart from the other keys, so it is harder to hit by mistake.
-        add(
-            StripKey(setApart = true) {
-                EndSessionButton(
-                    onEndSession = onEndSession,
-                    label = endSessionLabel ?: stringResource(R.string.terminal_disconnect),
-                    buttonPadding = keyPadding,
-                )
-            },
-        )
+        if (onOpenFiles != null) {
+            add(
+                StripKey {
+                    AccessoryIconKey(
+                        icon = R.drawable.ic_folder,
+                        contentDescription = stringResource(R.string.accessory_open_files),
+                        onClick = onOpenFiles,
+                        buttonPadding = keyPadding,
+                    )
+                },
+            )
+        }
+        if (onZoom != null) {
+            add(
+                StripKey {
+                    AccessoryIconKey(
+                        icon = R.drawable.ic_zoom_in,
+                        contentDescription = stringResource(R.string.accessory_zoom),
+                        onClick = onZoom,
+                        buttonPadding = keyPadding,
+                        active = zoomActive,
+                    )
+                },
+            )
+        }
+        if (onEndSession != null) {
+            // Set apart from the other keys, so it is harder to hit by mistake.
+            add(
+                StripKey(setApart = true) {
+                    AccessoryIconKey(
+                        icon = R.drawable.ic_close,
+                        contentDescription = endSessionLabel ?: stringResource(R.string.terminal_disconnect),
+                        onClick = onEndSession,
+                        buttonPadding = keyPadding,
+                        tint = AbyssColors.current.warning,
+                    )
+                },
+            )
+        }
     }
     val strip: @Composable () -> Unit = {
         AccessoryKeyStrip(
@@ -148,13 +190,15 @@ fun KeyboardAccessoryBar(
         }
     }
     // Left and right are sides of the screen, whichever way the text runs.
-    val stripAtRowStart = (position == AccessoryBarPosition.Left) == (LocalLayoutDirection.current == LayoutDirection.Ltr)
+    val stripAtRowStart =
+        (position == AccessoryBarPosition.Left) == (LocalLayoutDirection.current == LayoutDirection.Ltr)
     when {
         vertical -> Row(modifier = modifier) {
             if (stripAtRowStart) strip()
             popover()
             if (!stripAtRowStart) strip()
         }
+
         else -> Column(modifier = modifier) {
             if (position == AccessoryBarPosition.Top) strip()
             popover()
@@ -164,37 +208,27 @@ fun KeyboardAccessoryBar(
 }
 
 @Composable
-private fun GroupPopover(
-    group: AccessoryKeyGroup,
-    modifierState: ModifierState,
-    onAction: (AccessoryAction) -> Unit,
-) {
+private fun GroupPopover(group: AccessoryKeyGroup, modifierState: ModifierState, onAction: (AccessoryAction) -> Unit) {
     val colors = AbyssColors.current
-    AnimatedVisibility(
-        visible = true,
-        enter = fadeIn() + expandVertically(),
-        exit = fadeOut() + shrinkVertically(),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceVariant)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.surfaceVariant)
-                .padding(horizontal = 6.dp, vertical = 6.dp)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            group.children.forEach { child ->
-                AccessoryButton(
-                    item = child,
-                    modifierState = modifierState,
-                    onAction = onAction,
-                    buttonPadding = POPOVER_KEY_PADDING,
-                    modifier = Modifier.heightIn(min = POPOVER_KEY_HEIGHT),
-                )
-            }
+        group.children.forEach { child ->
+            AccessoryButton(
+                item = child,
+                modifierState = modifierState,
+                onAction = onAction,
+                buttonPadding = POPOVER_KEY_PADDING,
+                modifier = Modifier.heightIn(min = POPOVER_KEY_HEIGHT),
+            )
         }
     }
 }
@@ -248,6 +282,7 @@ private fun AccessoryEntry(
                 buttonPadding = buttonPadding,
                 modifier = modifier,
             )
+
         is ResolvedAccessoryEntry.Group ->
             GroupButton(
                 group = entry.group,
@@ -313,82 +348,6 @@ private fun AccessoryButton(
             AbyssText(item.label, style = AbyssTypography.current.label)
         }
     }
-}
-
-/**
- * Starts the shortcut prefix: the next key runs the Abyssh command bound to it. It comes
- * first so it stays in view when the single-row bar scrolls.
- */
-@Composable
-private fun ShortcutsButton(
-    onAbysshKey: (() -> Unit)?,
-    active: Boolean,
-    buttonPadding: PaddingValues,
-    modifier: Modifier = Modifier,
-) {
-    if (onAbysshKey == null) return
-    AccessoryIconKey(
-        icon = R.drawable.ic_bolt,
-        contentDescription = stringResource(R.string.accessory_shortcuts),
-        onClick = onAbysshKey,
-        buttonPadding = buttonPadding,
-        modifier = modifier,
-        active = active,
-    )
-}
-
-@Composable
-private fun FilesButton(
-    onOpenFiles: (() -> Unit)?,
-    buttonPadding: PaddingValues,
-    modifier: Modifier = Modifier,
-) {
-    if (onOpenFiles == null) return
-    AccessoryIconKey(
-        icon = R.drawable.ic_folder,
-        contentDescription = stringResource(R.string.accessory_open_files),
-        onClick = onOpenFiles,
-        buttonPadding = buttonPadding,
-        modifier = modifier,
-    )
-}
-
-/** Toggles zoom mode, which magnifies the terminal without changing its font size. */
-@Composable
-private fun ZoomButton(
-    onZoom: (() -> Unit)?,
-    active: Boolean,
-    buttonPadding: PaddingValues,
-    modifier: Modifier = Modifier,
-) {
-    if (onZoom == null) return
-    AccessoryIconKey(
-        icon = R.drawable.ic_zoom_in,
-        contentDescription = stringResource(R.string.accessory_zoom),
-        onClick = onZoom,
-        buttonPadding = buttonPadding,
-        modifier = modifier,
-        active = active,
-    )
-}
-
-/** Ends the active session; back leaves it running instead. It comes last, set apart. */
-@Composable
-private fun EndSessionButton(
-    onEndSession: (() -> Unit)?,
-    label: String,
-    buttonPadding: PaddingValues,
-    modifier: Modifier = Modifier,
-) {
-    if (onEndSession == null) return
-    AccessoryIconKey(
-        icon = R.drawable.ic_close,
-        contentDescription = label,
-        onClick = onEndSession,
-        buttonPadding = buttonPadding,
-        modifier = modifier,
-        tint = AbyssColors.current.warning,
-    )
 }
 
 @Composable

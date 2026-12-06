@@ -54,7 +54,9 @@ class AccessoryLogicTest {
 
     @Test
     fun `a key spends the modifiers held for one key and keeps the locked ones`() {
-        val state = ModifierState().toggle(TerminalModifier.Ctrl).toggle(TerminalModifier.Ctrl).toggle(TerminalModifier.Alt)
+        val state = ModifierState().toggle(
+            TerminalModifier.Ctrl,
+        ).toggle(TerminalModifier.Ctrl).toggle(TerminalModifier.Alt)
 
         val after = state.afterKey()
 
@@ -396,8 +398,12 @@ class AccessoryLogicTest {
     private val normalKeys = KeyMetrics(padding = 10f, minSize = 40f, spacing = 6f, setApartGap = 8f)
     private val tightKeys = KeyMetrics(padding = 4f, minSize = 28f, spacing = 3f, setApartGap = 4f)
 
-    private fun plan(contents: List<Int?>, available: Int, singleLine: Boolean = false, setApart: List<Boolean>? = null) =
-        planStrip(contents, setApart ?: contents.map { false }, available, singleLine, normalKeys, tightKeys)
+    private fun plan(
+        contents: List<Int?>,
+        available: Int,
+        singleLine: Boolean = false,
+        setApart: List<Boolean>? = null,
+    ) = planStrip(contents, setApart ?: contents.map { false }, available, singleLine, normalKeys, tightKeys)
 
     @Test
     fun `keys that fit are not squeezed`() {

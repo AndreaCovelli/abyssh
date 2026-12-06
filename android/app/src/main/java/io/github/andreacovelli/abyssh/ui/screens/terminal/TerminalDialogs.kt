@@ -89,7 +89,11 @@ internal fun TerminalRecoveryActions(
                 modifier = Modifier.fillMaxWidth(),
                 variant = AbyssButtonVariant.Filled,
             ) {
-                AbyssText(stringResource(R.string.terminal_retry_multiplexer), style = typography.label, color = colors.onAccent)
+                AbyssText(
+                    stringResource(R.string.terminal_retry_multiplexer),
+                    style = typography.label,
+                    color = colors.onAccent,
+                )
             }
             Spacer(modifier = Modifier.height(8.dp))
             AbyssButton(

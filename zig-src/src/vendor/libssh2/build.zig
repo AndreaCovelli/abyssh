@@ -101,17 +101,5 @@ pub fn build(b: *std.Build) void {
     lib.root_module.addCSourceFile(.{ .file = b.path("ssh2ext.c") });
     lib.root_module.linkLibrary(openssl_dep.artifact("crypto"));
 
-    // Ensure openssl is built before libssh2
-    lib.step.dependOn(&openssl_dep.artifact("crypto").step);
-
     b.installArtifact(lib);
-
-    const module = b.addModule("libssh2", .{
-        .root_source_file = null,
-        .target = target,
-        .optimize = optimize,
-    });
-    module.addIncludePath(upstream.path("include"));
-    module.addIncludePath(openssl_dep.path("include"));
-    module.addIncludePath(openssl_dep.path("include_gen"));
 }

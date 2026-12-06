@@ -1,18 +1,13 @@
 package io.github.andreacovelli.abyssh.ui.screens.addserver
 
-import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
-
-
-
-import io.github.andreacovelli.abyssh.model.UiText
-
-import io.github.andreacovelli.abyssh.R
-
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.room.withTransaction
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.data.db.SavedSecrets
 import io.github.andreacovelli.abyssh.data.repository.HostRepository
@@ -20,12 +15,14 @@ import io.github.andreacovelli.abyssh.data.repository.KeyGenerationResult
 import io.github.andreacovelli.abyssh.data.repository.SshKeyRepository
 import io.github.andreacovelli.abyssh.model.AuthMethod
 import io.github.andreacovelli.abyssh.model.DEFAULT_KEEPALIVE_INTERVAL_SECONDS
-import io.github.andreacovelli.abyssh.model.MAX_KEEPALIVE_INTERVAL_SECONDS
 import io.github.andreacovelli.abyssh.model.HostProfile
+import io.github.andreacovelli.abyssh.model.MAX_KEEPALIVE_INTERVAL_SECONDS
 import io.github.andreacovelli.abyssh.model.MultiplexerType
 import io.github.andreacovelli.abyssh.model.QuickConnectTarget
 import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.model.Transport
+import io.github.andreacovelli.abyssh.model.UiText
+import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyStore
 import io.github.andreacovelli.abyssh.service.terminal.HostKeyPrompt
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
@@ -57,16 +54,9 @@ class AddServerViewModel(
             hostId: Long?,
             copy: Boolean = false,
             prefill: QuickConnectTarget? = null,
-        ): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    if (modelClass.isAssignableFrom(AddServerViewModel::class.java)) {
-                        @Suppress("UNCHECKED_CAST")
-                        return AddServerViewModel(application, hostId, copy, prefill) as T
-                    }
-                    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-                }
-            }
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer { AddServerViewModel(application, hostId, copy, prefill) }
+        }
     }
 
     val isCopy: Boolean get() = copy
@@ -81,7 +71,7 @@ class AddServerViewModel(
             application.applicationContext.getSharedPreferences(
                 HostKeyStore.PREFS_NAME,
                 Application.MODE_PRIVATE,
-            )
+            ),
         )
 
     private val _form = MutableStateFlow(prefill?.let(AddServerForm::from) ?: AddServerForm())
@@ -95,8 +85,6 @@ class AddServerViewModel(
 
     /** True from the first Save until the editor closes, so a second tap saves nothing. */
     val saving: StateFlow<Boolean> = _saving.asStateFlow()
-
-    private val generatedKey = UnsavedGeneratedKey(sshKeyRepository)
 
     private val _keys = MutableStateFlow<List<SshKey>>(emptyList())
     val keys: StateFlow<List<SshKey>> = _keys.asStateFlow()
@@ -115,7 +103,14 @@ class AddServerViewModel(
                 _form.value =
                     AddServerForm(
                         id = if (copy) null else profile.id,
-                        name = if (copy) application.getString(R.string.add_server_copy_name, profile.name) else profile.name,
+                        name = if (copy) {
+                            application.getString(
+                                R.string.add_server_copy_name,
+                                profile.name,
+                            )
+                        } else {
+                            profile.name
+                        },
                         host = profile.host,
                         port = profile.port.toString(),
                         username = profile.username,
@@ -185,6 +180,7 @@ class AddServerViewModel(
             _form.value =
                 _form.value.copy(
                     keyId = keyId,
+                    pendingKey = null,
                     privateKeyPem = selected?.privateKeyPem ?: "",
                     publicKeyOpenSsh = selected?.publicKeyOpenSsh ?: "",
                     keyPassphrase = "",
@@ -196,16 +192,17 @@ class AddServerViewModel(
         viewModelScope.launch {
             val current = _form.value
             val baseName = if (nameHint.isNotBlank()) nameHint else current.name
-            when (val result = sshKeyRepository.generate(baseName, current.keyPassphrase)) {
+            when (val result = sshKeyRepository.generateUnsaved(baseName, current.keyPassphrase)) {
                 is KeyGenerationResult.Success -> {
-                    generatedKey.replaceWith(result.key.id)
                     _form.value =
                         _form.value.copy(
-                            keyId = result.key.id,
+                            keyId = null,
+                            pendingKey = result.key,
                             privateKeyPem = result.key.privateKeyPem,
                             publicKeyOpenSsh = result.key.publicKeyOpenSsh,
                         )
                 }
+
                 KeyGenerationResult.Failed -> _errorMessage.emit(UiText.Resource(R.string.keys_generate_failed))
             }
         }
@@ -298,19 +295,30 @@ class AddServerViewModel(
                     favorite = stored?.favorite ?: false,
                     lastConnectedAtEpochMs = stored?.lastConnectedAtEpochMs ?: 0L,
                 )
-            var savedId: Long? = null
-            try {
-                savedId = hostRepository.upsert(profile, discard = current.clearedSecrets)
-            } finally {
-                if (savedId == null) _saving.value = false
-            }
-            generatedKey.keepIfUsed(profile.keyId)
-            val saved = profile.copy(id = savedId ?: profile.id)
-            val stale = if (current.id != null) sessionRepository.applyToOpenTabs(profile, sshKeyRepository) else emptyList()
-            if (stale.isEmpty()) {
-                onComplete(saved)
+            var completed = false
+            val savedProfile =
+                try {
+                    db.withTransaction {
+                        val pending = current.pendingKey?.takeIf { current.usesKey }
+                        val resolvedKeyId = pending?.let { sshKeyRepository.save(it).id } ?: current.keyId
+                        val toSave = profile.copy(keyId = resolvedKeyId)
+                        val savedId = hostRepository.upsert(toSave, discard = current.clearedSecrets)
+                        toSave.copy(id = savedId)
+                    }.also { completed = true }
+                } finally {
+                    if (!completed) _saving.value = false
+                }
+            val stale = if (current.id !=
+                null
+            ) {
+                sessionRepository.applyToOpenTabs(savedProfile, sshKeyRepository)
             } else {
-                _pendingReconnect.value = PendingReconnect(stale) { onComplete(saved) }
+                emptyList()
+            }
+            if (stale.isEmpty()) {
+                onComplete(savedProfile)
+            } else {
+                _pendingReconnect.value = PendingReconnect(stale) { onComplete(savedProfile) }
             }
         }
     }
@@ -323,7 +331,6 @@ class AddServerViewModel(
 
     override fun onCleared() {
         tester.close()
-        generatedKey.discard()
     }
 
     fun finishPendingReconnect(reconnect: Boolean) {
@@ -335,7 +342,10 @@ class AddServerViewModel(
 }
 
 /** Gives this host's open tabs the saved [profile], and returns those that must reconnect to use it. */
-private suspend fun TerminalSessionRepository.applyToOpenTabs(profile: HostProfile, keys: SshKeyRepository): List<TabSession> {
+private suspend fun TerminalSessionRepository.applyToOpenTabs(
+    profile: HostProfile,
+    keys: SshKeyRepository,
+): List<TabSession> {
     if (tabsForHost(profile.id).isEmpty()) return emptyList()
     val key = profile.keyId?.let { keys.getById(it) }
     val spec = TabSpec.fromHostProfile(
@@ -354,6 +364,7 @@ data class AddServerForm(
     val username: String = "",
     val password: String = "",
     val keyId: Long? = null,
+    val pendingKey: SshKey? = null,
     val privateKeyPem: String = "",
     val publicKeyOpenSsh: String = "",
     val keyPassphrase: String = "",
@@ -372,8 +383,12 @@ data class AddServerForm(
 ) {
     companion object {
         /** A new server for a quick connect address, named after its host. */
-        fun from(target: QuickConnectTarget): AddServerForm =
-            AddServerForm(name = target.host, host = target.host, port = target.port.toString(), username = target.username)
+        fun from(target: QuickConnectTarget): AddServerForm = AddServerForm(
+            name = target.host,
+            host = target.host,
+            port = target.port.toString(),
+            username = target.username,
+        )
     }
 }
 
@@ -427,13 +442,12 @@ fun AddServerForm.withTransport(transport: Transport): AddServerForm = copy(
 fun AddServerForm.withMultiplexer(multiplexer: MultiplexerType?): AddServerForm =
     copy(multiplexer = multiplexer?.takeIf { it.runtimeSupported })
 
+private val AddServerForm.usesKey: Boolean
+    get() = authMethod == AuthMethod.Key || authMethod == AuthMethod.KeyWithPassphrase
+
 fun AddServerForm.canSave(): Boolean {
     if (name.isBlank() || host.isBlank() || username.isBlank() || portNumber == null) return false
-    return when (authMethod) {
-        AuthMethod.Key,
-        AuthMethod.KeyWithPassphrase -> keyId != null && privateKeyPem.isNotBlank()
-        else -> true
-    }
+    return if (usesKey) (keyId != null || pendingKey != null) && privateKeyPem.isNotBlank() else true
 }
 
 enum class ConnectionTestStatus {

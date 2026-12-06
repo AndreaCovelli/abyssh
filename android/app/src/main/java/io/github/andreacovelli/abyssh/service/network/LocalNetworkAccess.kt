@@ -21,7 +21,6 @@ class LocalNetworkAccess(context: Context) {
     /** Whether Android enforces the permission for this app and the user has not granted it. */
     val isRestricted: Boolean
         get() = Build.VERSION.SDK_INT >= LOCAL_NETWORK_API &&
-            context.applicationInfo.targetSdkVersion >= LOCAL_NETWORK_API &&
             ContextCompat.checkSelfPermission(context, PERMISSION) != PackageManager.PERMISSION_GRANTED
 
     /** Whether Android would block a connection to [host] now. Resolves [host]: call it off the main thread. */
@@ -36,7 +35,8 @@ class LocalNetworkAccess(context: Context) {
     private fun routedThroughVpn(address: InetAddress): Boolean {
         val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val network = connectivity.activeNetwork ?: return false
-        val isVpn = connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val isVpn =
+            connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
         if (!isVpn) return false
         val routes = connectivity.getLinkProperties(network)?.routes.orEmpty()
         return routes.any { !it.isDefaultRoute && it.matches(address) }

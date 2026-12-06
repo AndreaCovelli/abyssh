@@ -1,11 +1,10 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
 import io.github.andreacovelli.abyssh.model.EchoPredictionMode
+import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
 import io.github.andreacovelli.abyssh.service.network.NetworkWaiter
-
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyStore
-import io.github.andreacovelli.abyssh.model.UiText
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -144,7 +143,12 @@ class TerminalSessionEngine internal constructor(
     // A tab stops the traffic that only keeps it fresh while nothing shows it, and checks
     // its connection when it is shown again after a while.
     private val quietWhenHidden =
-        QuietWhenHidden(scope, dispatcher, setQuiet = connection::setQuiet, setVisible = connection.activity::setVisible)
+        QuietWhenHidden(
+            scope,
+            dispatcher,
+            setQuiet = connection::setQuiet,
+            setVisible = connection.activity::setVisible,
+        )
 
     // On plain tmux, a drag stays in the pane it started in.
     private val tmuxDrag = TmuxDragConfinement(connection::listTmuxPanes)
@@ -171,7 +175,9 @@ class TerminalSessionEngine internal constructor(
 
     /** [consumedMods] are the modifiers that went into typing [utf8], such as Shift for `:`. */
     fun writeKey(key: Int, codepoint: Int, mods: Int, action: Int, utf8: String? = null, consumedMods: Int = 0) =
-        sendEncoded(typed = true) { handle -> bridge.nativeEncodeKey(handle, key, codepoint, mods, action, utf8, consumedMods) }
+        sendEncoded(typed = true) { handle ->
+            bridge.nativeEncodeKey(handle, key, codepoint, mods, action, utf8, consumedMods)
+        }
 
     fun writeText(text: String) {
         if (text.isNotEmpty()) sendEncoded(typed = true) { text.toByteArray(Charsets.UTF_8) }
@@ -270,7 +276,16 @@ class TerminalSessionEngine internal constructor(
         if (delta == 0) return
         scope.launch(dispatcher) {
             val target = terminals.pointer(x, y, action = null) ?: return@launch
-            if (!bridge.nativeScroll(target.emulator.handle, delta, x - target.xPx, y - target.yPx, momentum)) return@launch
+            if (!bridge.nativeScroll(
+                    target.emulator.handle,
+                    delta,
+                    x - target.xPx,
+                    y - target.yPx,
+                    momentum,
+                )
+            ) {
+                return@launch
+            }
             target.flush()
             target.emulator.requestSnapshot(force = true)
         }
@@ -301,6 +316,7 @@ class TerminalSessionEngine internal constructor(
             val emulator = target.emulator
             val moved = when (unit) {
                 ScrollUnit.Prompt -> bridge.nativeScrollToPrompt(emulator.handle, delta)
+
                 ScrollUnit.Page -> {
                     val page = (emulator.geometry.rows - 1).coerceAtLeast(1)
                     emulator.scrollToRowsAboveBottom((emulator.rowsAboveBottom() - delta * page).coerceAtLeast(0))
@@ -343,13 +359,12 @@ class TerminalSessionEngine internal constructor(
         visibleStart: Int,
         visibleEnd: Int,
         rectangle: Boolean,
-    ): String? =
-        withContext(dispatcher) {
-            val target = terminals.focused()?.takeIf { it.fillsTab } ?: return@withContext null
-            val handle = target.emulator.handle
-            bridge.nativeFormatSelectionScreenRange(handle, screenStart, screenEnd, rectangle)
-                ?: bridge.nativeFormatSelectionRange(handle, visibleStart, visibleEnd, rectangle)
-        }
+    ): String? = withContext(dispatcher) {
+        val target = terminals.focused()?.takeIf { it.fillsTab } ?: return@withContext null
+        val handle = target.emulator.handle
+        bridge.nativeFormatSelectionScreenRange(handle, screenStart, screenEnd, rectangle)
+            ?: bridge.nativeFormatSelectionRange(handle, visibleStart, visibleEnd, rectangle)
+    }
 
     fun respondToHostKey(accepted: Boolean) = hostKeys.respond(accepted)
 

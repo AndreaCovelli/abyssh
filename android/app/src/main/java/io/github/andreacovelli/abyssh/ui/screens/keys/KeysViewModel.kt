@@ -1,15 +1,13 @@
 package io.github.andreacovelli.abyssh.ui.screens.keys
 
-import io.github.andreacovelli.abyssh.model.UiText
-
-import io.github.andreacovelli.abyssh.R
-
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.room.withTransaction
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.data.repository.HostRepository
 import io.github.andreacovelli.abyssh.data.repository.ImportResult
@@ -17,6 +15,7 @@ import io.github.andreacovelli.abyssh.data.repository.KeyGenerationResult
 import io.github.andreacovelli.abyssh.data.repository.RenameResult
 import io.github.andreacovelli.abyssh.data.repository.SshKeyRepository
 import io.github.andreacovelli.abyssh.model.SshKey
+import io.github.andreacovelli.abyssh.model.UiText
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,16 +26,9 @@ import kotlinx.coroutines.launch
 
 class KeysViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
-        fun factory(application: Application): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    if (modelClass.isAssignableFrom(KeysViewModel::class.java)) {
-                        @Suppress("UNCHECKED_CAST")
-                        return KeysViewModel(application) as T
-                    }
-                    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-                }
-            }
+        fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
+            initializer { KeysViewModel(application) }
+        }
     }
 
     private val db = AppDatabase.getInstance(application)
@@ -45,13 +37,13 @@ class KeysViewModel(application: Application) : AndroidViewModel(application) {
 
     val state: StateFlow<KeysUiState> =
         combine(sshKeyRepository.observeAll(), hostRepository.observeKeyUsageCounts()) { keys, usage ->
-                KeysUiState(
-                    keys =
-                        keys.map { key ->
-                            KeyListItem(key = key, usedByServers = usage[key.id] ?: 0)
-                        }
-                )
-            }
+            KeysUiState(
+                keys =
+                    keys.map { key ->
+                        KeyListItem(key = key, usedByServers = usage[key.id] ?: 0)
+                    },
+            )
+        }
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5_000),
@@ -66,6 +58,7 @@ class KeysViewModel(application: Application) : AndroidViewModel(application) {
             when (val result = sshKeyRepository.generate(nameHint, passphrase)) {
                 is KeyGenerationResult.Success ->
                     _events.emit(KeysEvent.Generated(result.key.name))
+
                 KeyGenerationResult.Failed ->
                     _events.emit(KeysEvent.GenerateFailed(UiText.Resource(R.string.keys_generate_failed)))
             }
@@ -89,7 +82,9 @@ class KeysViewModel(application: Application) : AndroidViewModel(application) {
                 when (result) {
                     is ImportResult.Success ->
                         KeysEvent.Imported(result.key.name, result.publicKeyDerived)
+
                     ImportResult.Blank -> KeysEvent.ImportFailed(UiText.Resource(R.string.keys_import_blank))
+
                     ImportResult.NotAPrivateKey ->
                         KeysEvent.ImportFailed(UiText.Resource(R.string.keys_import_not_private))
                 }
@@ -102,7 +97,9 @@ class KeysViewModel(application: Application) : AndroidViewModel(application) {
             val event =
                 when (sshKeyRepository.rename(id, newName)) {
                     RenameResult.Success -> KeysEvent.Renamed
+
                     RenameResult.Blank -> KeysEvent.RenameFailed(UiText.Resource(R.string.keys_rename_blank))
+
                     RenameResult.NameTaken ->
                         KeysEvent.RenameFailed(UiText.Resource(R.string.keys_rename_duplicate, newName.trim()))
                 }

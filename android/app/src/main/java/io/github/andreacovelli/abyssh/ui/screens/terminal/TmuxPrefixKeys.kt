@@ -7,18 +7,23 @@ import io.github.andreacovelli.abyssh.ui.terminal.GhosttyMods
 import io.github.andreacovelli.abyssh.ui.terminal.ModifierState
 
 /** Runs a [TmuxPrefixCommand] on the active tab. */
-internal fun tmuxPrefixCommandRunner(vm: TerminalViewModel, overlay: TerminalOverlayState): (TmuxPrefixCommand) -> Unit =
-    { command ->
-        when (command) {
-            is TmuxPrefixCommand.Run -> runTmuxCommand(vm, overlay, command.action)
-            TmuxPrefixCommand.RenameWindow -> runTmuxCommand(vm, overlay, null)
-            TmuxPrefixCommand.NewWindow -> {
-                vm.duplicateTab()
-                vm.files.selectPane(ConnectionTab.Terminal)
-            }
-            TmuxPrefixCommand.SendPrefix -> vm.input.sendText("b", ModifierState(ctrl = true))
+internal fun tmuxPrefixCommandRunner(
+    vm: TerminalViewModel,
+    overlay: TerminalOverlayState,
+): (TmuxPrefixCommand) -> Unit = { command ->
+    when (command) {
+        is TmuxPrefixCommand.Run -> runTmuxCommand(vm, overlay, command.action)
+
+        TmuxPrefixCommand.RenameWindow -> runTmuxCommand(vm, overlay, null)
+
+        TmuxPrefixCommand.NewWindow -> {
+            vm.duplicateTab()
+            vm.files.selectPane(ConnectionTab.Terminal)
         }
+
+        TmuxPrefixCommand.SendPrefix -> vm.input.sendText("b", ModifierState(ctrl = true))
     }
+}
 
 /** What a key typed after tmux's prefix asks for. */
 internal sealed interface TmuxPrefixCommand {

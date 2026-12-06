@@ -13,7 +13,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 
-private const val READ_CHUNK_BYTES = 65536
+internal const val READ_CHUNK_BYTES = 65536
 
 // Idle thresholds and the poll delay for each tier.
 private const val ACTIVE_WINDOW_MS = 50L
@@ -40,7 +40,7 @@ internal fun idleReadDelayMs(idleForMs: Long): Long = when {
  * Paces a read loop with [idleReadDelayMs], and cuts the wait short when the user sends
  * input, so the reply is read at the active cadence instead of after a long idle sleep.
  */
-internal class ReadPacer(private val clock: () -> Long = System::currentTimeMillis) {
+internal class ReadPacer(private val clock: () -> Long = ::monotonicMillis) {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var lastActivityMs = clock()
 
@@ -118,6 +118,7 @@ internal class SessionTransports(
         return when (spec.transport) {
             Transport.LocalShell ->
                 geometry().also { localShell.start(it.cols, it.rows, it.screenWidth, it.screenHeight) }
+
             else -> openSsh(spec, geometry)
         }
     }
@@ -140,29 +141,8 @@ internal class SessionTransports(
     }
 
     /** Feeds SSH output to [onChunk]; returns true when the remote shell ended on its own (exit, Ctrl+D). */
-    suspend fun readSsh(onChunk: (ByteArray) -> Unit): Boolean {
-        pacer.onActivity()
-        while (currentCoroutineContext().isActive) {
-            val chunk = ssh.read(READ_CHUNK_BYTES) ?: break
-            when {
-                chunk.isNotEmpty() -> {
-                    pacer.onActivity()
-                    onChunk(chunk)
-                    // Output can arrive faster than it is read, so give queued input,
-                    // resizes, and disconnects a turn on the session thread.
-                    yield()
-                }
-                // The native read reports a closed channel the same way as "no data
-                // yet", so check EOF here; otherwise a finished shell is polled forever.
-                ssh.isChannelEof() -> return true
-                // The read may have taken in the window adjust that lets queued input
-                // out; once the channel is full again, the wait returns when it frees up.
-                ssh.hasPendingWrites && ssh.flushPendingWrites() -> pacer.onActivity()
-                else -> awaitOutput { wakeFd -> ssh.waitReadable(wakeFd, MAX_OUTPUT_WAIT_MS) }
-            }
-        }
-        return false
-    }
+    suspend fun readSsh(onWritable: () -> Unit = {}, onChunk: (ByteArray) -> Unit): Boolean =
+        readSshChannel(ssh, pacer, outputWaiter, onWritable = onWritable, onChunk = onChunk)
 
     /** Feeds the local shell's output to [onChunk] until the shell ends or the loop is cancelled. */
     suspend fun readLocalShell(onChunk: (ByteArray) -> Unit) {
@@ -205,4 +185,56 @@ internal class SessionTransports(
         outputPause.onShellOpened()
         return size
     }
+}
+
+/** Reads SSH channel output through [onChunk] until EOF, disconnect, or cancellation. */
+internal suspend fun readSshChannel(
+    ssh: NativeSshService,
+    pacer: ReadPacer,
+    outputWaiter: OutputWaiter,
+    awaitRoom: suspend () -> Unit = {},
+    onWritable: () -> Unit = {},
+    onChunk: (ByteArray) -> Unit,
+): Boolean {
+    pacer.onActivity()
+    while (currentCoroutineContext().isActive) {
+        awaitRoom()
+        val hadPendingWrites = ssh.hasPendingWrites
+        val chunk = ssh.read(READ_CHUNK_BYTES) ?: return false
+        if (hadPendingWrites && !ssh.hasPendingWrites) onWritable()
+        when {
+            chunk.isNotEmpty() -> {
+                pacer.onActivity()
+                onChunk(chunk)
+                // Output can arrive faster than it is read, so give queued input,
+                // resizes, and disconnects a turn on the session thread.
+                yield()
+            }
+
+            // The native read reports a closed channel the same way as "no data
+            // yet", so check EOF here; otherwise a finished shell is polled forever.
+            ssh.isChannelEof() -> return true
+
+            // The read may have taken in the window adjust that lets queued input
+            // out; once the channel is full again, the wait returns when it frees up.
+            ssh.hasPendingWrites && ssh.flushPendingWrites() -> {
+                pacer.onActivity()
+                if (!ssh.hasPendingWrites) onWritable()
+            }
+
+            else -> {
+                var waitResult = NativeWait.TIMEOUT
+                val waited =
+                    outputWaiter.awaitOutput { wakeFd ->
+                        ssh.waitReadable(wakeFd, MAX_OUTPUT_WAIT_MS).also { waitResult = it }
+                    }
+                if (!waited) {
+                    pacer.idle()
+                } else if (waitResult == NativeWait.READY) {
+                    onWritable()
+                }
+            }
+        }
+    }
+    return false
 }

@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import io.github.andreacovelli.abyssh.data.secure.SecretBox
+import io.github.andreacovelli.abyssh.data.uniqueName
 import io.github.andreacovelli.abyssh.model.SshKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -34,27 +35,26 @@ abstract class SshKeyDao(private val db: AppDatabase) {
         return id
     }
 
+    @Query("SELECT name FROM ssh_keys")
+    abstract suspend fun getAllNames(): List<String>
+
+    /** Picks a free name from [baseName] and inserts [key] in one transaction, returning the saved key. */
     @Transaction
-    open suspend fun insertForImport(key: SshKey): Long {
-        val id = insertForImportSealed(key.copy(id = 0, privateKeyPem = ""))
-        updatePrivateKeySealed(id, db.secretBox.seal(key.privateKeyPem, SecretBox.privateKey(id)))
-        return id
+    open suspend fun insertWithUniqueName(key: SshKey, baseName: String): SshKey {
+        val named = key.copy(name = uniqueName(baseName, getAllNames().toHashSet()))
+        return named.copy(id = insert(named))
     }
 
     @Query("UPDATE ssh_keys SET name = :name WHERE id = :id")
     abstract suspend fun rename(id: Long, name: String)
 
-    @Query("SELECT EXISTS(SELECT 1 FROM ssh_keys WHERE name = :name AND id != :excludeId)")
-    abstract suspend fun nameExists(name: String, excludeId: Long): Boolean
-
     @Query("DELETE FROM ssh_keys WHERE id = :id")
     abstract suspend fun deleteById(id: Long)
 
     /** The names of keys whose private key can't be opened. */
-    suspend fun unreadableNames(): List<String> =
-        getAllSealed()
-            .filter { db.secretBox.openOrNull(it.privateKeyPem, SecretBox.privateKey(it.id)) == null }
-            .map { it.name }
+    suspend fun unreadableNames(): List<String> = getAllSealed()
+        .filter { db.secretBox.openOrNull(it.privateKeyPem, SecretBox.privateKey(it.id)) == null }
+        .map { it.name }
 
     @Query("SELECT * FROM ssh_keys ORDER BY name")
     protected abstract fun observeAllSealed(): Flow<List<SshKey>>
@@ -67,8 +67,6 @@ abstract class SshKeyDao(private val db: AppDatabase) {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     protected abstract suspend fun insertSealed(key: SshKey): Long
-
-    @Insert protected abstract suspend fun insertForImportSealed(key: SshKey): Long
 
     @Query("UPDATE ssh_keys SET privateKeyPem = :sealed WHERE id = :id")
     protected abstract suspend fun updatePrivateKeySealed(id: Long, sealed: String)

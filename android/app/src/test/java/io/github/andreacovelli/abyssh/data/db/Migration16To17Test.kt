@@ -8,7 +8,7 @@ import io.github.andreacovelli.abyssh.data.secure.SecretBox
 import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.Transport
 import javax.crypto.spec.SecretKeySpec
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -29,7 +29,7 @@ class Migration16To17Test {
     }
 
     @Test
-    fun `mosh hosts become ssh hosts and the others keep their transport`() = runBlocking {
+    fun `mosh hosts become ssh hosts and the others keep their transport`() = runTest {
         context.deleteDatabase(name)
         withDatabase { db ->
             db.hostProfileDao().insert(host(id = 1, Transport.SSH))

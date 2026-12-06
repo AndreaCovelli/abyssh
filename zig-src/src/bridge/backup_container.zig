@@ -72,7 +72,7 @@ fn seal(
 
     const out = allocator.alloc(u8, total_size) catch return error.CryptoFailure;
     @memcpy(out[0..header.len], header.bytes());
-    writeIntBe(out[header.len..][0..4], @intCast(total_cipher_size));
+    std.mem.writeInt(i32, out[header.len..][0..4], @intCast(total_cipher_size), .big);
     const body = out[header.len + 4 ..];
     Aes256Gcm.encrypt(body[0..plaintext.len], body[plaintext.len..][0..tag_len], plaintext, header.bytes(), iv, key);
     return out;
@@ -158,7 +158,7 @@ const Header = struct {
     }
 
     fn putInt(self: *Header, value: i32) void {
-        writeIntBe(self.encoded[self.len..][0..4], value);
+        std.mem.writeInt(i32, self.encoded[self.len..][0..4], value, .big);
         self.len += 4;
     }
 
@@ -223,7 +223,7 @@ const Reader = struct {
 
     fn readInt(self: *Reader) !i32 {
         const slice = try self.readSlice(4);
-        return readIntBe(slice);
+        return std.mem.readInt(i32, slice[0..4], .big);
     }
 
     fn readSlice(self: *Reader, size: usize) ![]const u8 {
@@ -237,23 +237,6 @@ const Reader = struct {
         return self.offset == self.bytes.len;
     }
 };
-
-fn writeIntBe(dst: []u8, value: i32) void {
-    const bits: u32 = @bitCast(value);
-    dst[0] = @intCast((bits >> 24) & 0xff);
-    dst[1] = @intCast((bits >> 16) & 0xff);
-    dst[2] = @intCast((bits >> 8) & 0xff);
-    dst[3] = @intCast(bits & 0xff);
-}
-
-fn readIntBe(src: []const u8) i32 {
-    const value: u32 =
-        (@as(u32, src[0]) << 24) |
-        (@as(u32, src[1]) << 16) |
-        (@as(u32, src[2]) << 8) |
-        @as(u32, src[3]);
-    return @bitCast(value);
-}
 
 const test_salt = [SALT_SIZE_BYTES]u8{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 const test_iv = [IV_SIZE_BYTES]u8{ 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27 };

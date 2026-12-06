@@ -126,10 +126,7 @@ internal fun AccessoryLayoutEditorSheet(
 
 /** The selected keys in bar order. A long press and horizontal drag reorders them. */
 @Composable
-private fun AccessoryPreviewCard(
-    selectedIds: List<String>,
-    onMove: (id: String, direction: Int) -> Boolean,
-) {
+private fun AccessoryPreviewCard(selectedIds: List<String>, onMove: (id: String, direction: Int) -> Boolean) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val reorderStepPx = with(LocalDensity.current) { 40.dp.toPx() }
@@ -191,16 +188,18 @@ private fun AccessoryPreviewCard(
                             modifier = Modifier
                                 .semantics { customActions = accessibilityActions }
                                 .pointerInput(item.id) {
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { dragState.start(item.id) },
-                                    onDragEnd = dragState::stop,
-                                    onDragCancel = dragState::stop,
-                                    onDrag = { change, dragAmount ->
-                                        change.consume()
-                                        dragState.drag(dragAmount.x) { direction -> currentOnMove(item.id, direction) }
-                                    },
-                                )
-                            },
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { dragState.start(item.id) },
+                                        onDragEnd = dragState::stop,
+                                        onDragCancel = dragState::stop,
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragState.drag(dragAmount.x) { direction ->
+                                                currentOnMove(item.id, direction)
+                                            }
+                                        },
+                                    )
+                                },
                         )
                     }
                 }
@@ -251,11 +250,7 @@ private fun PreviewKeyChip(
 }
 
 @Composable
-private fun AccessoryChooserRow(
-    entry: ResolvedAccessoryEntry,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
+private fun AccessoryChooserRow(entry: ResolvedAccessoryEntry, selected: Boolean, onClick: () -> Unit) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val group = entry as? ResolvedAccessoryEntry.Group

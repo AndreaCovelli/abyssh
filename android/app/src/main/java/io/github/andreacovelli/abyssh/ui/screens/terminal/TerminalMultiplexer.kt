@@ -1,16 +1,14 @@
 package io.github.andreacovelli.abyssh.ui.screens.terminal
 
-import io.github.andreacovelli.abyssh.model.toUiText
-
-import io.github.andreacovelli.abyssh.model.UiText
-
 import io.github.andreacovelli.abyssh.R
-
 import io.github.andreacovelli.abyssh.model.MultiplexerType
+import io.github.andreacovelli.abyssh.model.UiText
+import io.github.andreacovelli.abyssh.model.toUiText
 import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerRegistry
 import io.github.andreacovelli.abyssh.service.multiplexer.RemoteMultiplexerSession
-import io.github.andreacovelli.abyssh.service.terminal.TabSession
+import io.github.andreacovelli.abyssh.service.suspendRunCatching
 import io.github.andreacovelli.abyssh.service.terminal.RemoteMultiplexerSessions
+import io.github.andreacovelli.abyssh.service.terminal.TabSession
 import io.github.andreacovelli.abyssh.service.terminal.TabSpec
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
 import kotlinx.coroutines.CancellationException
@@ -43,7 +41,10 @@ data class MultiplexerUiState(
     val sessionChoice: MultiplexerSessionChoice? = null,
 ) {
     /** [preflightError] when it belongs on tab [tabId]'s screen. */
-    fun preflightErrorFor(tabId: String?): UiText? = preflightError?.takeIf { recoveryTabId == null || recoveryTabId == tabId }
+    fun preflightErrorFor(tabId: String?): UiText? = preflightError?.takeIf {
+        recoveryTabId == null ||
+            recoveryTabId == tabId
+    }
 }
 
 /**
@@ -61,9 +62,6 @@ data class MultiplexerSessionChoice(
  * first resolves the remote session name over SSH, which can fail or be superseded, so
  * each attempt carries a generation and only the latest one may open a tab.
  */
-// Preflight errors come from native and transport code as many exception types; the
-// broad catch shows them in the recovery panel.
-@Suppress("TooGenericExceptionCaught")
 class TerminalMultiplexer internal constructor(
     private val sessionRepository: TerminalSessionRepository,
     private val scope: CoroutineScope,
@@ -104,13 +102,17 @@ class TerminalMultiplexer internal constructor(
         val duplicateSpec = spec.withNewSession()
         scope.launch(Dispatchers.IO) {
             try {
-                val result = runCatching { sessionRepository.multiplexerSessions.resolveName(duplicateSpec) }
+                val result = suspendRunCatching { sessionRepository.multiplexerSessions.resolveName(duplicateSpec) }
                 withContext(Dispatchers.Main) {
                     result.fold(
-                        onSuccess = { name -> sessionRepository.openTab(duplicateSpec.copy(multiplexerSessionName = name)) },
+                        onSuccess = { name ->
+                            sessionRepository.openTab(duplicateSpec.copy(multiplexerSessionName = name))
+                        },
                         // Nothing waits to be retried, so the failure is a notice rather than a recovery screen.
                         onFailure = { error ->
-                            sessionRepository.notices.notify(error.toUiText(UiText.Resource(R.string.multiplexer_create_failed)))
+                            sessionRepository.notices.notify(
+                                error.toUiText(UiText.Resource(R.string.multiplexer_create_failed)),
+                            )
                         },
                     )
                 }
@@ -175,6 +177,7 @@ class TerminalMultiplexer internal constructor(
                 sessionRepository.openTab(plainSpec)
                 true
             }
+
             is PendingAction.Reconnect -> reconnectTabWithSpec(action.tabId, plainSpec)
         }
     }
@@ -228,8 +231,10 @@ class TerminalMultiplexer internal constructor(
         }
     }
 
-
     /** Lists the sessions on the pending tab's host and shows them in the session picker. */
+    // Preflight errors come from native and transport code as many exception types; the
+    // broad catch shows them in the recovery panel.
+    @Suppress("TooGenericExceptionCaught")
     private fun listChoices(generation: Long, action: PendingAction.Open) {
         // On the main thread: the listing picks a tmux connection from the open tabs, and
         // moves to the IO thread itself when it opens a new one.
@@ -254,12 +259,17 @@ class TerminalMultiplexer internal constructor(
                         sessionChoice = sessionRepository.multiplexerSessions.choiceFor(action.spec, sessions),
                     )
                 },
-                onFailure = { error -> _state.update { it.failed(error, UiText.Resource(R.string.multiplexer_list_failed)) } },
+                onFailure = { error ->
+                    _state.update { it.failed(error, UiText.Resource(R.string.multiplexer_list_failed)) }
+                },
             )
         }
     }
 
     /** Picks the pending tab's session over SSH, then opens or reconnects the tab in it. */
+    // Preflight errors come from native and transport code as many exception types; the
+    // broad catch shows them in the recovery panel.
+    @Suppress("TooGenericExceptionCaught")
     private fun resolve(generation: Long, prepared: PendingAction) {
         val spec = prepared.spec
         scope.launch(Dispatchers.IO) {
@@ -297,7 +307,9 @@ class TerminalMultiplexer internal constructor(
 
     private fun unsupportedReason(spec: TabSpec): UiText? {
         val multiplexer = spec.multiplexer ?: MultiplexerRegistry.defaultType
-        return UiText.Resource(R.string.multiplexer_unsupported, multiplexer.label).takeUnless { multiplexer.runtimeSupported }
+        return UiText.Resource(R.string.multiplexer_unsupported, multiplexer.label).takeUnless {
+            multiplexer.runtimeSupported
+        }
     }
 
     private fun isCurrent(generation: Long, action: PendingAction): Boolean =
@@ -317,6 +329,7 @@ class TerminalMultiplexer internal constructor(
         _state.value = MultiplexerUiState()
         when (action) {
             is PendingAction.Open -> sessionRepository.openTab(nextSpec)
+
             is PendingAction.Reconnect -> {
                 if (!reconnectTabWithSpec(action.tabId, nextSpec)) {
                     sessionRepository.notices.notify(UiText.Resource(R.string.terminal_session_unavailable))
@@ -334,7 +347,10 @@ class TerminalMultiplexer internal constructor(
                     preflightError = UiText.Resource(R.string.terminal_preparation_cancelled),
                 )
             }
-            pendingAction == null -> sessionRepository.notices.notify(UiText.Resource(R.string.terminal_preparation_superseded))
+
+            pendingAction == null -> sessionRepository.notices.notify(
+                UiText.Resource(R.string.terminal_preparation_superseded),
+            )
         }
     }
 
@@ -368,7 +384,7 @@ class TerminalMultiplexer internal constructor(
         // On the main thread: the listing picks a tmux connection from the open tabs, and
         // moves to the IO thread itself when it opens a new one.
         scope.launch(Dispatchers.Main) {
-            val result = runCatching { sessionRepository.multiplexerSessions.list(spec) }
+            val result = suspendRunCatching { sessionRepository.multiplexerSessions.list(spec) }
             val stale = requestGeneration != sessionListGeneration ||
                 sessionRepository.activeTab.value?.id != sourceTabId
             if (stale) return@launch
@@ -376,7 +392,9 @@ class TerminalMultiplexer internal constructor(
                 it.copy(
                     sessions = result.getOrDefault(emptyList()),
                     sessionsLoading = false,
-                    sessionsError = result.exceptionOrNull()?.toUiText(UiText.Resource(R.string.multiplexer_list_failed)),
+                    sessionsError = result.exceptionOrNull()?.toUiText(
+                        UiText.Resource(R.string.multiplexer_list_failed),
+                    ),
                     sessionsSourceTabId = sourceTabId,
                     sessionsSourceHostId = sourceHostId,
                 )
@@ -405,7 +423,7 @@ class TerminalMultiplexer internal constructor(
         val nextSpec = tab.spec.withNewSession()
         _state.update { it.copy(sessionCreating = true, sessionsError = null) }
         scope.launch(Dispatchers.IO) {
-            val result = runCatching { sessionRepository.multiplexerSessions.resolveName(nextSpec) }
+            val result = suspendRunCatching { sessionRepository.multiplexerSessions.resolveName(nextSpec) }
             withContext(Dispatchers.Main) {
                 _state.update { it.copy(sessionCreating = false) }
                 result.fold(
@@ -442,7 +460,7 @@ class TerminalMultiplexer internal constructor(
         val spec = sessionRepository.activeTab.value?.spec?.withDefaultMultiplexer() ?: return
         _state.update { it.copy(sessionsLoading = true, sessionsError = null) }
         scope.launch(Dispatchers.IO) {
-            val result = runCatching { sessionRepository.multiplexerSessions.kill(spec, name) }
+            val result = suspendRunCatching { sessionRepository.multiplexerSessions.kill(spec, name) }
             withContext(Dispatchers.Main) {
                 _state.update { it.copy(sessionsLoading = false) }
                 result.fold(

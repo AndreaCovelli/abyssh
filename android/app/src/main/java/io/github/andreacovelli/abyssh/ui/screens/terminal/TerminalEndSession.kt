@@ -52,7 +52,8 @@ internal class TerminalEndSession(private val vm: TerminalViewModel) {
 }
 
 @Composable
-internal fun rememberTerminalEndSession(vm: TerminalViewModel): TerminalEndSession = remember(vm) { TerminalEndSession(vm) }
+internal fun rememberTerminalEndSession(vm: TerminalViewModel): TerminalEndSession =
+    remember(vm) { TerminalEndSession(vm) }
 
 @Composable
 internal fun TerminalEndSessionDialog(endSession: TerminalEndSession, tabs: List<TabSession>) {
@@ -87,5 +88,10 @@ internal fun endTabLabel(tab: TabSession): Int = when {
 
 /** What ending [tab] does: a tmux control-mode tab detaches, and any other closes its session. */
 @StringRes
-private fun endSessionBody(tab: TabSession): Int =
-    if (tab.engine.tmuxControl != null) R.string.terminal_end_session_body_tmux_detach else R.string.terminal_end_session_body
+private fun endSessionBody(tab: TabSession): Int = if (tab.engine.tmuxControl !=
+    null
+) {
+    R.string.terminal_end_session_body_tmux_detach
+} else {
+    R.string.terminal_end_session_body
+}

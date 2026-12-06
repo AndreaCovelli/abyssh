@@ -32,8 +32,8 @@ implements each one as
   to Kotlin `Long`, `ByteArray`, and so on, and nothing checks them at build time.
 - A new bridge file is compiled only if `src/bridge/zignal_png.zig`, the root module,
   imports it in its `comptime` block.
-- `src/bridge/version-script.map` exports only `Java_*`, `abyssh_*`, and a few named
-  symbols. Name new exported C functions `abyssh_*` or add them to the map.
+- `src/bridge/version-script.map` exports only `Java_*`; add any new exported C
+  symbols to the map if needed.
 - Each bridge class loads the library inside `runCatching` and exposes `isLoaded()`.
   CI and unit tests run without the native library, so Kotlin code must check
   `isLoaded()` rather than assume the library is there.
@@ -83,9 +83,6 @@ implements each one as
 
 - Unit tests live in `android/app/src/test/` and run on the JVM; Robolectric covers
   code that needs Android classes. Put new tests there unless they need a real device.
-- `ui/theme/ThemeScreenshotTest` renders components with Roborazzi into
-  `android/app/build/outputs/roborazzi/`. Pass `-Proborazzi.test.record=true` to write
-  the images; nothing compares them automatically.
 - Instrumented tests in `android/app/src/androidTest/` need a device to run. Say so
   when none was available. `mise run check` compiles them without one, so a changed
   signature can't leave them broken. Without a phone, run them on the Gradle-managed
@@ -133,9 +130,9 @@ implements each one as
 ## Security
 
 - Never log or print passwords, private keys, passphrases, or session output.
-- `res/xml/backup_rules.xml` and `res/xml/data_extraction_rules.xml` keep credentials
-  out of Android backup and device transfer. Preserve those exclusions when adding
-  stored data; credentials leave the device only through the encrypted export.
+- `res/xml/data_extraction_rules.xml` keeps credentials out of Android backup and device
+  transfer. Preserve those exclusions when adding stored data; credentials leave the
+  device only through the encrypted export.
 - Never commit `local.properties`, keystores, signing passwords, or API keys. Keep the
   release keystore outside the repository. Release signing reads its path
   (`KEYSTORE_PATH`), passwords, and alias from environment variables in

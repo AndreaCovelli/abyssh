@@ -1,20 +1,20 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
-import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
-import io.github.andreacovelli.abyssh.service.network.NetworkAvailability
-import io.github.andreacovelli.abyssh.service.network.defaultNetworkChanges
-
 import android.app.Application
-import android.util.Log
-import io.github.andreacovelli.abyssh.ui.components.plainTextClip
 import android.content.ClipboardManager
+import android.util.Log
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerRegistry
+import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
+import io.github.andreacovelli.abyssh.service.network.NetworkAvailability
+import io.github.andreacovelli.abyssh.service.network.defaultNetworkChanges
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyStore
+import io.github.andreacovelli.abyssh.service.suspendRunCatching
+import io.github.andreacovelli.abyssh.ui.components.plainTextClip
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -142,7 +142,12 @@ class TerminalSessionRepository private constructor(application: Application) {
                 } else {
                     combine(
                         tabs.map { tab ->
-                            tab.sessionState.map { state -> tab.spec.hostId.takeIf { state.status == SessionStatus.Connected } }
+                            tab.sessionState.map { state ->
+                                tab.spec.hostId.takeIf {
+                                    state.status ==
+                                        SessionStatus.Connected
+                                }
+                            }
                         },
                     ) { hostIds -> hostIds.filterNotNull().toSet() }
                 }
@@ -153,8 +158,10 @@ class TerminalSessionRepository private constructor(application: Application) {
         scope.launch {
             recordNewConnections(connectedHosts) { id ->
                 // Only the sort order depends on this, so a failed write isn't worth a crash.
-                runCatching {
-                    AppDatabase.getInstance(appContext).hostOrganizationDao().setLastConnected(id, System.currentTimeMillis())
+                suspendRunCatching {
+                    AppDatabase.getInstance(
+                        appContext,
+                    ).hostOrganizationDao().setLastConnected(id, System.currentTimeMillis())
                 }.onFailure { Log.w(TAG, "Couldn't record the connection time", it) }
             }
         }
@@ -233,10 +240,12 @@ class TerminalSessionRepository private constructor(application: Application) {
         if (!spec.usesTmuxControlMode) return false
         return when (tmuxTabs.openWindow(spec)) {
             TmuxControlTabs.OpenWindowResult.Opened -> true
+
             TmuxControlTabs.OpenWindowResult.Offline -> {
                 notices.notify(UiText.Resource(R.string.tmux_window_needs_connection))
                 true
             }
+
             TmuxControlTabs.OpenWindowResult.NoSession -> false
         }
     }
@@ -388,7 +397,7 @@ class TerminalSessionRepository private constructor(application: Application) {
             }
             // The host just got a multiplexer, or a different one: find a session first.
             scope.launch {
-                val name = runCatching { multiplexerSessions.resolveName(spec) }.getOrNull()
+                val name = suspendRunCatching { multiplexerSessions.resolveName(spec) }.getOrNull()
                 if (_tabs.value.none { it.id == tab.id } || tab.spec != spec) return@launch
                 tab.spec = if (name != null) spec.copy(multiplexerSessionName = name) else spec.copy(multiplexer = null)
                 reopenOrReconnect(tab)

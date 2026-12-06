@@ -79,7 +79,12 @@ internal data class TmuxPaneState(
 internal object TmuxPaneSeed {
     private const val CSI = "\u001b["
 
-    fun build(state: TmuxPaneState, history: List<String>, normalScreen: List<String>, screen: List<String>): ByteArray {
+    fun build(
+        state: TmuxPaneState,
+        history: List<String>,
+        normalScreen: List<String>,
+        screen: List<String>,
+    ): ByteArray {
         val out = StringBuilder()
         if (state.historySize > 0) {
             val lines = history.takeLast(state.historySize)
@@ -99,7 +104,9 @@ internal object TmuxPaneSeed {
     fun redraw(state: TmuxPaneState, normalScreen: List<String>, screen: List<String>): ByteArray {
         val out = StringBuilder()
         out.append(CSI).append("0m").append(CSI).append('H').append(CSI).append('J')
-        listOf(1, 1000, 1002, 1003, 1005, 1006, 2004).forEach { mode -> out.append(CSI).append('?').append(mode).append('l') }
+        listOf(1, 1000, 1002, 1003, 1005, 1006, 2004).forEach { mode ->
+            out.append(CSI).append('?').append(mode).append('l')
+        }
         out.append(CSI).append("?7h").append(CSI).append("4l").append(CSI).append("?25h").append("\u001b>")
         appendScreens(out, state, normalScreen, screen)
         appendModes(out, state)
@@ -107,7 +114,12 @@ internal object TmuxPaneSeed {
     }
 
     /** Draws [screen], and behind it [normalScreen] when the alternate screen is up. */
-    private fun appendScreens(out: StringBuilder, state: TmuxPaneState, normalScreen: List<String>, screen: List<String>) {
+    private fun appendScreens(
+        out: StringBuilder,
+        state: TmuxPaneState,
+        normalScreen: List<String>,
+        screen: List<String>,
+    ) {
         if (state.alternateOn) {
             drawScreen(out, normalScreen, state.size.rows)
             val savedX = state.alternateSavedX?.takeIf { it < state.size.cols } ?: 0

@@ -49,7 +49,9 @@ internal class TerminalDecorations {
         forEachRun(cells, { cells.underlineStyleAt(it) }, { cells.underlineColorAt(it) }) { style, color, start, end ->
             drawUnderline(canvas, metrics, style, color, start, end)
         }
-        forEachRun(cells, { cells.decorationAt(it) and TerminalSnapshot.DECORATION_OVERLINE }, { cells.lineColorAt(it) }) { _, color, start, end ->
+        forEachRun(cells, {
+            cells.decorationAt(it) and TerminalSnapshot.DECORATION_OVERLINE
+        }, { cells.lineColorAt(it) }) { _, color, start, end ->
             linePaint.color = color
             canvas.drawRect(start * cell.width, 0f, end * cell.width, metrics.thickness, linePaint)
         }
@@ -100,7 +102,9 @@ internal class TerminalDecorations {
                 canvas.drawRect(left, top, right, top + thickness, linePaint)
                 canvas.drawRect(left, top + 2 * thickness, right, top + 3 * thickness, linePaint)
             }
+
             TerminalSnapshot.UNDERLINE_CURLY -> drawCurly(canvas, metrics, color, start, end)
+
             TerminalSnapshot.UNDERLINE_DOTTED -> {
                 val top = metrics.underlineTop()
                 val dots = max(1, (cellWidth / (DOT_PITCH_IN_THICKNESSES * thickness)).roundToInt())
@@ -112,6 +116,7 @@ internal class TerminalDecorations {
                     }
                 }
             }
+
             TerminalSnapshot.UNDERLINE_DASHED -> {
                 val top = metrics.underlineTop()
                 val dash = cellWidth * DASH_WIDTH_PER_CELL
@@ -121,6 +126,7 @@ internal class TerminalDecorations {
                     canvas.drawRect(x, top, x + dash, top + thickness, linePaint)
                 }
             }
+
             else -> {
                 val top = metrics.underlineTop()
                 canvas.drawRect(left, top, right, top + thickness, linePaint)

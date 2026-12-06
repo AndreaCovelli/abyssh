@@ -3,12 +3,8 @@ package io.github.andreacovelli.abyssh.data.backup
 import androidx.room.withTransaction
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.service.backup.AbysshBackupCodec
-import io.github.andreacovelli.abyssh.model.HostProfile
-import io.github.andreacovelli.abyssh.model.SshKey
 
-class AbysshBackupRepository(
-    private val db: AppDatabase,
-) {
+class AbysshBackupRepository(private val db: AppDatabase) {
     /**
      * Throws [UnreadableSecretsException] rather than export saved secrets that can't
      * be opened, which would otherwise be written as empty.
@@ -28,32 +24,17 @@ class AbysshBackupRepository(
         return AbysshBackupCodec.encrypt(payload, passphrase)
     }
 
-    fun readEncryptedBackup(
-        bytes: ByteArray,
-        passphrase: CharArray,
-    ): BackupPayload = AbysshBackupCodec.decrypt(bytes, passphrase)
+    fun readEncryptedBackup(bytes: ByteArray, passphrase: CharArray): BackupPayload =
+        AbysshBackupCodec.decrypt(bytes, passphrase)
 
     suspend fun planImport(payload: BackupPayload): BackupImportPlan = AbysshBackupImportPlanner.planImport(
-            payload = payload,
-            existingKeys = db.sshKeyDao().getAll(),
-            existingHosts = db.hostProfileDao().getAll(),
-        )
+        payload = payload,
+        existingKeys = db.sshKeyDao().getAll(),
+        existingHosts = db.hostProfileDao().getAll(),
+    )
 
     suspend fun importPayload(payload: BackupPayload): BackupImportResult = db.withTransaction {
-            val plan = AbysshBackupImportPlanner.planImport(
-                payload = payload,
-                existingKeys = db.sshKeyDao().getAll(),
-                existingHosts = db.hostProfileDao().getAll(),
-            )
-            applyImportPlan(plan)
-        }
-
-    suspend fun importEncryptedBackup(
-        bytes: ByteArray,
-        passphrase: CharArray,
-    ): BackupImportResult {
-        val payload = readEncryptedBackup(bytes, passphrase)
-        return importPayload(payload)
+        applyImportPlan(planImport(payload))
     }
 
     private suspend fun applyImportPlan(plan: BackupImportPlan): BackupImportResult {
@@ -61,7 +42,7 @@ class AbysshBackupRepository(
         plan.keyActions.forEachIndexed { index, action ->
             if (action is KeyImportAction.Insert) {
                 check(action.key.id == 0L) { "Imported SSH keys must not preserve exported ids" }
-                val localId = db.sshKeyDao().insertForImport(action.key)
+                val localId = db.sshKeyDao().insert(action.key.copy(id = 0))
                 insertedKeyIdsByActionIndex[index] = localId
             }
         }
@@ -88,7 +69,8 @@ class AbysshBackupRepository(
 }
 
 /** Saved keys and hosts whose secrets can't be opened, named so the user can fix them. */
-class UnreadableSecretsException(val keys: List<String>, val hosts: List<String>) : Exception("${keys.size} keys and ${hosts.size} hosts have secrets that can't be opened")
+class UnreadableSecretsException(val keys: List<String>, val hosts: List<String>) :
+    Exception("${keys.size} keys and ${hosts.size} hosts have secrets that can't be opened")
 
 data class BackupImportResult(
     val importedKeys: Int,
@@ -97,12 +79,4 @@ data class BackupImportResult(
     val renamedKeys: Int,
     val renamedHosts: Int,
     val skippedHosts: Int = 0,
-)
-
-fun buildBackupPayload(
-    keys: List<SshKey>,
-    hosts: List<HostProfile>,
-): BackupPayload = BackupPayload(
-    keys = keys.map(BackupSshKey::fromEntity),
-    hosts = hosts.map(BackupHostProfile::fromEntity),
 )

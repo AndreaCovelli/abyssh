@@ -2,6 +2,7 @@ package io.github.andreacovelli.abyssh.service.terminal
 
 import android.graphics.Bitmap
 import android.util.Log
+import androidx.core.os.trace
 import io.github.andreacovelli.abyssh.model.EchoPredictionMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -64,7 +65,7 @@ internal class TerminalEmulator(
     private var defaultColors: TerminalColors? = null
     private var title: String? = null
     private var pwd: String? = null
-    private var lastSnapshotAtMs = 0L
+    private var lastSnapshotAtMs: Long? = null
     private var snapshotScheduled = false
     private var syncHoldTimeout: Job? = null
 
@@ -221,10 +222,10 @@ internal class TerminalEmulator(
             return
         }
         watchSyncHold()
-        val now = System.currentTimeMillis()
-        val elapsed = now - lastSnapshotAtMs
+        val now = monotonicMillis()
+        val elapsed = lastSnapshotAtMs?.let { now - it }
         val interval = snapshotIntervalMs()
-        if (force || elapsed >= interval) {
+        if (force || elapsed == null || elapsed >= interval) {
             snapshotScheduled = false
             emitSnapshot()
             lastSnapshotAtMs = now
@@ -237,7 +238,7 @@ internal class TerminalEmulator(
             snapshotScheduled = false
             if (!isOpen) return@launch
             emitSnapshot()
-            lastSnapshotAtMs = System.currentTimeMillis()
+            lastSnapshotAtMs = monotonicMillis()
         }
     }
 
@@ -271,12 +272,12 @@ internal class TerminalEmulator(
             lastSnapshot = null
             // Advance animations first, so the image snapshot below shows the frame due now.
             animationFrames.advance()
-            val raw = traceSection("Terminal.nativeSnapshot") { bridge.nativeSnapshot(handle, previous == null) }
-            val images = traceSection("Terminal.snapshotImages") {
+            val raw = trace("Terminal.nativeSnapshot") { bridge.nativeSnapshot(handle, previous == null) }
+            val images = trace("Terminal.snapshotImages") {
                 imageReader.read(handle, imageBitmaps)
             }
             imageBitmaps = images.associate { it.generation to it.bitmap }
-            val snapshot = traceSection("Terminal.parseSnapshot") {
+            val snapshot = trace("Terminal.parseSnapshot") {
                 TerminalSnapshot.fromByteBuffer(raw, images, previous)
                     .copy(scrolledBack = rowsAboveBottom() > 0, alternateScreen = isAlternateScreen())
             }
@@ -284,7 +285,7 @@ internal class TerminalEmulator(
             val published = echoPredictions.onSnapshot(snapshot)
             val bellCount = pollMetadata()
             // Includes the StateFlow equality check, which compares only the rows that changed.
-            traceSection("Terminal.publishSnapshot") {
+            trace("Terminal.publishSnapshot") {
                 state.update {
                     it.copy(
                         snapshot = published,

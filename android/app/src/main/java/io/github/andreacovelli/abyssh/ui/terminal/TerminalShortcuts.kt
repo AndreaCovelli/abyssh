@@ -29,17 +29,20 @@ internal fun isPasteShortcut(text: String, modifierState: ModifierState, ctrlVPa
 }
 
 /** Ctrl+Shift+F opens the scrollback search, as in desktop terminals. */
-internal fun isSearchShortcut(key: Int, mods: Int): Boolean =
-    key == GhosttyKey.keyF &&
-        mods and (GhosttyMods.CTRL or GhosttyMods.SHIFT) == (GhosttyMods.CTRL or GhosttyMods.SHIFT) &&
-        mods and (GhosttyMods.ALT or GhosttyMods.SUPER) == 0
+internal fun isSearchShortcut(key: Int, mods: Int): Boolean = key == GhosttyKey.keyF &&
+    mods and (GhosttyMods.CTRL or GhosttyMods.SHIFT) == (GhosttyMods.CTRL or GhosttyMods.SHIFT) &&
+    mods and (GhosttyMods.ALT or GhosttyMods.SUPER) == 0
 
 /**
  * How many shell prompts Ctrl+Shift+Up or Down jumps: -1 for the previous one, 1 for
  * the next, and 0 for any other key. Ghostty and other desktop terminals use the chord.
  */
 internal fun promptJumpShortcut(key: Int, mods: Int): Int {
-    if (mods and (GhosttyMods.CTRL or GhosttyMods.SHIFT or GhosttyMods.ALT or GhosttyMods.SUPER) != (GhosttyMods.CTRL or GhosttyMods.SHIFT)) return 0
+    if (mods and (GhosttyMods.CTRL or GhosttyMods.SHIFT or GhosttyMods.ALT or GhosttyMods.SUPER) !=
+        (GhosttyMods.CTRL or GhosttyMods.SHIFT)
+    ) {
+        return 0
+    }
     return when (key) {
         GhosttyKey.arrowUp -> -1
         GhosttyKey.arrowDown -> 1
@@ -76,7 +79,8 @@ internal fun isCopyShortcut(text: String, modifierState: ModifierState, hasSelec
  */
 internal fun isPrefixChord(keyCode: Int, metaState: Int): Boolean {
     if (keyCode != KeyEvent.KEYCODE_ENTER && keyCode != KeyEvent.KEYCODE_NUMPAD_ENTER) return false
-    val held = metaState and (KeyEvent.META_META_ON or KeyEvent.META_SHIFT_ON or KeyEvent.META_CTRL_ON or KeyEvent.META_ALT_ON)
+    val held =
+        metaState and (KeyEvent.META_META_ON or KeyEvent.META_SHIFT_ON or KeyEvent.META_CTRL_ON or KeyEvent.META_ALT_ON)
     return held == (KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
 }
 
@@ -93,7 +97,8 @@ internal fun isPrefixChord(keyCode: Int, metaState: Int): Boolean {
 internal fun shortcutChordKey(metaState: Int, plainChar: Int): Char? {
     if (plainChar <= ' '.code || plainChar > Char.MAX_VALUE.code) return null
     val key = plainChar.toChar().lowercaseChar()
-    val held = metaState and (KeyEvent.META_META_ON or KeyEvent.META_SHIFT_ON or KeyEvent.META_CTRL_ON or KeyEvent.META_ALT_ON)
+    val held =
+        metaState and (KeyEvent.META_META_ON or KeyEvent.META_SHIFT_ON or KeyEvent.META_CTRL_ON or KeyEvent.META_ALT_ON)
     return when (held) {
         KeyEvent.META_META_ON -> key
         KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON -> key.takeUnless { it in TERMINAL_CTRL_SHIFT_KEYS }

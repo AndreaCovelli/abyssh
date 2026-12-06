@@ -74,7 +74,8 @@ class TerminalRow(
             result = 31 * result + flags.contentHashCode()
             result = 31 * result + decorations.contentHashCode()
             result = 31 * result + underlineArgb.contentHashCode()
-            result = 31 * result + graphemeExtras.entries.fold(0) { acc, (key, arr) -> acc + key + arr.contentHashCode() }
+            result =
+                31 * result + graphemeExtras.entries.fold(0) { acc, (key, arr) -> acc + key + arr.contentHashCode() }
             hash = result
         }
         return result
@@ -94,7 +95,8 @@ class TerminalRow(
 
 /** A rectangle of cells, from its top left cell. */
 data class TerminalCellArea(val col: Int, val row: Int, val cols: Int, val rows: Int) {
-    fun contains(col: Int, row: Int): Boolean = col in this.col until this.col + cols && row in this.row until this.row + rows
+    fun contains(col: Int, row: Int): Boolean =
+        col in this.col until this.col + cols && row in this.row until this.row + rows
 }
 
 /**
@@ -166,8 +168,13 @@ data class TerminalSnapshot(
     }
 
     /** Whether the app at cell [cellIndex] takes long-press drags; see [appHandlesSelectionDrag]. */
-    fun handlesSelectionDragAt(cellIndex: Int?): Boolean =
-        if (panes.isEmpty() || cellIndex == null) appHandlesSelectionDrag else paneAt(cellIndex)?.appHandlesSelectionDrag == true
+    fun handlesSelectionDragAt(cellIndex: Int?): Boolean = if (panes.isEmpty() ||
+        cellIndex == null
+    ) {
+        appHandlesSelectionDrag
+    } else {
+        paneAt(cellIndex)?.appHandlesSelectionDrag == true
+    }
 
     /** Whether the app at cell [cellIndex] gets taps as clicks; see [appTracksMouse]. */
     fun tracksMouseAt(cellIndex: Int?): Boolean =
@@ -229,8 +236,7 @@ data class TerminalSnapshot(
         private const val CELL_SIZE_BYTES = 15
         private const val IMAGE_HEADER_BYTES = 60
 
-        private fun packArgb(r: Int, g: Int, b: Int): Int =
-            (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        private fun packArgb(r: Int, g: Int, b: Int): Int = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
 
         /**
          * Builds a snapshot from flat cell arrays indexed by row * cols + col, with
@@ -360,7 +366,8 @@ data class TerminalSnapshot(
             base?.forEachIndexed { row, data -> rowData[row] = data }
             val reusable = ReusableRows(previous)
             for ((slot, row) in rowIndices.withIndex()) {
-                val parsed = parseRow(cellBytes, slot * cols * CELL_SIZE_BYTES, cols, extrasByRow[row]?.toMap().orEmpty())
+                val parsed =
+                    parseRow(cellBytes, slot * cols * CELL_SIZE_BYTES, cols, extrasByRow[row]?.toMap().orEmpty())
                 rowData[row] = reusable.find(parsed, row) ?: parsed
             }
 
@@ -397,19 +404,30 @@ data class TerminalSnapshot(
                     ((cellBytes[off + 2].toInt() and 0xFF) shl 16) or
                     ((cellBytes[off + 3].toInt() and 0xFF) shl 24)
                 off += 4
-                val fgR = cellBytes[off].toInt() and 0xFF; off++
-                val fgG = cellBytes[off].toInt() and 0xFF; off++
-                val fgB = cellBytes[off].toInt() and 0xFF; off++
-                val bgR = cellBytes[off].toInt() and 0xFF; off++
-                val bgG = cellBytes[off].toInt() and 0xFF; off++
-                val bgB = cellBytes[off].toInt() and 0xFF; off++
+                val fgR = cellBytes[off].toInt() and 0xFF
+                off++
+                val fgG = cellBytes[off].toInt() and 0xFF
+                off++
+                val fgB = cellBytes[off].toInt() and 0xFF
+                off++
+                val bgR = cellBytes[off].toInt() and 0xFF
+                off++
+                val bgG = cellBytes[off].toInt() and 0xFF
+                off++
+                val bgB = cellBytes[off].toInt() and 0xFF
+                off++
                 fgArgb[i] = packArgb(fgR, fgG, fgB)
                 bgArgb[i] = packArgb(bgR, bgG, bgB)
-                flags[i] = cellBytes[off]; off++
-                decorations[i] = cellBytes[off]; off++
-                val ulR = cellBytes[off].toInt() and 0xFF; off++
-                val ulG = cellBytes[off].toInt() and 0xFF; off++
-                val ulB = cellBytes[off].toInt() and 0xFF; off++
+                flags[i] = cellBytes[off]
+                off++
+                decorations[i] = cellBytes[off]
+                off++
+                val ulR = cellBytes[off].toInt() and 0xFF
+                off++
+                val ulG = cellBytes[off].toInt() and 0xFF
+                off++
+                val ulB = cellBytes[off].toInt() and 0xFF
+                off++
                 underlineArgb[i] = packArgb(ulR, ulG, ulB)
             }
             return TerminalRow(codepoints, fgArgb, bgArgb, flags, extras, decorations, underlineArgb)

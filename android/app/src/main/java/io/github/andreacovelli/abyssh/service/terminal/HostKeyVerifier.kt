@@ -13,9 +13,18 @@ import kotlinx.coroutines.runBlocking
 internal fun HostKeyStore.promptFor(host: String, port: Int, algorithm: String, keyBytes: ByteArray): HostKeyPrompt? =
     when (val result = check(host, port, algorithm, keyBytes)) {
         is HostKeyCheck.Match -> null
+
         is HostKeyCheck.Unknown -> HostKeyPrompt(host, port, algorithm, result.fingerprint, null)
+
         is HostKeyCheck.Changed ->
-            HostKeyPrompt(host, port, algorithm, result.fingerprint, result.previousFingerprint, result.previousAlgorithm)
+            HostKeyPrompt(
+                host,
+                port,
+                algorithm,
+                result.fingerprint,
+                result.previousFingerprint,
+                result.previousAlgorithm,
+            )
     }
 
 /**

@@ -1,6 +1,5 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
-import java.io.ByteArrayOutputStream
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.model.AuthMethod
 import io.github.andreacovelli.abyssh.model.MultiplexerType
@@ -8,8 +7,8 @@ import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.model.UiTextException
 import io.github.andreacovelli.abyssh.model.toUiText
-import io.github.andreacovelli.abyssh.service.multiplexer.Multiplexer
 import io.github.andreacovelli.abyssh.service.multiplexer.MULTIPLEXER_MISSING_EXIT_CODE
+import io.github.andreacovelli.abyssh.service.multiplexer.Multiplexer
 import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerAvailability
 import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerCommandResult
 import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerRegistry
@@ -19,11 +18,12 @@ import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxControlComman
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyPolicy
 import io.github.andreacovelli.abyssh.service.ssh.NativeSshService
 import io.github.andreacovelli.abyssh.service.ssh.SshLogin
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.CopyOnWriteArraySet
 
 private const val COMMAND_TIMEOUT_MS = 20_000L
 private const val EXEC_READ_BYTES = 4096
-private const val EXEC_POLL_MS = 25L
+private const val EXEC_FALLBACK_POLL_MS = 25L
 private const val EXIT_NO_CHANNEL = 1
 private const val EXIT_TIMED_OUT = 124
 private const val EXIT_NO_MARKER = 125
@@ -63,7 +63,9 @@ internal class RemoteMultiplexerProbe(
                 MultiplexerAvailability.Missing(type)
             }
         }.getOrElse { error ->
-            MultiplexerAvailability.Error(message = error.toUiText(UiText.Resource(R.string.multiplexer_check_failed, type.label)))
+            MultiplexerAvailability.Error(
+                message = error.toUiText(UiText.Resource(R.string.multiplexer_check_failed, type.label)),
+            )
         }
     }
 
@@ -78,7 +80,10 @@ internal class RemoteMultiplexerProbe(
             if (withVersion) TmuxControlCommands.listSessionsWithVersion(listCommand) else listCommand,
         )
         if (result.exitCode == MULTIPLEXER_MISSING_EXIT_CODE) {
-            throw UiTextException(UiText.Resource(R.string.multiplexer_missing, type.label), "${type.label} unavailable")
+            throw UiTextException(
+                UiText.Resource(R.string.multiplexer_missing, type.label),
+                "${type.label} unavailable",
+            )
         }
         if (!result.isSuccess) {
             val stderr = result.stderr.trim()
@@ -165,14 +170,22 @@ internal class RemoteMultiplexerProbe(
         val ssh = running.ssh
         // Decoded once at the end: a read can end inside a multi-byte character.
         val output = ByteArrayOutputStream()
-        val deadline = System.currentTimeMillis() + COMMAND_TIMEOUT_MS
-        while (System.currentTimeMillis() < deadline) {
+        val deadline = monotonicMillis() + COMMAND_TIMEOUT_MS
+        while (monotonicMillis() < deadline) {
             running.throwIfCancelled()
             val chunk = ssh.read(EXEC_READ_BYTES)
             when {
                 chunk != null && chunk.isNotEmpty() -> output.write(chunk)
-                ssh.isChannelEof() -> return parseCommandEnvelope(output.toString(Charsets.UTF_8.name()))
-                else -> Thread.sleep(EXEC_POLL_MS)
+
+                chunk == null || ssh.isChannelEof() ->
+                    return parseCommandEnvelope(output.toString(Charsets.UTF_8.name()))
+
+                else -> {
+                    val remainingMs = (deadline - monotonicMillis()).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+                    if (ssh.waitReadable(remainingMs) == NativeWait.CANNOT_WAIT) {
+                        Thread.sleep(minOf(EXEC_FALLBACK_POLL_MS, remainingMs.toLong()))
+                    }
+                }
             }
         }
         return MultiplexerCommandResult(EXIT_TIMED_OUT, output.toString(Charsets.UTF_8.name()), "Command timed out")
@@ -190,7 +203,12 @@ private class RunningCommand(val ssh: NativeSshService) {
 
     // Authentication can't be cut short, so the command checks between steps.
     fun throwIfCancelled() {
-        if (cancelled) throw UiTextException(UiText.Resource(R.string.error_connection_cancelled), "Connection cancelled")
+        if (cancelled) {
+            throw UiTextException(
+                UiText.Resource(R.string.error_connection_cancelled),
+                "Connection cancelled",
+            )
+        }
     }
 }
 
@@ -201,12 +219,20 @@ internal val Transport.runsRemoteCommands: Boolean
 /** Why a session can't use [selected], or null when it can. */
 internal fun MultiplexerAvailability.errorMessage(selected: MultiplexerType?): UiText? = when (this) {
     MultiplexerAvailability.Available -> null
+
     is MultiplexerAvailability.Missing -> UiText.Resource(R.string.multiplexer_missing, multiplexer.label)
-    is MultiplexerAvailability.UnsupportedMultiplexer -> UiText.Resource(R.string.multiplexer_unsupported, multiplexer.label)
-    is MultiplexerAvailability.UnsupportedTransport -> UiText.Resource(R.string.multiplexer_unsupported_transport,
+
+    is MultiplexerAvailability.UnsupportedMultiplexer -> UiText.Resource(
+        R.string.multiplexer_unsupported,
+        multiplexer.label,
+    )
+
+    is MultiplexerAvailability.UnsupportedTransport -> UiText.Resource(
+        R.string.multiplexer_unsupported_transport,
         selected?.label ?: UiText.Resource(R.string.multiplexer_generic),
         transport.name,
     )
+
     is MultiplexerAvailability.Error -> message
 }
 
@@ -224,7 +250,6 @@ private fun supportedMultiplexer(type: MultiplexerType, transport: Transport): M
     }
     return multiplexer
 }
-
 
 /** Logs in over [spec]'s credentials; the password only goes out for password auth. */
 internal fun NativeSshService.connect(spec: TabSpec) = connect(

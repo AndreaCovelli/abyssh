@@ -1,25 +1,13 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
 import androidx.compose.ui.geometry.Offset
-import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
+import io.github.andreacovelli.abyssh.service.terminal.testSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TerminalCanvasGeometryTest {
     private val cell = TerminalCellMetrics(widthPx = 10, heightPx = 20, baseline = 15f)
-    private val snapshot = TerminalSnapshot.fromCells(
-        cols = 10,
-        rows = 5,
-        cursorX = 0,
-        cursorY = 0,
-        cursorVisible = false,
-        defaultBgArgb = 0,
-        defaultFgArgb = 0,
-        codepoints = IntArray(50),
-        fgArgb = IntArray(50),
-        bgArgb = IntArray(50),
-        flags = ByteArray(50),
-    )
+    private val snapshot = testSnapshot(cols = 10, rows = 5)
 
     @Test
     fun `an unfitted snapshot sits at the origin`() {

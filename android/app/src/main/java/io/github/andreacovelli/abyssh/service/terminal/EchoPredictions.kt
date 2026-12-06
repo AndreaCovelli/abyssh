@@ -46,7 +46,7 @@ internal class EchoPredictions(
         }
         val screen = currentScreen() ?: return
         val shownBefore = predictor.showsAny(mode)
-        val added = predictor.onInput(input, screen, System.currentTimeMillis())
+        val added = predictor.onInput(input, screen, monotonicMillis())
         if (added || shownBefore != predictor.showsAny(mode)) publish(predictor.overlay(screen, mode))
         scheduleCheck()
     }
@@ -57,7 +57,7 @@ internal class EchoPredictions(
      * next snapshot is built on.
      */
     fun onSnapshot(snapshot: TerminalSnapshot): TerminalSnapshot {
-        predictor.reconcile(snapshot, System.currentTimeMillis())
+        predictor.reconcile(snapshot, monotonicMillis())
         // Once the host has answered every guess, no timeout is left to watch for.
         if (!predictor.hasPending) cancelCheck()
         return predictor.overlay(snapshot, mode())
@@ -79,7 +79,7 @@ internal class EchoPredictions(
         if (check?.isActive == true) return
         val timeoutMs = predictor.nextTimeoutMs ?: return
         check = scope.launch(dispatcher) {
-            delay((timeoutMs + 1 - System.currentTimeMillis()).coerceAtLeast(0L))
+            delay((timeoutMs + 1 - monotonicMillis()).coerceAtLeast(0L))
             check = null
             dropExpired()
             scheduleCheck()
@@ -94,7 +94,7 @@ internal class EchoPredictions(
         val shown = predictor.showsAny(mode())
         // The real screen is the last snapshot without the guesses, so redrawing needs no
         // new one, and guesses that didn't show need no redraw at all.
-        if (predictor.dropExpired(System.currentTimeMillis()) && shown && screen != null) publish(screen)
+        if (predictor.dropExpired(monotonicMillis()) && shown && screen != null) publish(screen)
     }
 
     private fun cancelCheck() {

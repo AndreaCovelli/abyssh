@@ -4,6 +4,7 @@ import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionEngine
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
 import io.github.andreacovelli.abyssh.ui.terminal.TerminalSearchState
 import io.github.andreacovelli.abyssh.ui.terminal.parseSearchMatches
+import kotlin.time.measureTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -18,7 +19,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.time.measureTime
 
 /**
  * Scrollback search, tapped links, and selected text for the active terminal. Search and

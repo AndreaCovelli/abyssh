@@ -12,7 +12,12 @@ internal object TmuxControlSupport {
 
     /** Records `tmux -V` output [version] for [spec]'s host. */
     fun record(spec: TabSpec, version: String?) {
-        if (TmuxControlCommands.supportsControlMode(version)) unsupported -= spec.sessionKey else unsupported += spec.sessionKey
+        if (TmuxControlCommands.supportsControlMode(version)) {
+            unsupported -= spec.sessionKey
+        } else {
+            unsupported +=
+                spec.sessionKey
+        }
     }
 
     fun isUnsupported(spec: TabSpec): Boolean = spec.sessionKey in unsupported

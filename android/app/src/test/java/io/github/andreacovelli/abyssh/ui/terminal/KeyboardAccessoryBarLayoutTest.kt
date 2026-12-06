@@ -6,17 +6,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
-import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTheme
 import io.github.andreacovelli.abyssh.ui.theme.GhosttyThemeRegistry
@@ -28,15 +25,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
 
-/**
- * Lays out the accessory bar with real keys: how they squeeze, wrap, and stack. It also
- * writes each bar to build/outputs/roborazzi/ when run with `-Proborazzi.test.record=true`.
- */
+/** Lays out the accessory bar with real keys: how they squeeze, wrap, and stack. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w891dp-h891dp-420dpi")
-@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class KeyboardAccessoryBarLayoutTest {
 
     @get:Rule
@@ -58,12 +50,11 @@ class KeyboardAccessoryBarLayoutTest {
         height: Dp? = null,
         position: AccessoryBarPosition = AccessoryBarPosition.Bottom,
         singleRow: Boolean = false,
-        name: String,
     ) {
         composeRule.setContent {
             AbyssTheme(themeName = "Catppuccin Mocha") {
                 val size = if (height != null) Modifier.width(width).height(height) else Modifier.width(width)
-                Box(size.background(AbyssColors.current.background).testTag("bar")) {
+                Box(size.background(AbyssColors.current.background)) {
                     KeyboardAccessoryBar(
                         entries = entries,
                         modifierState = ModifierState(),
@@ -74,14 +65,13 @@ class KeyboardAccessoryBarLayoutTest {
                 }
             }
         }
-        composeRule.onNodeWithTag("bar").captureRoboImage("build/outputs/roborazzi/accessory-bar-$name.png")
     }
 
     private fun bounds(): List<DpRect> = labels.map { composeRule.onNodeWithText(it).getBoundsInRoot() }
 
     @Test
     fun `keys that fit keep their size`() {
-        show(width = 400.dp, name = "fits")
+        show(width = 400.dp)
 
         val keys = bounds()
         assertEquals(1, keys.map { it.top }.distinct().size)
@@ -90,7 +80,7 @@ class KeyboardAccessoryBarLayoutTest {
 
     @Test
     fun `keys that almost fit squeeze onto one row`() {
-        show(width = 330.dp, name = "squeezed")
+        show(width = 330.dp)
 
         val keys = bounds()
         assertEquals(1, keys.map { it.top }.distinct().size)
@@ -103,7 +93,7 @@ class KeyboardAccessoryBarLayoutTest {
 
     @Test
     fun `keys that don't fit even squeezed keep their size and wrap`() {
-        show(width = 240.dp, name = "wrapped")
+        show(width = 240.dp)
 
         val keys = bounds()
         assertEquals(2, keys.map { it.top }.distinct().size)
@@ -113,7 +103,7 @@ class KeyboardAccessoryBarLayoutTest {
 
     @Test
     fun `a single row keeps its keys on one line when they don't fit`() {
-        show(width = 240.dp, singleRow = true, name = "single-row")
+        show(width = 240.dp, singleRow = true)
 
         // The keys past the end of the row are out of view until it scrolls.
         val keys = bounds().take(4)
@@ -124,7 +114,7 @@ class KeyboardAccessoryBarLayoutTest {
 
     @Test
     fun `a bar on a side stacks keys of one width`() {
-        show(width = 200.dp, height = 400.dp, position = AccessoryBarPosition.Left, name = "left")
+        show(width = 200.dp, height = 400.dp, position = AccessoryBarPosition.Left)
 
         val keys = bounds()
         assertEquals(1, keys.map { it.left }.distinct().size)
@@ -135,7 +125,7 @@ class KeyboardAccessoryBarLayoutTest {
 
     @Test
     fun `a bar on a side squeezes its keys in height before it takes a second column`() {
-        show(width = 200.dp, height = 250.dp, position = AccessoryBarPosition.Right, name = "right-squeezed")
+        show(width = 200.dp, height = 250.dp, position = AccessoryBarPosition.Right)
 
         val squeezed = bounds()
         assertEquals(1, squeezed.map { it.left }.distinct().size)
@@ -145,7 +135,7 @@ class KeyboardAccessoryBarLayoutTest {
 
     @Test
     fun `a bar on a side too short for its keys takes a second column`() {
-        show(width = 200.dp, height = 160.dp, position = AccessoryBarPosition.Left, name = "left-wrapped")
+        show(width = 200.dp, height = 160.dp, position = AccessoryBarPosition.Left)
 
         val keys = bounds()
         assertEquals(2, keys.map { it.left }.distinct().size)

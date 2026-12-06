@@ -101,5 +101,5 @@ fun defaultNetworkChanges(context: Context): Flow<Unit> {
     }
 }
 
-private fun ConnectivityManager.hasInternet(network: Network?): Boolean =
-    network != null && getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+private fun ConnectivityManager.hasInternet(network: Network?): Boolean = network != null &&
+    getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true

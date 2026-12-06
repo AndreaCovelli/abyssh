@@ -76,12 +76,17 @@ class TerminalGlyphsTest {
         // Slanted glyphs have uneven hinted advances, so drawText would let the run drift
         // off the grid; each glyph is placed on its own cell instead.
         val cellWidth = paints.cellMetrics().width
-        assertTrue(drawnAsAscii("Bold_Italic", paint, cellWidth).sameAs(drawnCellByCell("Bold_Italic", paint, cellWidth)))
+        assertTrue(
+            drawnAsAscii("Bold_Italic", paint, cellWidth).sameAs(drawnCellByCell("Bold_Italic", paint, cellWidth)),
+        )
     }
 
     @Test
     fun `ASCII glyphs keep faked bold`() {
-        assertAsciiMatchesText(paints("jetbrains_mono_regular").forChoice(PAINT_PRIMARY, TerminalSnapshot.CELL_FLAG_BOLD), "Bold")
+        assertAsciiMatchesText(
+            paints("jetbrains_mono_regular").forChoice(PAINT_PRIMARY, TerminalSnapshot.CELL_FLAG_BOLD),
+            "Bold",
+        )
     }
 
     @Test

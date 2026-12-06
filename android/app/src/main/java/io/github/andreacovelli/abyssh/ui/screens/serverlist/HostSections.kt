@@ -42,6 +42,7 @@ private fun comparatorFor(sort: HostSort): Comparator<HostProfile> {
     val byName = compareBy<HostProfile> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id }
     return when (sort) {
         HostSort.Name -> byName
+
         // Hosts never connected to have 0, so they come last.
         HostSort.LastConnected -> compareByDescending<HostProfile> { it.lastConnectedAtEpochMs }.then(byName)
     }

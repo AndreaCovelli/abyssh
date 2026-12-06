@@ -1,7 +1,5 @@
 package io.github.andreacovelli.abyssh.ui.screens.terminal
 
-import io.github.andreacovelli.abyssh.R
-import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -19,9 +17,11 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.ui.components.AbyssCloseButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssIconButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
@@ -57,9 +57,22 @@ fun TerminalSearchBar(
                         if (event.isShiftPressed) onNewer() else onOlder()
                         true
                     }
-                    Key.DirectionUp -> { onOlder(); true }
-                    Key.DirectionDown -> { onNewer(); true }
-                    Key.Escape -> { onClose(); true }
+
+                    Key.DirectionUp -> {
+                        onOlder()
+                        true
+                    }
+
+                    Key.DirectionDown -> {
+                        onNewer()
+                        true
+                    }
+
+                    Key.Escape -> {
+                        onClose()
+                        true
+                    }
+
                     else -> false
                 }
             },

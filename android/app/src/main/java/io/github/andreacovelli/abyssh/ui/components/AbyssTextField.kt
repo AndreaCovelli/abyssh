@@ -44,7 +44,6 @@ fun AbyssTextField(
     singleLine: Boolean = false,
     maxLines: Int = Int.MAX_VALUE,
     showLabel: Boolean = true,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions(
         capitalization = KeyboardCapitalization.None,
         autoCorrectEnabled = false,
@@ -74,7 +73,15 @@ fun AbyssTextField(
             .fillMaxWidth()
             .focusRequester(focusRequester)
             // A hidden label still names the field for screen readers.
-            .then(if (!showLabel && label.isNotEmpty()) Modifier.semantics { contentDescription = label } else Modifier),
+            .then(
+                if (!showLabel &&
+                    label.isNotEmpty()
+                ) {
+                    Modifier.semantics { contentDescription = label }
+                } else {
+                    Modifier
+                },
+            ),
         textStyle = (if (monospace) typography.code else typography.body).copy(textAlign = textAlign),
         label = if (showLabel && label.isNotEmpty()) {
             { Text(label) }
@@ -99,11 +106,7 @@ fun AbyssTextField(
         } else {
             null
         },
-        visualTransformation = when {
-            !secret -> visualTransformation
-            revealed -> VisualTransformation.None
-            else -> PasswordVisualTransformation()
-        },
+        visualTransformation = if (!secret || revealed) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = keyboardOptions
             .let { if (secret) it.copy(keyboardType = KeyboardType.Password) else it }
             .let { if (onSubmit != null) it.copy(imeAction = ImeAction.Done) else it },

@@ -28,6 +28,9 @@ class MouseModifierBitsTest {
     fun `Shift goes only where it is included`() {
         val all = ModifierState(ctrl = true, alt = true, shift = true, cmd = true)
         assertEquals(all.terminalMods(), mouseModifierBits(all, ModifierState(), includeShift = true))
-        assertEquals(all.copy(shift = false).terminalMods(), mouseModifierBits(ModifierState(shift = true), all, includeShift = false))
+        assertEquals(
+            all.copy(shift = false).terminalMods(),
+            mouseModifierBits(ModifierState(shift = true), all, includeShift = false),
+        )
     }
 }

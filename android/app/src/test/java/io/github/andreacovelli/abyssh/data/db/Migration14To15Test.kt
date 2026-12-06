@@ -2,15 +2,12 @@ package io.github.andreacovelli.abyssh.data.db
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.util.Base64
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import io.github.andreacovelli.abyssh.data.secure.SecretBox
-import java.security.SecureRandom
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
+import io.github.andreacovelli.abyssh.data.secure.sealV1
 import javax.crypto.spec.SecretKeySpec
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -34,15 +31,15 @@ class Migration14To15Test {
     }
 
     @Test
-    fun `clears dangling keys, adds the foreign key and seals secrets for their row`() = runBlocking {
+    fun `clears dangling keys, adds the foreign key and seals secrets for their row`() = runTest {
         createVersion14 { db ->
             db.execSQL(
                 "INSERT INTO ssh_keys (id, name, algorithm, privateKeyPem, publicKeyOpenSsh, createdAtEpochMs) " +
-                    "VALUES (1, 'k', 'ED25519', '${sealV1("pem")}', 'ssh-ed25519 AAAA', 0)",
+                    "VALUES (1, 'k', 'ED25519', '${sealV1(key, "pem")}', 'ssh-ed25519 AAAA', 0)",
             )
-            insertHost(db, id = 1, keyId = 1, password = sealV1("one"), keyPassphrase = sealV1("pp"))
+            insertHost(db, id = 1, keyId = 1, password = sealV1(key, "one"), keyPassphrase = sealV1(key, "pp"))
             // A key that was deleted while a host still pointed at it.
-            insertHost(db, id = 2, keyId = 99, password = "", keyPassphrase = sealV1("stale"))
+            insertHost(db, id = 2, keyId = 99, password = "", keyPassphrase = sealV1(key, "stale"))
             // Sealed with another key, so already unreadable.
             insertHost(db, id = 3, keyId = null, password = "v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", keyPassphrase = "")
         }
@@ -107,12 +104,5 @@ class Migration14To15Test {
                 "transport, authMethod) VALUES (?, ?, 'h', 22, 'u', ?, ?, ?, 'SSH', 'Password')",
             arrayOf<Any?>(id, "host-$id", password, keyId, keyPassphrase),
         )
-    }
-
-    private fun sealV1(plain: String): String {
-        val iv = ByteArray(12).also(SecureRandom()::nextBytes)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
-        return "v1:" + Base64.encodeToString(iv + cipher.doFinal(plain.toByteArray()), Base64.NO_WRAP)
     }
 }

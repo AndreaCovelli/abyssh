@@ -27,11 +27,16 @@ internal fun terminalViewKey(key: Int, mods: Int, alternateScreen: Boolean): Ter
     val ctrl = held == GhosttyMods.CTRL || held == (GhosttyMods.CTRL or GhosttyMods.SHIFT)
     return when {
         held == GhosttyMods.SHIFT && !alternateScreen && key == GhosttyKey.pageUp -> TerminalViewKey.ScrollPages(-1)
+
         held == GhosttyMods.SHIFT && !alternateScreen && key == GhosttyKey.pageDown -> TerminalViewKey.ScrollPages(1)
+
         // Plus is Shift with the equals key on most layouts.
         ctrl && key == GhosttyKey.equal -> TerminalViewKey.FontSize(1)
+
         ctrl && key == GhosttyKey.minus -> TerminalViewKey.FontSize(-1)
+
         held == GhosttyMods.CTRL && key == GhosttyKey.digit0 -> TerminalViewKey.ResetFontSize
+
         else -> null
     }
 }

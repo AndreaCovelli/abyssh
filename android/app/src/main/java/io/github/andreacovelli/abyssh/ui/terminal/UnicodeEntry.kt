@@ -65,9 +65,12 @@ internal class UnicodeEntry(private val onChange: (digits: String?) -> Unit = {}
         consumedKeys += keyCode
         return when (keyCode) {
             KeyEvent.KEYCODE_ESCAPE -> cancelled()
+
             KeyEvent.KEYCODE_DEL -> if (current.isEmpty()) cancelled() else edited(current.dropLast(1))
+
             KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
                 UnicodeEntryResult.Consume(finish())
+
             else -> {
                 val digit = hexDigit(keyCode, plainChar, typedChar)
                 if (digit != null && current.length < MAX_DIGITS) {
@@ -131,7 +134,9 @@ internal class UnicodeEntry(private val onChange: (digits: String?) -> Unit = {}
         }
 
         private fun isCtrlShift(metaState: Int): Boolean {
-            val held = metaState and (KeyEvent.META_META_ON or KeyEvent.META_SHIFT_ON or KeyEvent.META_CTRL_ON or KeyEvent.META_ALT_ON)
+            val held =
+                metaState and
+                    (KeyEvent.META_META_ON or KeyEvent.META_SHIFT_ON or KeyEvent.META_CTRL_ON or KeyEvent.META_ALT_ON)
             return held == (KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
         }
 

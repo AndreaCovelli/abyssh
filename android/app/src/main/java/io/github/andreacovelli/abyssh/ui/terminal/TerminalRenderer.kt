@@ -1,16 +1,16 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
 import android.graphics.Canvas
-import androidx.core.graphics.withSave
-import androidx.core.graphics.withTranslation
 import android.graphics.Paint
 import android.graphics.Picture
 import android.graphics.Rect
 import android.graphics.RectF
 import androidx.compose.ui.geometry.Offset
+import androidx.core.graphics.withSave
+import androidx.core.graphics.withTranslation
+import androidx.core.os.trace
 import io.github.andreacovelli.abyssh.service.terminal.TerminalRow
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
-import io.github.andreacovelli.abyssh.service.terminal.traceSection
 import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.max
@@ -107,7 +107,7 @@ internal class TerminalRenderer(private val fonts: TerminalFonts) {
     private var glyphPaints: TerminalTextPaints? = null
 
     fun draw(canvas: Canvas, frame: TerminalFrame, paints: TerminalTextPaints, placement: SnapshotPlacement) {
-        traceSection("TerminalRenderer.draw") {
+        trace("TerminalRenderer.draw") {
             canvas.withTranslation(placement.offsetX, placement.offsetY) {
                 if (placement.scale != 1f) scale(placement.scale, placement.scale)
                 drawRows(this, frame, paints)
@@ -319,7 +319,13 @@ internal class TerminalRenderer(private val fonts: TerminalFonts) {
             val from = cellOffsets[col]
             val to = cellOffsets[col + 1]
             if (to <= from) continue
-            drawFitted(canvas, paint.measureText(text, from, to), cellRooms[col] * cell.width, col * cell.width + slant, cell) { x ->
+            drawFitted(
+                canvas,
+                paint.measureText(text, from, to),
+                cellRooms[col] * cell.width,
+                col * cell.width + slant,
+                cell,
+            ) { x ->
                 canvas.drawText(text, from, to, x, cell.baseline, paint)
             }
         }
@@ -367,7 +373,9 @@ internal class TerminalRenderer(private val fonts: TerminalFonts) {
 
     private fun drawCursor(canvas: Canvas, frame: TerminalFrame, paints: TerminalTextPaints) {
         val snapshot = frame.snapshot
-        if (frame.cursorHidden || !snapshot.cursorVisible || snapshot.cursorX !in 0 until snapshot.cols || snapshot.cursorY !in 0 until snapshot.rows) {
+        if (frame.cursorHidden || !snapshot.cursorVisible || snapshot.cursorX !in 0 until snapshot.cols ||
+            snapshot.cursorY !in 0 until snapshot.rows
+        ) {
             return
         }
         val left = snapshot.cursorX * frame.cell.width
@@ -396,10 +404,12 @@ internal class TerminalRenderer(private val fonts: TerminalFonts) {
                 val barWidth = (width * CURSOR_BAR_FRACTION).coerceAtLeast(1f)
                 canvas.drawRect(left, top, left + barWidth, top + height, cursorPaint)
             }
+
             TerminalSnapshot.CURSOR_STYLE_UNDERLINE -> {
                 val underline = (height * CURSOR_UNDERLINE_FRACTION).coerceAtLeast(1f)
                 canvas.drawRect(left, top + height - underline, left + width, top + height, cursorPaint)
             }
+
             TerminalSnapshot.CURSOR_STYLE_BLOCK_HOLLOW -> {
                 val stroke = (width * CURSOR_BAR_FRACTION).coerceAtLeast(1f)
                 val inset = stroke / 2f
@@ -408,6 +418,7 @@ internal class TerminalRenderer(private val fonts: TerminalFonts) {
                 canvas.drawRect(left + inset, top + inset, left + width - inset, top + height - inset, cursorPaint)
                 cursorPaint.style = Paint.Style.FILL
             }
+
             else -> canvas.drawRect(left, top, left + width, top + height, cursorPaint)
         }
     }

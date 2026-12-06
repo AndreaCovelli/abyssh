@@ -1,24 +1,13 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
+import io.github.andreacovelli.abyssh.service.terminal.textSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class WordAtTest {
-    private fun row(text: String, flags: ByteArray = ByteArray(text.length)) = TerminalSnapshot.fromCells(
-        cols = text.length,
-        rows = 1,
-        cursorX = 0,
-        cursorY = 0,
-        cursorVisible = false,
-        defaultBgArgb = 0,
-        defaultFgArgb = 0,
-        codepoints = text.map { it.code }.toIntArray(),
-        fgArgb = IntArray(text.length),
-        bgArgb = IntArray(text.length),
-        flags = flags,
-    )
+    private fun row(text: String, flags: ByteArray = ByteArray(text.length)) = textSnapshot(text, flags = flags)
 
     @Test
     fun `the default separators end a word at punctuation`() {

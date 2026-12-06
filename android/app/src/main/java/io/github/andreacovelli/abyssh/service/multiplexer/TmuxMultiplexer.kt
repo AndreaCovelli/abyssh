@@ -19,35 +19,30 @@ object TmuxMultiplexer : Multiplexer {
             "else tmux list-sessions -F '$LIST_SESSIONS_FORMAT' 2>/dev/null; " +
             "rc=\$?; if [ \"\$rc\" -eq 1 ]; then true; else [ \"\$rc\" -eq 0 ]; fi; fi"
 
-    override fun parseSessions(output: String): List<RemoteMultiplexerSession> =
-        output
-            .lineSequence()
-            .mapNotNull { line ->
-                val trimmed = line.trimEnd('\r')
-                if (trimmed.isBlank()) return@mapNotNull null
-                val separatorIndex = trimmed.indexOf(' ')
-                if (separatorIndex == -1) return@mapNotNull null
-                val name = trimmed.substring(separatorIndex + 1)
-                if (name.isBlank()) return@mapNotNull null
-                RemoteMultiplexerSession(
-                    name = name,
-                    clients = trimmed.substring(0, separatorIndex).toIntOrNull()?.coerceAtLeast(0) ?: 0,
-                )
-            }
-            .toList()
+    override fun parseSessions(output: String): List<RemoteMultiplexerSession> = output
+        .lineSequence()
+        .mapNotNull { line ->
+            val trimmed = line.trimEnd('\r')
+            if (trimmed.isBlank()) return@mapNotNull null
+            val separatorIndex = trimmed.indexOf(' ')
+            if (separatorIndex == -1) return@mapNotNull null
+            val name = trimmed.substring(separatorIndex + 1)
+            if (name.isBlank()) return@mapNotNull null
+            RemoteMultiplexerSession(
+                name = name,
+                clients = trimmed.substring(0, separatorIndex).toIntOrNull()?.coerceAtLeast(0) ?: 0,
+            )
+        }
+        .toList()
 
-    override fun launchCommand(
-        sessionName: String,
-        createIfMissing: Boolean,
-        trustedRemoteName: Boolean,
-    ): String = if (createIfMissing) {
-        interactiveAttachOrSwitchCommand(sessionName, trustedRemoteName)
-    } else {
-        interactiveAttachExistingCommand(sessionName, trustedRemoteName)
-    }
+    override fun launchCommand(sessionName: String, createIfMissing: Boolean, trustedRemoteName: Boolean): String =
+        if (createIfMissing) {
+            interactiveAttachOrSwitchCommand(sessionName, trustedRemoteName)
+        } else {
+            interactiveAttachExistingCommand(sessionName, trustedRemoteName)
+        }
 
-    override fun killSessionCommand(sessionName: String): String =
-        "tmux kill-session -t ${shellQuote("=$sessionName")}"
+    override fun killSessionCommand(sessionName: String): String = "tmux kill-session -t ${shellQuote("=$sessionName")}"
 
     override fun defaultSessionName(
         remoteSessions: Collection<RemoteMultiplexerSession>,
@@ -64,20 +59,15 @@ object TmuxMultiplexer : Multiplexer {
         return name
     }
 
-    private fun interactiveAttachOrSwitchCommand(
-        sessionName: String,
-        trustedRemoteName: Boolean = false,
-    ): String {
+    private fun interactiveAttachOrSwitchCommand(sessionName: String, trustedRemoteName: Boolean = false): String {
         if (!trustedRemoteName) requireGeneratedSessionName(sessionName)
         val target = shellQuote(sessionName)
         val exactTarget = shellQuote("=$sessionName")
-        return "if [ -n \"\$TMUX\" ]; then tmux switch-client -t $exactTarget; else exec tmux new-session -A -s $target; fi"
+        return "if [ -n \"\$TMUX\" ]; then tmux switch-client -t $exactTarget; " +
+            "else exec tmux new-session -A -s $target; fi"
     }
 
-    private fun interactiveAttachExistingCommand(
-        sessionName: String,
-        trustedRemoteName: Boolean = false,
-    ): String {
+    private fun interactiveAttachExistingCommand(sessionName: String, trustedRemoteName: Boolean = false): String {
         if (!trustedRemoteName) requireGeneratedSessionName(sessionName)
         val target = shellQuote(sessionName)
         val exactTarget = shellQuote("=$sessionName")

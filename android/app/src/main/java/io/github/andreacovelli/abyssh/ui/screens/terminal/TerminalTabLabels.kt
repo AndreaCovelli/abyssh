@@ -13,12 +13,11 @@ import io.github.andreacovelli.abyssh.service.terminal.TabSession
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 
 @Composable
-internal fun terminalTabEndpointLabel(tab: TabSession): String =
-    if (tab.spec.transport == Transport.LocalShell) {
-        stringResource(R.string.tab_local_endpoint)
-    } else {
-        "${tab.spec.username}@${tab.spec.host}:${tab.spec.port}"
-    }
+internal fun terminalTabEndpointLabel(tab: TabSession): String = if (tab.spec.transport == Transport.LocalShell) {
+    stringResource(R.string.tab_local_endpoint)
+} else {
+    "${tab.spec.username}@${tab.spec.host}:${tab.spec.port}"
+}
 
 /** The multiplexer session a tab shows, such as `tmux: abyssh-1`, or null when it uses none. */
 internal fun terminalTabMultiplexerLabel(tab: TabSession): String? {

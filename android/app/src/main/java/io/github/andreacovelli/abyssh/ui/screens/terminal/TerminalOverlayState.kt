@@ -60,8 +60,7 @@ internal class TerminalOverlayState {
     }
 
     /** The tab manager lists every tab; the palette lists the route's tabs. */
-    fun <T> switcherTabs(allTabs: List<T>, routeTabs: List<T>): List<T> =
-        if (showTabManager) allTabs else routeTabs
+    fun <T> switcherTabs(allTabs: List<T>, routeTabs: List<T>): List<T> = if (showTabManager) allTabs else routeTabs
 
     /** Focuses the active tab, or keeps the focus within [count] tabs. */
     fun syncFocus(activeIndex: Int, count: Int) {
@@ -72,11 +71,14 @@ internal class TerminalOverlayState {
     fun <T> applySwitcherKey(key: SwitcherKey, tabs: List<T>, onSelect: (T) -> Unit) {
         when (key) {
             SwitcherKey.Previous -> moveFocus(-1, tabs.size)
+
             SwitcherKey.Next -> moveFocus(1, tabs.size)
+
             SwitcherKey.Confirm -> tabs.getOrNull(focusedTabIndex)?.let { tab ->
                 onSelect(tab)
                 closeSwitcher()
             }
+
             SwitcherKey.Dismiss -> closeSwitcher()
         }
     }

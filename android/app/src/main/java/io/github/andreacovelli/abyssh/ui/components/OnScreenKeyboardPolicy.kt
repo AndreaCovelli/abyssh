@@ -59,7 +59,10 @@ class OnScreenKeyboardPolicy private constructor(context: Context) {
     }
 
     /** True while text fields and the terminal keep the on-screen keyboard away. */
-    val suppressed: StateFlow<Boolean> = combine(keyboardInUse, showWithPhysicalKeyboard) { inUse, show -> inUse && !show }
+    val suppressed: StateFlow<Boolean> = combine(keyboardInUse, showWithPhysicalKeyboard) { inUse, show ->
+        inUse &&
+            !show
+    }
         .stateIn(
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
             SharingStarted.Eagerly,
@@ -108,9 +111,12 @@ class OnScreenKeyboardPolicy private constructor(context: Context) {
  * setting to show the on-screen keyboard on, the configuration reports no keys and a
  * hidden keyboard, which says nothing about folding.
  */
-internal fun physicalKeyboardInUse(alphabeticKeyboardConnected: Boolean, keyboard: Int, hardKeyboardHidden: Int): Boolean =
-    alphabeticKeyboardConnected &&
-        !(keyboard != Configuration.KEYBOARD_NOKEYS && hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_YES)
+internal fun physicalKeyboardInUse(
+    alphabeticKeyboardConnected: Boolean,
+    keyboard: Int,
+    hardKeyboardHidden: Int,
+): Boolean = alphabeticKeyboardConnected &&
+    !(keyboard != Configuration.KEYBOARD_NOKEYS && hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_YES)
 
 /**
  * Applies [OnScreenKeyboardPolicy] to every text field in [content], dialogs and sheets

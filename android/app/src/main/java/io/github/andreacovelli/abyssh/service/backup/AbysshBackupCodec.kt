@@ -10,6 +10,9 @@ import io.github.andreacovelli.abyssh.model.DEFAULT_KEEPALIVE_INTERVAL_SECONDS
 import io.github.andreacovelli.abyssh.model.MAX_KEEPALIVE_INTERVAL_SECONDS
 import io.github.andreacovelli.abyssh.model.MultiplexerType
 import io.github.andreacovelli.abyssh.model.Transport
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.nio.ByteBuffer
 import java.text.Normalizer
 
 /**
@@ -29,10 +32,7 @@ object AbysshBackupCodec {
 
     private val nativeBridge = NativeBackupBridge()
 
-    fun encrypt(
-        payload: BackupPayload,
-        passphrase: CharArray,
-    ): ByteArray {
+    fun encrypt(payload: BackupPayload, passphrase: CharArray): ByteArray {
         require(passphrase.isNotEmpty()) { "Backup passphrase must not be empty" }
         val plaintext = encodePayload(payload)
         val normalized = nfc(passphrase)
@@ -133,8 +133,7 @@ object AbysshBackupCodec {
             return String(reader.readExactBytes(size, label), Charsets.UTF_8)
         }
 
-        fun readNullableStringField(label: String): String? =
-            if (reader.readBoolean()) readStringField(label) else null
+        fun readNullableStringField(label: String): String? = if (reader.readBoolean()) readStringField(label) else null
 
         fun <T : Enum<T>> readEnumField(label: String, values: Array<T>): T {
             val value = readStringField(label)
@@ -192,7 +191,11 @@ object AbysshBackupCodec {
                 val chooseSessionOnConnect = version >= 4 && reader.readBoolean()
                 val keepaliveIntervalSeconds = if (version >= 5) {
                     reader.readInt().also {
-                        if (it !in 0..MAX_KEEPALIVE_INTERVAL_SECONDS) throw BackupFormatException("Invalid keepalive interval")
+                        if (it !in
+                            0..MAX_KEEPALIVE_INTERVAL_SECONDS
+                        ) {
+                            throw BackupFormatException("Invalid keepalive interval")
+                        }
                     }
                 } else {
                     DEFAULT_KEEPALIVE_INTERVAL_SECONDS
@@ -234,12 +237,13 @@ object AbysshBackupCodec {
      * The passphrase in Unicode NFC, so the same passphrase typed on keyboards that
      * compose accents differently opens the same backup.
      */
-    internal fun nfc(passphrase: CharArray): CharArray = Normalizer.normalize(String(passphrase), Normalizer.Form.NFC).toCharArray()
+    internal fun nfc(passphrase: CharArray): CharArray =
+        Normalizer.normalize(String(passphrase), Normalizer.Form.NFC).toCharArray()
 
     /** The container format version, the big-endian int after the 4-byte magic, or -1. */
     internal fun containerVersion(bytes: ByteArray): Int {
         if (bytes.size < 2 * Int.SIZE_BYTES) return -1
-        return (4 until 8).fold(0) { acc, i -> (acc shl 8) or (bytes[i].toInt() and 0xff) }
+        return ByteBuffer.wrap(bytes).getInt(Int.SIZE_BYTES)
     }
 
     private fun decodeNativeResult(result: ByteArray, allowInvalidPassphrase: Boolean): ByteArray {
@@ -248,14 +252,17 @@ object AbysshBackupCodec {
         val payload = result.copyOfRange(1, result.size)
         return when (status) {
             NativeBackupBridge.STATUS_OK -> payload
+
             NativeBackupBridge.STATUS_INVALID_PASSPHRASE -> {
                 if (allowInvalidPassphrase) throw InvalidBackupPassphraseException()
                 throw BackupFormatException("Native backup encryption rejected passphrase")
             }
+
             NativeBackupBridge.STATUS_FORMAT_ERROR -> {
                 val message = String(payload, Charsets.UTF_8).ifBlank { "Invalid backup file" }
                 throw BackupFormatException(message)
             }
+
             else -> {
                 val message = String(payload, Charsets.UTF_8).ifBlank { "Native backup failure" }
                 throw BackupFormatException(message)
@@ -263,47 +270,28 @@ object AbysshBackupCodec {
         }
     }
 
-    private class ByteWriter(initialCapacity: Int = 256) {
-        private var bytes = ByteArray(initialCapacity)
-        private var size = 0
+    private class ByteWriter {
+        private val out = ByteArrayOutputStream(256)
+        private val data = DataOutputStream(out)
 
         fun writeInt(value: Int) {
-            ensureCapacity(size + Int.SIZE_BYTES)
-            bytes[size] = (value ushr 24).toByte()
-            bytes[size + 1] = (value ushr 16).toByte()
-            bytes[size + 2] = (value ushr 8).toByte()
-            bytes[size + 3] = value.toByte()
-            size += Int.SIZE_BYTES
+            requireRoom(Int.SIZE_BYTES)
+            data.writeInt(value)
         }
 
         fun writeLong(value: Long) {
-            ensureCapacity(size + Long.SIZE_BYTES)
-            bytes[size] = (value ushr 56).toByte()
-            bytes[size + 1] = (value ushr 48).toByte()
-            bytes[size + 2] = (value ushr 40).toByte()
-            bytes[size + 3] = (value ushr 32).toByte()
-            bytes[size + 4] = (value ushr 24).toByte()
-            bytes[size + 5] = (value ushr 16).toByte()
-            bytes[size + 6] = (value ushr 8).toByte()
-            bytes[size + 7] = value.toByte()
-            size += Long.SIZE_BYTES
+            requireRoom(Long.SIZE_BYTES)
+            data.writeLong(value)
         }
 
         fun writeBoolean(value: Boolean) {
-            ensureCapacity(size + 1)
-            bytes[size] = if (value) 1.toByte() else 0.toByte()
-            size += 1
+            requireRoom(1)
+            data.writeBoolean(value)
         }
 
         fun writeBytes(value: ByteArray) {
-            ensureCapacity(size + value.size)
-            value.copyInto(bytes, destinationOffset = size)
-            size += value.size
-        }
-
-        fun writeBytesWithLength(value: ByteArray) {
-            writeInt(value.size)
-            writeBytes(value)
+            requireRoom(value.size)
+            data.write(value)
         }
 
         fun writeNullableLong(value: Long?) {
@@ -311,56 +299,34 @@ object AbysshBackupCodec {
             if (value != null) writeLong(value)
         }
 
-        fun toByteArray(): ByteArray = bytes.copyOf(size)
+        fun toByteArray(): ByteArray = out.toByteArray()
 
-        private fun ensureCapacity(required: Int) {
-            if (required <= bytes.size) return
-            var next = bytes.size
-            while (next < required) {
-                next = (next * 2).coerceAtMost(MAX_BACKUP_SIZE_BYTES)
-                if (next < required && next == MAX_BACKUP_SIZE_BYTES) {
-                    throw BackupFormatException("Backup payload is too large")
-                }
+        private fun requireRoom(extra: Int) {
+            if (extra < 0 || extra > MAX_BACKUP_SIZE_BYTES - out.size()) {
+                throw BackupFormatException("Backup payload is too large")
             }
-            bytes = bytes.copyOf(next)
         }
     }
 
-    private class ByteReader(private val bytes: ByteArray) {
-        private var offset: Int = 0
+    private class ByteReader(bytes: ByteArray) {
+        private val buffer = ByteBuffer.wrap(bytes)
 
         fun readInt(): Int {
             ensureRemaining(Int.SIZE_BYTES, "int")
-            val value = ((bytes[offset].toInt() and 0xff) shl 24) or
-                ((bytes[offset + 1].toInt() and 0xff) shl 16) or
-                ((bytes[offset + 2].toInt() and 0xff) shl 8) or
-                (bytes[offset + 3].toInt() and 0xff)
-            offset += Int.SIZE_BYTES
-            return value
+            return buffer.getInt()
         }
 
         fun readLong(): Long {
             ensureRemaining(Long.SIZE_BYTES, "long")
-            val value =
-                ((bytes[offset].toLong() and 0xff) shl 56) or
-                    ((bytes[offset + 1].toLong() and 0xff) shl 48) or
-                    ((bytes[offset + 2].toLong() and 0xff) shl 40) or
-                    ((bytes[offset + 3].toLong() and 0xff) shl 32) or
-                    ((bytes[offset + 4].toLong() and 0xff) shl 24) or
-                    ((bytes[offset + 5].toLong() and 0xff) shl 16) or
-                    ((bytes[offset + 6].toLong() and 0xff) shl 8) or
-                    (bytes[offset + 7].toLong() and 0xff)
-            offset += Long.SIZE_BYTES
-            return value
+            return buffer.getLong()
         }
 
         fun readBoolean(): Boolean {
             ensureRemaining(1, "boolean")
-            return bytes[offset++].toInt() != 0
+            return buffer.get().toInt() != 0
         }
 
-        fun readNullableLong(): Long? =
-            if (readBoolean()) readLong() else null
+        fun readNullableLong(): Long? = if (readBoolean()) readLong() else null
 
         fun readPositiveInt(label: String): Int {
             val value = readInt()
@@ -370,13 +336,13 @@ object AbysshBackupCodec {
 
         fun readExactBytes(size: Int, label: String): ByteArray {
             ensureRemaining(size, label)
-            return bytes.copyOfRange(offset, offset + size).also { offset += size }
+            return ByteArray(size).also(buffer::get)
         }
 
-        fun isEof(): Boolean = offset == bytes.size
+        fun isEof(): Boolean = !buffer.hasRemaining()
 
         private fun ensureRemaining(required: Int, label: String) {
-            if (required < 0 || bytes.size - offset < required) {
+            if (required < 0 || buffer.remaining() < required) {
                 throw BackupFormatException("Truncated backup $label")
             }
         }
@@ -391,9 +357,8 @@ object AbysshBackupCodec {
  * The transport a backup names. Mosh was removed, so its hosts, from backups made
  * before, open over SSH, the connection Mosh started from.
  */
-internal fun transportFromBackup(name: String): Transport =
-    if (name == "Mosh") {
-        Transport.SSH
-    } else {
-        Transport.entries.firstOrNull { it.name == name } ?: throw BackupFormatException("Unknown transport")
-    }
+internal fun transportFromBackup(name: String): Transport = if (name == "Mosh") {
+    Transport.SSH
+} else {
+    Transport.entries.firstOrNull { it.name == name } ?: throw BackupFormatException("Unknown transport")
+}

@@ -177,12 +177,18 @@ internal class TmuxControlTabs(
 
     override fun sessionRenamed(control: TmuxControlSession, name: String) {
         control.spec = control.spec.copy(multiplexerSessionName = name, multiplexerCreateIfMissing = false)
-        tabsOf(control).forEach { it.spec = it.spec.copy(multiplexerSessionName = name, multiplexerCreateIfMissing = false) }
+        tabsOf(control).forEach {
+            it.spec =
+                it.spec.copy(multiplexerSessionName = name, multiplexerCreateIfMissing = false)
+        }
     }
 
     override fun sessionsChanged(control: TmuxControlSession) {
         if (control in sessions) sessionsChanged(control.spec)
     }
 
-    private fun tabsOf(control: TmuxControlSession): List<TabSession> = tabs().filter { it.engine.tmuxControl === control }
+    private fun tabsOf(control: TmuxControlSession): List<TabSession> = tabs().filter {
+        it.engine.tmuxControl ===
+            control
+    }
 }

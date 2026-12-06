@@ -1,13 +1,6 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
-import androidx.core.view.WindowInsetsCompat
-
-import androidx.core.view.WindowCompat
-
-import android.content.ContextWrapper
-
 import android.app.Activity
-
 import android.content.Context
 import android.graphics.Rect
 import android.os.Build
@@ -25,6 +18,9 @@ import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.TextAttribute
 import android.widget.EditText
 import androidx.annotation.RequiresApi
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import io.github.andreacovelli.abyssh.ui.components.findActivity
 
 /** How the terminal asks the keyboard to treat what is typed. */
 enum class TerminalImeMode {
@@ -47,10 +43,12 @@ fun terminalImeMode(disableAutocorrect: Boolean, swipeTyping: Boolean): Terminal
 fun terminalImeInputType(mode: TerminalImeMode): Int = when (mode) {
     // TYPE_NULL matches Termux's default and prevents keyboards from treating terminal input as prose.
     TerminalImeMode.NoAutocorrect -> InputType.TYPE_NULL
+
     TerminalImeMode.Default ->
         InputType.TYPE_CLASS_TEXT or
             InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+
     TerminalImeMode.SwipeTyping -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
 }
 
@@ -159,7 +157,7 @@ class TerminalInputView(context: Context) : EditText(context) {
             if (field == value) return
             field = value
             if (!value) {
-                context.findActivity()?.window?.let { window ->
+                context.findActivity<Activity>()?.window?.let { window ->
                     WindowCompat.getInsetsController(window, this).hide(WindowInsetsCompat.Type.ime())
                 }
             }
@@ -181,22 +179,21 @@ class TerminalInputView(context: Context) : EditText(context) {
      * hardware/Ghostty key events. The terminal handles cursor motion
      * and line editing itself, so the mirror would only get out of sync.
      */
-    private fun shouldInvalidateImeMirrorForKey(keyCode: Int): Boolean =
-        keyCode == KeyEvent.KEYCODE_DEL ||
-            keyCode == KeyEvent.KEYCODE_FORWARD_DEL ||
-            keyCode == KeyEvent.KEYCODE_ENTER ||
-            keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
-            keyCode == KeyEvent.KEYCODE_TAB ||
-            keyCode == KeyEvent.KEYCODE_DPAD_UP ||
-            keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
-            keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
-            keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
-            keyCode == KeyEvent.KEYCODE_MOVE_HOME ||
-            keyCode == KeyEvent.KEYCODE_MOVE_END ||
-            keyCode == KeyEvent.KEYCODE_PAGE_UP ||
-            keyCode == KeyEvent.KEYCODE_PAGE_DOWN ||
-            keyCode == KeyEvent.KEYCODE_INSERT ||
-            keyCode == KeyEvent.KEYCODE_ESCAPE
+    private fun shouldInvalidateImeMirrorForKey(keyCode: Int): Boolean = keyCode == KeyEvent.KEYCODE_DEL ||
+        keyCode == KeyEvent.KEYCODE_FORWARD_DEL ||
+        keyCode == KeyEvent.KEYCODE_ENTER ||
+        keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+        keyCode == KeyEvent.KEYCODE_TAB ||
+        keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+        keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
+        keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+        keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+        keyCode == KeyEvent.KEYCODE_MOVE_HOME ||
+        keyCode == KeyEvent.KEYCODE_MOVE_END ||
+        keyCode == KeyEvent.KEYCODE_PAGE_UP ||
+        keyCode == KeyEvent.KEYCODE_PAGE_DOWN ||
+        keyCode == KeyEvent.KEYCODE_INSERT ||
+        keyCode == KeyEvent.KEYCODE_ESCAPE
 
     /**
      * Forgets the text the keyboard typed, after it was used for something other than
@@ -294,7 +291,7 @@ class TerminalInputView(context: Context) : EditText(context) {
         setSingleLine(false)
         imeOptions =
             EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-                EditorInfo.IME_ACTION_NONE
+            EditorInfo.IME_ACTION_NONE
         inputType = terminalImeInputType(imeMode)
     }
 
@@ -319,8 +316,11 @@ class TerminalInputView(context: Context) : EditText(context) {
                 startPrefix()
                 true
             }
+
             shortcutChordKey(event)?.let { onShortcutChord?.invoke(it) } == true -> true
+
             event.isMetaPressed && !KeyEvent.isModifierKey(keyCode) -> false
+
             else -> return null
         }
         chordKeyCode = keyCode
@@ -399,7 +399,8 @@ class TerminalInputView(context: Context) : EditText(context) {
             metaState = event.metaState,
             repeatCount = event.repeatCount,
             // A volume key that types an arrow is a key like any other.
-            systemKey = event.isSystem && !(volumeKeysAsArrows && KeyMapper.volumeArrow(keyCode, event.metaState) != null),
+            systemKey =
+                event.isSystem && !(volumeKeysAsArrows && KeyMapper.volumeArrow(keyCode, event.metaState) != null),
         )
         if (applyUnicodeEntry(entry)) return true
         handleShortcutChordDown(keyCode, event)?.let { return it }
@@ -462,7 +463,7 @@ class TerminalInputView(context: Context) : EditText(context) {
             if (!usesOnScreenKeyboard) return@post
             // No restartInput here either, so tapping the terminal keeps the input mode.
             // The insets controller replaces showSoftInput(SHOW_IMPLICIT), deprecated in API 37.
-            val window = context.findActivity()?.window
+            val window = context.findActivity<Activity>()?.window
             if (window != null) {
                 WindowCompat.getInsetsController(window, this).show(WindowInsetsCompat.Type.ime())
             } else {
@@ -491,16 +492,14 @@ class TerminalInputView(context: Context) : EditText(context) {
         return conn
     }
 
-
-    private class TerminalInputConnection(
-        private val view: TerminalInputView,
-    ) : BaseInputConnection(view, true) {
+    private class TerminalInputConnection(private val view: TerminalInputView) : BaseInputConnection(view, true) {
 
         private val maxImeBufferChars = 1024
         private val maxImeCursorMoveSteps = 32
 
         private var batchEditDepth = 0
         private var outerBatchBeforeText: String? = null
+
         // Whether the outer batch's change already reached the terminal, or was only a
         // mirror clear, so endBatchEdit must not send it again.
         private var outerBatchHandled = false
@@ -623,7 +622,8 @@ class TerminalInputView(context: Context) : EditText(context) {
             Selection.setSelection(editable, 0)
         }
 
-        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = mutateEditableAndEmit(composing = false) {
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
+            mutateEditableAndEmit(composing = false) {
                 super.commitText(text ?: "", newCursorPosition)
             }
 
@@ -769,7 +769,12 @@ class TerminalInputView(context: Context) : EditText(context) {
                 .coerceIn(caretStart, before.length)
             // How much of the request the mirror holds, in the request's own unit.
             val mirrorBefore = if (inCodePoints) before.codePointCount(0, caretStart) else caretStart
-            val mirrorAfter = if (inCodePoints) before.codePointCount(caretEnd, before.length) else before.length - caretEnd
+            val mirrorAfter = if (inCodePoints) {
+                before.codePointCount(caretEnd, before.length)
+            } else {
+                before.length -
+                    caretEnd
+            }
             directMutationDepth += 1
             val ok = try {
                 op()
@@ -874,20 +879,17 @@ class TerminalInputView(context: Context) : EditText(context) {
                     ) {
                         invalidateImeMirror()
                     }
-                    view.onTerminalKey?.invoke(mapped.key, mapped.codepoint, mapped.mods, ghosttyAction, mapped.charCode)
+                    view.onTerminalKey?.invoke(
+                        mapped.key,
+                        mapped.codepoint,
+                        mapped.mods,
+                        ghosttyAction,
+                        mapped.charCode,
+                    )
                     return true
                 }
             }
             return super.sendKeyEvent(event)
         }
     }
-}
-
-private fun Context.findActivity(): Activity? {
-    var current: Context? = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return null
 }

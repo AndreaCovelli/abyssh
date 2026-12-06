@@ -1,5 +1,6 @@
 package io.github.andreacovelli.abyssh.data.backup
 
+import io.github.andreacovelli.abyssh.data.uniqueName
 import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.model.Transport
@@ -99,12 +100,11 @@ object AbysshBackupImportPlanner {
         }
     }
 
-    private fun SshKey.sameContentAs(backupKey: BackupSshKey): Boolean =
-        name == backupKey.name &&
-            algorithm == backupKey.algorithm &&
-            privateKeyPem == backupKey.privateKeyPem &&
-            publicKeyOpenSsh == backupKey.publicKeyOpenSsh &&
-            createdAtEpochMs == backupKey.createdAtEpochMs
+    private fun SshKey.sameContentAs(backupKey: BackupSshKey): Boolean = name == backupKey.name &&
+        algorithm == backupKey.algorithm &&
+        privateKeyPem == backupKey.privateKeyPem &&
+        publicKeyOpenSsh == backupKey.publicKeyOpenSsh &&
+        createdAtEpochMs == backupKey.createdAtEpochMs
 
     /**
      * Whether this host connects the way [backupHost] does, with its key at [localKeyId].
@@ -115,18 +115,6 @@ object AbysshBackupImportPlanner {
 
     private fun HostProfile.withoutOrganization(): HostProfile =
         copy(groupName = "", favorite = false, lastConnectedAtEpochMs = 0L)
-}
-
-/** [baseName], with a number added if needed to keep it out of [usedNames], which it joins. */
-internal fun uniqueName(baseName: String, usedNames: MutableSet<String>): String {
-    val trimmed = baseName.trim().ifBlank { "imported" }
-    if (usedNames.add(trimmed)) return trimmed
-    var index = 2
-    while (true) {
-        val candidate = "$trimmed-$index"
-        if (usedNames.add(candidate)) return candidate
-        index += 1
-    }
 }
 
 data class BackupImportPlan(
@@ -144,17 +132,9 @@ data class BackupImportPlan(
 sealed interface KeyImportAction {
     val exportedId: Long
 
-    data class Reuse(
-        override val exportedId: Long,
-        val localId: Long,
-        val name: String,
-    ) : KeyImportAction
+    data class Reuse(override val exportedId: Long, val localId: Long, val name: String) : KeyImportAction
 
-    data class Insert(
-        override val exportedId: Long,
-        val key: SshKey,
-        val renamed: Boolean,
-    ) : KeyImportAction
+    data class Insert(override val exportedId: Long, val key: SshKey, val renamed: Boolean) : KeyImportAction
 }
 
 data class HostImportAction(

@@ -1,12 +1,9 @@
 package io.github.andreacovelli.abyssh.ui.screens.terminal
 
-import io.github.andreacovelli.abyssh.model.toUiText
-
+import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.model.UiTextException
-
-import io.github.andreacovelli.abyssh.R
-
+import io.github.andreacovelli.abyssh.model.toUiText
 import io.github.andreacovelli.abyssh.service.terminal.FileTransfer
 import io.github.andreacovelli.abyssh.service.terminal.FileTransferQueue
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
@@ -38,9 +35,6 @@ import kotlinx.coroutines.withContext
  * The SFTP file browser beside each terminal tab: which pane the tab shows, the directory
  * it lists, and the changes made to it. Transfers run in [FileTransferQueue].
  */
-// SFTP errors come from native code as many exception types; the broad catches show them
-// in the browser state.
-@Suppress("TooGenericExceptionCaught")
 class TerminalFileBrowser internal constructor(
     private val sessionRepository: TerminalSessionRepository,
     private val scope: CoroutineScope,
@@ -175,22 +169,23 @@ class TerminalFileBrowser internal constructor(
 
     private fun tabExists(tabId: String): Boolean = sessionRepository.tabs.value.any { it.id == tabId }
 
-    private fun sessionPwd(tabId: String): String? =
-        sessionRepository.tabs.value
-            .firstOrNull { it.id == tabId }
-            ?.sessionState
-            ?.value
-            ?.pwd
-            ?.takeIf { it.isNotBlank() }
+    private fun sessionPwd(tabId: String): String? = sessionRepository.tabs.value
+        .firstOrNull { it.id == tabId }
+        ?.sessionState
+        ?.value
+        ?.pwd
+        ?.takeIf { it.isNotBlank() }
 
-    private suspend fun resolveRealpath(tabId: String, path: String): String? =
-        try {
-            sessionRepository.withSftp(tabId) { it.realpath(path) }?.takeIf { it.isNotBlank() }
-        } catch (err: CancellationException) {
-            throw err
-        } catch (_: Exception) {
-            null
-        }
+    // SFTP errors come from native code as many exception types; an unreachable cwd falls
+    // back to home or root.
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun resolveRealpath(tabId: String, path: String): String? = try {
+        sessionRepository.withSftp(tabId) { it.realpath(path) }?.takeIf { it.isNotBlank() }
+    } catch (err: CancellationException) {
+        throw err
+    } catch (_: Exception) {
+        null
+    }
 
     /** Starts at the shell's working directory, else the SFTP home, else `/`. */
     private fun resolveInitialPathAndRefresh(tabId: String) {
@@ -217,6 +212,9 @@ class TerminalFileBrowser internal constructor(
         job.invokeOnCompletion { resolverJobs.remove(tabId, job) }
     }
 
+    // SFTP errors come from native code as many exception types; the broad catch shows them
+    // in the browser state.
+    @Suppress("TooGenericExceptionCaught")
     private fun refresh(tabId: String) {
         if (!tabExists(tabId)) return
         val pwd = sessionPwd(tabId) ?: "/"
@@ -264,8 +262,7 @@ internal fun uploadFileName(displayName: String): String =
     displayName.substringAfterLast('/').takeUnless { it.isBlank() || it == "." || it == ".." } ?: "upload"
 
 /** Whether [name] can name one file or folder inside a directory. */
-internal fun isValidFileName(name: String): Boolean =
-    name.isNotBlank() && '/' !in name && name != "." && name != ".."
+internal fun isValidFileName(name: String): Boolean = name.isNotBlank() && '/' !in name && name != "." && name != ".."
 
 /** The parent of [path], or `/` at the top. */
 internal fun parentPath(path: String): String = path.substringBeforeLast('/', "").ifBlank { "/" }
@@ -305,7 +302,9 @@ internal fun parseDirectoryListing(
 /** Folders first, then everything else, each in the order [sort] asks for. */
 internal fun List<FileBrowserEntry>.sortedFor(sort: FileSort): List<FileBrowserEntry> = when (sort) {
     FileSort.Name -> sortedBy { it.name.lowercase() }
+
     FileSort.Size -> sortedByDescending { it.sizeBytes ?: -1L }
+
     // The timestamp text is year first, so text order is time order.
     FileSort.Modified -> sortedByDescending { it.modifiedAtText.orEmpty() }
 }.sortedBy { it.type != FileEntryType.Directory }

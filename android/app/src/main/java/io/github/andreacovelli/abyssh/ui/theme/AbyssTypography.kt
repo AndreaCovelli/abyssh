@@ -146,12 +146,12 @@ fun abyssTypographyFor(option: AbyssFontOption): AbyssTypeScale {
 
 val AbyssDefaultTypography: AbyssTypeScale = abyssTypographyFor(AbyssFontOption.default)
 
-val LocalChuTypography = staticCompositionLocalOf { AbyssDefaultTypography }
-val LocalChuFont = staticCompositionLocalOf { AbyssFontOption.default }
+val LocalAbyssTypography = staticCompositionLocalOf { AbyssDefaultTypography }
+val LocalAbyssFont = staticCompositionLocalOf { AbyssFontOption.default }
 
 object AbyssTypography {
     val current: AbyssTypeScale
         @Composable
         @ReadOnlyComposable
-        get() = LocalChuTypography.current
+        get() = LocalAbyssTypography.current
 }

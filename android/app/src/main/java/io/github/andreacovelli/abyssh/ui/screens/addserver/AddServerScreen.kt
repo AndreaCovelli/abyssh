@@ -1,23 +1,5 @@
 package io.github.andreacovelli.abyssh.ui.screens.addserver
 
-import io.github.andreacovelli.abyssh.ui.components.rememberLocalNetworkPermissionGate
-
-import io.github.andreacovelli.abyssh.ui.components.asString
-
-import io.github.andreacovelli.abyssh.ui.components.AbyssSectionHeader
-import androidx.compose.material3.Icon
-import androidx.compose.ui.res.painterResource
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.Spacer
-import io.github.andreacovelli.abyssh.ui.components.copyToClipboard
-import io.github.andreacovelli.abyssh.R
-import io.github.andreacovelli.abyssh.ui.screens.terminal.HostKeyDialog
-import io.github.andreacovelli.abyssh.data.db.SavedSecrets
-import io.github.andreacovelli.abyssh.model.HostProfile
-import io.github.andreacovelli.abyssh.model.DEFAULT_KEEPALIVE_INTERVAL_SECONDS
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,16 +8,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,22 +33,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.andreacovelli.abyssh.R
+import io.github.andreacovelli.abyssh.data.db.SavedSecrets
 import io.github.andreacovelli.abyssh.model.AuthMethod
+import io.github.andreacovelli.abyssh.model.DEFAULT_KEEPALIVE_INTERVAL_SECONDS
+import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.MultiplexerType
 import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssDialog
-import io.github.andreacovelli.abyssh.ui.components.rememberNotificationPermissionGate
+import io.github.andreacovelli.abyssh.ui.components.AbyssSectionHeader
 import io.github.andreacovelli.abyssh.ui.components.AbyssSegmentedControl
 import io.github.andreacovelli.abyssh.ui.components.AbyssSwitch
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
+import io.github.andreacovelli.abyssh.ui.components.SettingSwitchRow
+import io.github.andreacovelli.abyssh.ui.components.asString
+import io.github.andreacovelli.abyssh.ui.components.copyToClipboard
+import io.github.andreacovelli.abyssh.ui.components.rememberLocalNetworkPermissionGate
+import io.github.andreacovelli.abyssh.ui.components.rememberNotificationPermissionGate
+import io.github.andreacovelli.abyssh.ui.screens.terminal.HostKeyDialog
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 
@@ -142,7 +141,15 @@ fun AddServerScreen(
             testState = testState,
             saving = saving,
             onTest = { withLocalNetworkPermission(form.host.filterNot { it.isWhitespace() }) { vm.testConnection() } },
-            saveLabel = stringResource(if (onSaveAndConnect != null) R.string.server_save_and_connect else R.string.action_save),
+            saveLabel = stringResource(
+                if (onSaveAndConnect !=
+                    null
+                ) {
+                    R.string.server_save_and_connect
+                } else {
+                    R.string.action_save
+                },
+            ),
             onSave = {
                 if (onSaveAndConnect != null) {
                     withNotificationPermission {
@@ -304,8 +311,10 @@ private fun AuthenticationSection(form: AddServerForm, keys: List<SshKey>, vm: A
             onValueChange = vm::updatePassword,
             label = stringResource(R.string.server_password_label),
         )
+
         AuthMethod.Key,
-        AuthMethod.KeyWithPassphrase -> {
+        AuthMethod.KeyWithPassphrase,
+        -> {
             KeyAuthSection(
                 form = form,
                 keys = keys,
@@ -313,7 +322,11 @@ private fun AuthenticationSection(form: AddServerForm, keys: List<SshKey>, vm: A
                 onSelectKey = vm::selectStoredKey,
                 onCopyPublicKey = {
                     if (form.publicKeyOpenSsh.isBlank()) {
-                        Toast.makeText(context, resources.getString(R.string.public_key_unavailable), Toast.LENGTH_SHORT)
+                        Toast.makeText(
+                            context,
+                            resources.getString(R.string.public_key_unavailable),
+                            Toast.LENGTH_SHORT,
+                        )
                             .show()
                     } else {
                         copyToClipboard(context, "SSH Public Key", form.publicKeyOpenSsh, R.string.public_key_copied)
@@ -322,6 +335,7 @@ private fun AuthenticationSection(form: AddServerForm, keys: List<SshKey>, vm: A
             )
             KeyPassphraseFields(form = form, vm = vm)
         }
+
         AuthMethod.None -> AbyssText(
             stringResource(R.string.auth_none_hint),
             style = AbyssTypography.current.bodySmall,
@@ -535,7 +549,7 @@ private fun KeyAuthSection(
 ) {
     val typography = AbyssTypography.current
     val colors = AbyssColors.current
-    val selectedKey = keys.firstOrNull { it.id == form.keyId }
+    val selectedKey = form.pendingKey ?: keys.firstOrNull { it.id == form.keyId }
     var pickerExpanded by remember { mutableStateOf(false) }
 
     if (selectedKey != null) {
@@ -560,7 +574,11 @@ private fun KeyAuthSection(
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                AbyssText(stringResource(R.string.public_key_copy), style = typography.labelSmall, color = colors.accent)
+                AbyssText(
+                    stringResource(R.string.public_key_copy),
+                    style = typography.labelSmall,
+                    color = colors.accent,
+                )
             }
             AbyssButton(
                 onClick = onGenerate,
@@ -601,7 +619,7 @@ private fun KeyAuthSection(
         if (pickerExpanded) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 keys.forEach { key ->
-                    val isSelected = key.id == form.keyId
+                    val isSelected = form.pendingKey == null && key.id == form.keyId
                     Row(
                         modifier =
                             Modifier.fillMaxWidth()
@@ -683,44 +701,22 @@ private fun MultiplexerSection(
         },
     )
     if (selected != null && selected.runtimeSupported) {
-        PersistenceSwitchRow(
+        SettingSwitchRow(
             title = stringResource(R.string.server_choose_session),
-            description = stringResource(R.string.server_choose_session_description),
+            hint = stringResource(R.string.server_choose_session_description),
             checked = chooseSessionOnConnect,
             onCheckedChange = onChooseSessionOnConnectChange,
+            hintColor = AbyssColors.current.textSecondary,
         )
     }
     if (selected == MultiplexerType.Tmux) {
-        PersistenceSwitchRow(
+        SettingSwitchRow(
             title = stringResource(R.string.server_tmux_control_mode),
-            description = stringResource(R.string.server_tmux_control_mode_description),
+            hint = stringResource(R.string.server_tmux_control_mode_description),
             checked = tmuxControlMode,
             onCheckedChange = onTmuxControlModeChange,
+            hintColor = AbyssColors.current.textSecondary,
         )
-    }
-}
-
-@Composable
-private fun PersistenceSwitchRow(
-    title: String,
-    description: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            AbyssText(title, style = AbyssTypography.current.label)
-            AbyssText(
-                description,
-                style = AbyssTypography.current.bodySmall,
-                color = AbyssColors.current.textSecondary,
-            )
-        }
-        AbyssSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

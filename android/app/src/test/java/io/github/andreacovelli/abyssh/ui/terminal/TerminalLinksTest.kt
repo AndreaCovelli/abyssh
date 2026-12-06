@@ -1,28 +1,13 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
+import io.github.andreacovelli.abyssh.service.terminal.textSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TerminalLinksTest {
-    private fun screen(cols: Int, vararg rows: String): TerminalSnapshot {
-        val text = rows.joinToString("") { it.padEnd(cols) }
-        val cells = text.length
-        return TerminalSnapshot.fromCells(
-            cols = cols,
-            rows = rows.size,
-            cursorX = 0,
-            cursorY = 0,
-            cursorVisible = false,
-            defaultBgArgb = 0,
-            defaultFgArgb = 0,
-            codepoints = IntArray(cells) { text[it].code },
-            fgArgb = IntArray(cells),
-            bgArgb = IntArray(cells),
-            flags = ByteArray(cells),
-        )
-    }
+    private fun screen(cols: Int, vararg rows: String): TerminalSnapshot = textSnapshot(*rows, cols = cols)
 
     @Test
     fun `tap on a url finds the whole url`() {

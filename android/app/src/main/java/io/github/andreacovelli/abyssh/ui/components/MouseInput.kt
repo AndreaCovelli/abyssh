@@ -1,9 +1,9 @@
 package io.github.andreacovelli.abyssh.ui.components
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,28 +19,35 @@ import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.dp
 
 /** Runs [onClick] when a mouse's right button is pressed and released over the element. */
-fun Modifier.onSecondaryClick(onClick: () -> Unit): Modifier = this then MouseButtonClickElement(MouseButton.Secondary, onClick)
+fun Modifier.onSecondaryClick(onClick: () -> Unit): Modifier =
+    this then MouseButtonClickElement(MouseButton.Secondary, onClick)
 
 /** Runs [onClick] when a mouse's middle button is pressed and released over the element. */
-fun Modifier.onMiddleClick(onClick: () -> Unit): Modifier = this then MouseButtonClickElement(MouseButton.Tertiary, onClick)
+fun Modifier.onMiddleClick(onClick: () -> Unit): Modifier =
+    this then MouseButtonClickElement(MouseButton.Tertiary, onClick)
 
 private enum class MouseButton(val isPressed: (PointerButtons) -> Boolean) {
     Secondary({ it.isSecondaryPressed }),
     Tertiary({ it.isTertiaryPressed }),
 }
 
-private data class MouseButtonClickElement(
-    val button: MouseButton,
-    val onClick: () -> Unit,
-) : ModifierNodeElement<MouseButtonClickNode>() {
+private data class MouseButtonClickElement(val button: MouseButton, val onClick: () -> Unit) :
+    ModifierNodeElement<MouseButtonClickNode>() {
     override fun create() = MouseButtonClickNode(button, onClick)
 
     override fun update(node: MouseButtonClickNode) {
         node.button = button
         node.onClick = onClick
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "mouseButtonClick"
+        properties["button"] = button
+        properties["onClick"] = onClick
     }
 }
 
@@ -49,10 +56,7 @@ private data class MouseButtonClickElement(
  * consumes the button's press so a right or middle click doesn't also count as a tap.
  * [onClick] updates in place, so a recomposition mid-click doesn't lose the press.
  */
-private class MouseButtonClickNode(
-    var button: MouseButton,
-    var onClick: () -> Unit,
-) : DelegatingNode() {
+private class MouseButtonClickNode(var button: MouseButton, var onClick: () -> Unit) : DelegatingNode() {
     init {
         delegate(
             SuspendingPointerInputModifierNode {
@@ -63,6 +67,7 @@ private class MouseButtonClickNode(
                         val pressed = button.isPressed(event.buttons)
                         when {
                             event.type == PointerEventType.Press && pressed -> armed = true
+
                             event.type == PointerEventType.Release && armed && !pressed -> {
                                 armed = false
                                 val position = event.changes.first().position
@@ -70,6 +75,7 @@ private class MouseButtonClickNode(
                                     position.y in 0f..size.height.toFloat()
                                 if (inside) onClick()
                             }
+
                             !armed -> continue
                         }
                         event.changes.forEach { it.consume() }
@@ -116,7 +122,9 @@ suspend fun LazyListState.revealItem(index: Int) {
     val item = info.visibleItemsInfo.firstOrNull { it.index == index }
     when {
         item == null -> animateScrollToItem(index)
+
         item.offset < info.viewportStartOffset -> animateScrollBy((item.offset - info.viewportStartOffset).toFloat())
+
         item.offset + item.size > info.viewportEndOffset ->
             animateScrollBy((item.offset + item.size - info.viewportEndOffset).toFloat())
     }

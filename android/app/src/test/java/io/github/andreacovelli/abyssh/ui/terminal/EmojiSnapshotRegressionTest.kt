@@ -1,6 +1,7 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
+import io.github.andreacovelli.abyssh.service.terminal.testSnapshot
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertArrayEquals
@@ -262,10 +263,7 @@ class EmojiSnapshotRegressionTest {
         assertTrue(reconstructed.codePoints().noneMatch { cp -> cp in skinToneRange })
     }
 
-    private data class Cell(
-        val codepoint: Int,
-        val flags: Int,
-    )
+    private data class Cell(val codepoint: Int, val flags: Int)
 
     private fun snapshotOf(
         cols: Int,
@@ -277,8 +275,6 @@ class EmojiSnapshotRegressionTest {
         require(cells.size == cellCount)
 
         val codepoints = IntArray(cellCount)
-        val fgArgb = IntArray(cellCount) { 0xFFFFFFFF.toInt() }
-        val bgArgb = IntArray(cellCount) { 0xFF000000.toInt() }
         val flags = ByteArray(cellCount)
 
         for ((index, cell) in cells.withIndex()) {
@@ -286,17 +282,12 @@ class EmojiSnapshotRegressionTest {
             flags[index] = (cell.flags and 0xFF).toByte()
         }
 
-        return TerminalSnapshot.fromCells(
+        return testSnapshot(
             cols = cols,
             rows = rows,
-            cursorX = 0,
-            cursorY = 0,
-            cursorVisible = false,
             defaultBgArgb = 0xFF000000.toInt(),
             defaultFgArgb = 0xFFFFFFFF.toInt(),
             codepoints = codepoints,
-            fgArgb = fgArgb,
-            bgArgb = bgArgb,
             flags = flags,
             graphemeExtras = extras,
         )

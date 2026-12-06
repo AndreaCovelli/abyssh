@@ -108,7 +108,9 @@ class TmuxLayoutTest {
     fun rejectsJsonLayoutsNestedTooDeep() {
         fun nested(depth: Int): String {
             val pane = """{"t":"p","w":10,"h":10,"x":0,"y":0,"I":"%1"}"""
-            val cells = (0 until depth).fold(pane) { inner, _ -> """{"t":"h","w":10,"h":10,"x":0,"y":0,"c":[$inner]}""" }
+            val cells = (0 until depth).fold(pane) { inner, _ ->
+                """{"t":"h","w":10,"h":10,"x":0,"y":0,"c":[$inner]}"""
+            }
             return """{"V":2,"L":$cells}"""
         }
 

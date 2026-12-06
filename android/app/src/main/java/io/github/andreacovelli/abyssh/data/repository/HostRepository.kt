@@ -4,13 +4,11 @@ import io.github.andreacovelli.abyssh.data.db.HostProfileDao
 import io.github.andreacovelli.abyssh.data.db.SavedSecrets
 import io.github.andreacovelli.abyssh.model.HostProfile
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 
 class HostRepository(private val dao: HostProfileDao) {
     fun observeAll(): Flow<List<HostProfile>> = dao.observeAll()
 
-    fun observeKeyUsageCounts(): Flow<Map<Long, Int>> =
-        dao.observeKeyUsage().map { rows -> rows.associate { it.keyId to it.count } }
+    fun observeKeyUsageCounts(): Flow<Map<Long, Int>> = dao.observeKeyUsage()
 
     suspend fun getById(id: Long): HostProfile? = dao.getById(id)
 
@@ -25,7 +23,6 @@ class HostRepository(private val dao: HostProfileDao) {
     suspend fun getAll(): List<HostProfile> = dao.getAll()
 
     suspend fun insertForImport(profile: HostProfile): Long = dao.insertForImport(profile)
-
 
     suspend fun clearKeyReference(keyId: Long) = dao.clearKeyReference(keyId)
 }
