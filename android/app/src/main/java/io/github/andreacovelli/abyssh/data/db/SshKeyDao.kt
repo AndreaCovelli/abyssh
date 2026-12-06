@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import io.github.andreacovelli.abyssh.data.secure.SecretBox
+import io.github.andreacovelli.abyssh.data.uniqueName
 import io.github.andreacovelli.abyssh.model.SshKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -32,6 +33,16 @@ abstract class SshKeyDao(private val db: AppDatabase) {
         val id = insertSealed(key.copy(privateKeyPem = ""))
         updatePrivateKeySealed(id, db.secretBox.seal(key.privateKeyPem, SecretBox.privateKey(id)))
         return id
+    }
+
+    @Query("SELECT name FROM ssh_keys")
+    abstract suspend fun getAllNames(): List<String>
+
+    /** Picks a free name from [baseName] and inserts [key] in one transaction, returning the saved key. */
+    @Transaction
+    open suspend fun insertWithUniqueName(key: SshKey, baseName: String): SshKey {
+        val named = key.copy(name = uniqueName(baseName, getAllNames().toHashSet()))
+        return named.copy(id = insert(named))
     }
 
     @Query("UPDATE ssh_keys SET name = :name WHERE id = :id")

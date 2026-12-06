@@ -431,13 +431,6 @@ fn abysshXtversion(_: *ghostty.TerminalStream.Handler) []const u8 {
     return "ghostty 1";
 }
 
-fn enableGraphemeClusterMode(terminal: *AbysshTerminal) void {
-    // TODO(jossephus): check if there is a better way to do this
-    // Enable DEC private mode 2027 so grapheme clusters are width-collapsed
-    // by the VT layer instead of summing per-codepoint wcwidth values.
-    terminal.stream.nextSlice("\x1b[?2027h");
-}
-
 fn appendPtyWrite(terminal: *AbysshTerminal, bytes: []const u8) void {
     if (bytes.len == 0) return;
     if (std.math.maxInt(usize) - terminal.pty_write_len < bytes.len) return;
@@ -537,6 +530,7 @@ fn createTerminal(cols: c.jint, rows: c.jint, max_scrollback_bytes: c.jint) !*Ab
     var inner = try ghostty.Terminal.init(ghostty.TinyIo.init.io(), allocator, .{
         .cols = init_cols,
         .rows = init_rows,
+        .default_modes = .{ .grapheme_cluster = true },
         .max_scrollback_bytes = @intCast(std.math.clamp(max_scrollback_bytes, 0, max_scrollback_limit_bytes)),
         .kitty_image_storage_limit = kitty_image_storage_limit,
         .kitty_image_loading_limits = .{
@@ -575,7 +569,6 @@ fn createTerminal(cols: c.jint, rows: c.jint, max_scrollback_bytes: c.jint) !*Ab
         .inner = handler,
     };
     terminal.stream = AbysshTerminalStream.init(.{ .handler = &terminal.stream_handler, .allocator = allocator });
-    enableGraphemeClusterMode(terminal);
 
     update_render_state(terminal);
     return terminal;

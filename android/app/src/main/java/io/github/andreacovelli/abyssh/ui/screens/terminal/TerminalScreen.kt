@@ -49,7 +49,7 @@ fun TerminalScreen(
     val context = LocalContext.current
     val repo = remember(context) { SettingsRepository.getInstance(context) }
     val settings = rememberTerminalUiSettings(repo)
-    val fontSize = rememberTerminalFontSize(repo)
+    val fontSizeSp by repo.terminalFontSize.collectAsStateWithLifecycle()
     val route = remember(hostId, openLocalShell) { TerminalRoute(hostId, openLocalShell) }
     val overlay = remember { TerminalOverlayState() }
     val launcher = rememberTerminalTabLauncher(vm)
@@ -143,7 +143,8 @@ fun TerminalScreen(
                 },
                 host = TerminalSessionHost(
                     settings = settings,
-                    fontSize = fontSize,
+                    fontSizeSp = fontSizeSp,
+                    onFontSizeChange = repo::setTerminalFontSize,
                     overlay = overlay,
                     abysshKeys = abysshKeys,
                     routeTabs = routeTabs,

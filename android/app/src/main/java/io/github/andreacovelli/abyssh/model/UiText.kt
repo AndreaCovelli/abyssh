@@ -39,7 +39,7 @@ sealed interface UiText {
  * An exception whose message the user should see as [text]. The plain [message] is for
  * logs only.
  */
-class UiTextException(val text: UiText, message: String, cause: Throwable? = null) : Exception(message, cause)
+open class UiTextException(val text: UiText, message: String, cause: Throwable? = null) : Exception(message, cause)
 
 /** What to show for this failure: its [UiText], its raw message, or [fallback]. */
 fun Throwable.toUiText(fallback: UiText): UiText =

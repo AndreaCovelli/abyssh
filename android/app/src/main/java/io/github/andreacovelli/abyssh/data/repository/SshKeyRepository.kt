@@ -10,6 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 
+private const val DEFAULT_GENERATED_KEY_NAME = "android-ed25519"
+private const val MAX_INSERT_ATTEMPTS = 5
+
 class SshKeyRepository(
     private val dao: SshKeyDao,
     private val keyGenerator: Ed25519KeyGenerator = Ed25519KeyGenerator(),
@@ -21,21 +24,26 @@ class SshKeyRepository(
 
     suspend fun deleteById(id: Long) = dao.deleteById(id)
 
+    /** Generates a new keypair without inserting it yet, using a currently unused name. */
+    suspend fun generateUnsaved(nameHint: String, passphrase: String = ""): KeyGenerationResult {
+        val base = nameHint.trim().ifBlank { DEFAULT_GENERATED_KEY_NAME }
+        val name = uniqueName(base, dao.getAllNames().toHashSet())
+        return try {
+            KeyGenerationResult.Success(withContext(Dispatchers.Default) { keyGenerator.generate(name, passphrase) })
+        } catch (_: IllegalStateException) {
+            KeyGenerationResult.Failed
+        }
+    }
+
+    /** Inserts [key] under a unique name based on [baseName], returning the saved key. */
+    suspend fun save(key: SshKey, baseName: String = key.name): SshKey =
+        insertUnique(key, baseName.trim().ifBlank { DEFAULT_GENERATED_KEY_NAME })
+
     suspend fun generate(nameHint: String, passphrase: String = ""): KeyGenerationResult {
-        val base = nameHint.trim().ifBlank { "android-ed25519" }
-        var name = uniqueName(base, dao.getAll().mapTo(HashSet()) { it.name })
-        while (true) {
-            val key =
-                try {
-                    withContext(Dispatchers.Default) { keyGenerator.generate(name, passphrase) }
-                } catch (_: IllegalStateException) {
-                    return KeyGenerationResult.Failed
-                }
-            try {
-                return KeyGenerationResult.Success(key.copy(id = dao.insert(key)))
-            } catch (_: SQLiteConstraintException) {
-                name = uniqueName(base, dao.getAll().mapTo(HashSet()) { it.name })
-            }
+        val base = nameHint.trim().ifBlank { DEFAULT_GENERATED_KEY_NAME }
+        return when (val generated = generateUnsaved(base, passphrase)) {
+            is KeyGenerationResult.Success -> KeyGenerationResult.Success(insertUnique(generated.key, base))
+            KeyGenerationResult.Failed -> KeyGenerationResult.Failed
         }
     }
 
@@ -46,25 +54,27 @@ class SshKeyRepository(
 
         val derived = withContext(Dispatchers.Default) { keyImporter.derivePublicKey(pem) }
         val base = nameHint.trim().ifBlank { "imported-key" }
-        var name = uniqueName(base, dao.getAll().mapTo(HashSet()) { it.name })
-        while (true) {
-            val key =
-                SshKey(
-                    name = name,
-                    algorithm = derived?.algorithm?.let(::normalizeAlgorithm) ?: "imported",
-                    privateKeyPem = pem,
-                    publicKeyOpenSsh = derived?.publicKeyOpenSsh ?: "",
-                    createdAtEpochMs = System.currentTimeMillis(),
-                )
+        val key =
+            SshKey(
+                name = base,
+                algorithm = derived?.algorithm?.let(::normalizeAlgorithm) ?: "imported",
+                privateKeyPem = pem,
+                publicKeyOpenSsh = derived?.publicKeyOpenSsh ?: "",
+                createdAtEpochMs = System.currentTimeMillis(),
+            )
+        return ImportResult.Success(insertUnique(key, base), publicKeyDerived = derived != null)
+    }
+
+    private suspend fun insertUnique(key: SshKey, baseName: String): SshKey {
+        var lastError: SQLiteConstraintException? = null
+        repeat(MAX_INSERT_ATTEMPTS) {
             try {
-                return ImportResult.Success(
-                    key.copy(id = dao.insert(key)),
-                    publicKeyDerived = derived != null,
-                )
-            } catch (_: SQLiteConstraintException) {
-                name = uniqueName(base, dao.getAll().mapTo(HashSet()) { it.name })
+                return dao.insertWithUniqueName(key, baseName)
+            } catch (e: SQLiteConstraintException) {
+                lastError = e
             }
         }
+        throw checkNotNull(lastError)
     }
 
     suspend fun rename(id: Long, newName: String): RenameResult {

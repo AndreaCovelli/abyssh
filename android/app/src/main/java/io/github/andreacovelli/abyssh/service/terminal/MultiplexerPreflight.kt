@@ -1,10 +1,10 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyPolicy
+import io.github.andreacovelli.abyssh.service.ssh.HostKeyRejectedException
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyStore
 import io.github.andreacovelli.abyssh.service.ssh.policy
 import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,9 +55,6 @@ internal class MultiplexerPreflight(
         _hostKeyPrompt.value = null
     }
 
-    // The probe reports a refused key as whatever its connect step throws, so any failure
-    // after an untrusted key was seen is treated as that refusal.
-    @Suppress("TooGenericExceptionCaught")
     private suspend fun <T> runUntilTrusted(started: Int, block: (RemoteMultiplexerProbe) -> T): T {
         while (true) {
             var untrusted: UntrustedKey? = null
@@ -72,9 +69,7 @@ internal class MultiplexerPreflight(
             val key =
                 try {
                     return withContext(Dispatchers.IO) { block(probe) }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
+                } catch (error: HostKeyRejectedException) {
                     untrusted ?: throw error
                 }
             check(awaitDecision(started, key.prompt)) { "Host key rejected" }

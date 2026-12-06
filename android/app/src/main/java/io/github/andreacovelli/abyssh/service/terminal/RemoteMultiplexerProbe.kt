@@ -23,7 +23,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 
 private const val COMMAND_TIMEOUT_MS = 20_000L
 private const val EXEC_READ_BYTES = 4096
-private const val EXEC_POLL_MS = 25L
+private const val EXEC_FALLBACK_POLL_MS = 25L
 private const val EXIT_NO_CHANNEL = 1
 private const val EXIT_TIMED_OUT = 124
 private const val EXIT_NO_MARKER = 125
@@ -176,8 +176,16 @@ internal class RemoteMultiplexerProbe(
             val chunk = ssh.read(EXEC_READ_BYTES)
             when {
                 chunk != null && chunk.isNotEmpty() -> output.write(chunk)
-                ssh.isChannelEof() -> return parseCommandEnvelope(output.toString(Charsets.UTF_8.name()))
-                else -> Thread.sleep(EXEC_POLL_MS)
+
+                chunk == null || ssh.isChannelEof() ->
+                    return parseCommandEnvelope(output.toString(Charsets.UTF_8.name()))
+
+                else -> {
+                    val remainingMs = (deadline - monotonicMillis()).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+                    if (ssh.waitReadable(remainingMs) == NativeWait.CANNOT_WAIT) {
+                        Thread.sleep(minOf(EXEC_FALLBACK_POLL_MS, remainingMs.toLong()))
+                    }
+                }
             }
         }
         return MultiplexerCommandResult(EXIT_TIMED_OUT, output.toString(Charsets.UTF_8.name()), "Command timed out")

@@ -141,8 +141,8 @@ internal class SessionTransports(
     }
 
     /** Feeds SSH output to [onChunk]; returns true when the remote shell ended on its own (exit, Ctrl+D). */
-    suspend fun readSsh(onChunk: (ByteArray) -> Unit): Boolean =
-        readSshChannel(ssh, pacer, outputWaiter, onChunk = onChunk)
+    suspend fun readSsh(onWritable: () -> Unit = {}, onChunk: (ByteArray) -> Unit): Boolean =
+        readSshChannel(ssh, pacer, outputWaiter, onWritable = onWritable, onChunk = onChunk)
 
     /** Feeds the local shell's output to [onChunk] until the shell ends or the loop is cancelled. */
     suspend fun readLocalShell(onChunk: (ByteArray) -> Unit) {
@@ -193,12 +193,15 @@ internal suspend fun readSshChannel(
     pacer: ReadPacer,
     outputWaiter: OutputWaiter,
     awaitRoom: suspend () -> Unit = {},
+    onWritable: () -> Unit = {},
     onChunk: (ByteArray) -> Unit,
 ): Boolean {
     pacer.onActivity()
     while (currentCoroutineContext().isActive) {
         awaitRoom()
+        val hadPendingWrites = ssh.hasPendingWrites
         val chunk = ssh.read(READ_CHUNK_BYTES) ?: return false
+        if (hadPendingWrites && !ssh.hasPendingWrites) onWritable()
         when {
             chunk.isNotEmpty() -> {
                 pacer.onActivity()
@@ -214,9 +217,23 @@ internal suspend fun readSshChannel(
 
             // The read may have taken in the window adjust that lets queued input
             // out; once the channel is full again, the wait returns when it frees up.
-            ssh.hasPendingWrites && ssh.flushPendingWrites() -> pacer.onActivity()
+            ssh.hasPendingWrites && ssh.flushPendingWrites() -> {
+                pacer.onActivity()
+                if (!ssh.hasPendingWrites) onWritable()
+            }
 
-            !outputWaiter.awaitOutput { wakeFd -> ssh.waitReadable(wakeFd, MAX_OUTPUT_WAIT_MS) } -> pacer.idle()
+            else -> {
+                var waitResult = NativeWait.TIMEOUT
+                val waited =
+                    outputWaiter.awaitOutput { wakeFd ->
+                        ssh.waitReadable(wakeFd, MAX_OUTPUT_WAIT_MS).also { waitResult = it }
+                    }
+                if (!waited) {
+                    pacer.idle()
+                } else if (waitResult == NativeWait.READY) {
+                    onWritable()
+                }
+            }
         }
     }
     return false

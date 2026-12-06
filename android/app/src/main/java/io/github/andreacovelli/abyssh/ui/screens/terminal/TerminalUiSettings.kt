@@ -5,10 +5,7 @@ import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.AutoClearFocusBehavior
@@ -108,19 +105,6 @@ internal fun rememberTerminalUiSettings(repo: SettingsRepository): TerminalUiSet
         cursorBlink = cursorBlink,
     )
 }
-
-/** The terminal font size: pinch zoom changes it here and in settings. */
-@Composable
-internal fun rememberTerminalFontSize(repo: SettingsRepository): MutableFloatState {
-    val stored by repo.terminalFontSize.collectAsStateWithLifecycle()
-    val size = remember { mutableFloatStateOf(clampFontSize(stored)) }
-    LaunchedEffect(stored) { size.floatValue = clampFontSize(stored) }
-    LaunchedEffect(size.floatValue) { repo.setTerminalFontSize(size.floatValue) }
-    return size
-}
-
-private fun clampFontSize(sizeSp: Float): Float =
-    sizeSp.coerceIn(SettingsRepository.MIN_TERMINAL_FONT_SIZE, SettingsRepository.MAX_TERMINAL_FONT_SIZE)
 
 @Composable
 internal fun KeepScreenOnEffect(enabled: Boolean) {

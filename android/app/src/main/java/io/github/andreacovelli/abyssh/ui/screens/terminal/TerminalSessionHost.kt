@@ -1,7 +1,6 @@
 package io.github.andreacovelli.abyssh.ui.screens.terminal
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.Stable
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
 import io.github.andreacovelli.abyssh.ui.terminal.AbysshKeyBindings
@@ -10,7 +9,8 @@ import io.github.andreacovelli.abyssh.ui.terminal.AbysshKeyBindings
 @Stable
 internal class TerminalSessionHost(
     val settings: TerminalUiSettings,
-    val fontSize: MutableFloatState,
+    val fontSizeSp: Float,
+    val onFontSizeChange: (Float) -> Unit,
     val overlay: TerminalOverlayState,
     val abysshKeys: AbysshKeyBindings,
     val routeTabs: List<TabSession>,

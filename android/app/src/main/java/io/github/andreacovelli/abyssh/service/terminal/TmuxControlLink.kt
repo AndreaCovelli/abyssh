@@ -8,8 +8,7 @@ import io.github.andreacovelli.abyssh.service.ssh.NativeSshService
 import io.github.andreacovelli.abyssh.service.ssh.RemoteTerm
 import io.github.andreacovelli.abyssh.service.ssh.SshLogin
 
-private const val DETACH_WAIT_READS = 10
-private const val DETACH_WAIT_MS = 20L
+private const val DETACH_TIMEOUT_MS = 200L
 
 /** Sends commands to tmux, which answers each with a reply block in the order they were sent. */
 internal interface TmuxCommandSink {
@@ -98,9 +97,15 @@ internal class TmuxControlLink(
     fun detachAndClose() {
         runCatching {
             ssh.write((TmuxControlCommands.DETACH + "\n").toByteArray(Charsets.UTF_8))
-            repeat(DETACH_WAIT_READS) {
-                if (ssh.read(READ_CHUNK_BYTES) == null || ssh.isChannelEof()) return@runCatching
-                Thread.sleep(DETACH_WAIT_MS)
+            val deadline = monotonicMillis() + DETACH_TIMEOUT_MS
+            while (true) {
+                val chunk = ssh.read(READ_CHUNK_BYTES) ?: return@runCatching
+                if (ssh.isChannelEof()) return@runCatching
+                if (chunk.isNotEmpty() || (ssh.hasPendingWrites && ssh.flushPendingWrites())) continue
+                val remainingMs = (deadline - monotonicMillis()).toInt()
+                if (remainingMs <= 0) return@runCatching
+                val wait = ssh.waitReadable(remainingMs)
+                if (wait == NativeWait.CANNOT_WAIT || wait == NativeWait.WOKEN) return@runCatching
             }
         }
         close()

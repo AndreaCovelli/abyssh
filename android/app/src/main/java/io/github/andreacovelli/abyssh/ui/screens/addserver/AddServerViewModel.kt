@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.room.withTransaction
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.data.db.SavedSecrets
@@ -84,8 +85,6 @@ class AddServerViewModel(
 
     /** True from the first Save until the editor closes, so a second tap saves nothing. */
     val saving: StateFlow<Boolean> = _saving.asStateFlow()
-
-    private val generatedKey = UnsavedGeneratedKey(sshKeyRepository)
 
     private val _keys = MutableStateFlow<List<SshKey>>(emptyList())
     val keys: StateFlow<List<SshKey>> = _keys.asStateFlow()
@@ -181,6 +180,7 @@ class AddServerViewModel(
             _form.value =
                 _form.value.copy(
                     keyId = keyId,
+                    pendingKey = null,
                     privateKeyPem = selected?.privateKeyPem ?: "",
                     publicKeyOpenSsh = selected?.publicKeyOpenSsh ?: "",
                     keyPassphrase = "",
@@ -192,12 +192,12 @@ class AddServerViewModel(
         viewModelScope.launch {
             val current = _form.value
             val baseName = if (nameHint.isNotBlank()) nameHint else current.name
-            when (val result = sshKeyRepository.generate(baseName, current.keyPassphrase)) {
+            when (val result = sshKeyRepository.generateUnsaved(baseName, current.keyPassphrase)) {
                 is KeyGenerationResult.Success -> {
-                    generatedKey.replaceWith(result.key.id)
                     _form.value =
                         _form.value.copy(
-                            keyId = result.key.id,
+                            keyId = null,
+                            pendingKey = result.key,
                             privateKeyPem = result.key.privateKeyPem,
                             publicKeyOpenSsh = result.key.publicKeyOpenSsh,
                         )
@@ -295,25 +295,30 @@ class AddServerViewModel(
                     favorite = stored?.favorite ?: false,
                     lastConnectedAtEpochMs = stored?.lastConnectedAtEpochMs ?: 0L,
                 )
-            var savedId: Long? = null
-            try {
-                savedId = hostRepository.upsert(profile, discard = current.clearedSecrets)
-            } finally {
-                if (savedId == null) _saving.value = false
-            }
-            generatedKey.keepIfUsed(profile.keyId)
-            val saved = profile.copy(id = savedId ?: profile.id)
+            var completed = false
+            val savedProfile =
+                try {
+                    db.withTransaction {
+                        val pending = current.pendingKey?.takeIf { current.usesKey }
+                        val resolvedKeyId = pending?.let { sshKeyRepository.save(it).id } ?: current.keyId
+                        val toSave = profile.copy(keyId = resolvedKeyId)
+                        val savedId = hostRepository.upsert(toSave, discard = current.clearedSecrets)
+                        toSave.copy(id = savedId)
+                    }.also { completed = true }
+                } finally {
+                    if (!completed) _saving.value = false
+                }
             val stale = if (current.id !=
                 null
             ) {
-                sessionRepository.applyToOpenTabs(profile, sshKeyRepository)
+                sessionRepository.applyToOpenTabs(savedProfile, sshKeyRepository)
             } else {
                 emptyList()
             }
             if (stale.isEmpty()) {
-                onComplete(saved)
+                onComplete(savedProfile)
             } else {
-                _pendingReconnect.value = PendingReconnect(stale) { onComplete(saved) }
+                _pendingReconnect.value = PendingReconnect(stale) { onComplete(savedProfile) }
             }
         }
     }
@@ -326,7 +331,6 @@ class AddServerViewModel(
 
     override fun onCleared() {
         tester.close()
-        generatedKey.discard()
     }
 
     fun finishPendingReconnect(reconnect: Boolean) {
@@ -360,6 +364,7 @@ data class AddServerForm(
     val username: String = "",
     val password: String = "",
     val keyId: Long? = null,
+    val pendingKey: SshKey? = null,
     val privateKeyPem: String = "",
     val publicKeyOpenSsh: String = "",
     val keyPassphrase: String = "",
@@ -437,15 +442,12 @@ fun AddServerForm.withTransport(transport: Transport): AddServerForm = copy(
 fun AddServerForm.withMultiplexer(multiplexer: MultiplexerType?): AddServerForm =
     copy(multiplexer = multiplexer?.takeIf { it.runtimeSupported })
 
+private val AddServerForm.usesKey: Boolean
+    get() = authMethod == AuthMethod.Key || authMethod == AuthMethod.KeyWithPassphrase
+
 fun AddServerForm.canSave(): Boolean {
     if (name.isBlank() || host.isBlank() || username.isBlank() || portNumber == null) return false
-    return when (authMethod) {
-        AuthMethod.Key,
-        AuthMethod.KeyWithPassphrase,
-        -> keyId != null && privateKeyPem.isNotBlank()
-
-        else -> true
-    }
+    return if (usesKey) (keyId != null || pendingKey != null) && privateKeyPem.isNotBlank() else true
 }
 
 enum class ConnectionTestStatus {

@@ -3,6 +3,7 @@ package io.github.andreacovelli.abyssh.ui.screens.addserver
 import io.github.andreacovelli.abyssh.data.db.SavedSecrets
 import io.github.andreacovelli.abyssh.model.AuthMethod
 import io.github.andreacovelli.abyssh.model.MultiplexerType
+import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.model.Transport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -89,5 +90,42 @@ class AddServerFormTest {
         val both = cleared.withClearedSecrets(SavedSecrets(keyPassphrase = true))
         assertEquals(SavedSecrets(password = true, keyPassphrase = true), both.clearedSecrets)
         assertEquals(SavedSecrets(), both.unreadableNotices)
+    }
+
+    @Test
+    fun `canSave accepts an unsaved pending key and requires key material for key auth`() {
+        val pending =
+            SshKey(
+                name = "devbox",
+                algorithm = "Ed25519",
+                privateKeyPem = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----",
+                publicKeyOpenSsh = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5",
+                createdAtEpochMs = 1L,
+            )
+        val base = AddServerForm(name = "box", host = "example.org", username = "me")
+
+        assertFalse(base.copy(authMethod = AuthMethod.Key).canSave())
+        assertFalse(base.copy(authMethod = AuthMethod.Key, pendingKey = pending, privateKeyPem = "").canSave())
+        assertTrue(
+            base.copy(
+                authMethod = AuthMethod.Key,
+                pendingKey = pending,
+                privateKeyPem = pending.privateKeyPem,
+            ).canSave(),
+        )
+        assertTrue(
+            base.copy(
+                authMethod = AuthMethod.KeyWithPassphrase,
+                pendingKey = pending,
+                privateKeyPem = pending.privateKeyPem,
+            ).canSave(),
+        )
+        assertTrue(
+            base.copy(
+                authMethod = AuthMethod.Key,
+                keyId = 7L,
+                privateKeyPem = pending.privateKeyPem,
+            ).canSave(),
+        )
     }
 }

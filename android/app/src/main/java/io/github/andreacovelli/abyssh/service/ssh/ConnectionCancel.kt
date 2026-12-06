@@ -26,6 +26,9 @@ internal class ConnectionCancel(private val wake: WakeSignal = NativeWakeSignal(
         fd
     }
 
+    /** The current wake descriptor, or -1 when closed or unavailable. */
+    fun fdOrNone(): Int = synchronized(lock) { fd }
+
     fun cancel() = synchronized(lock) {
         requested = true
         if (fd >= 0) wake.signal(fd)

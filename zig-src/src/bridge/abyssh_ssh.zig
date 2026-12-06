@@ -1573,7 +1573,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     const eof = c.libssh2_channel_eof(channel) != 0;
     const finished = c.ssh2ext_channel_remote_finished(channel) != 0;
     if (output_pause.waitReadyAtOnce(session.output_paused, queued, eof, finished)) return wake.wait_ready;
-    const sending = (c.libssh2_session_block_directions(ssh_session) & c.LIBSSH2_SESSION_BLOCK_OUTBOUND) != 0;
+    const sending = (c.libssh2_session_block_directions(ssh_session) & c.LIBSSH2_SESSION_BLOCK_OUTBOUND) != 0 or session.resize_in_flight;
     const events: c_short = if (sending) c.POLLIN | c.POLLOUT else c.POLLIN;
     // The read that follows reports the lost connection.
     if (keepaliveLost(session)) return wake.wait_ready;

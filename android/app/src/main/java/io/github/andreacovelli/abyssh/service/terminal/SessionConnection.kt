@@ -263,7 +263,7 @@ internal class SessionConnection(
             }
 
             else -> ReadOutcome(
-                shellExited = transports.readSsh { chunk ->
+                shellExited = transports.readSsh(onWritable = resizer::onTransportWritable) { chunk ->
                     keepaliveProbe.onOutput()
                     feed(chunk)
                 },

@@ -12,7 +12,6 @@ private const val TAG = "TerminalSession"
 // The view's size changes on every frame while the keyboard slides in or out, so the far
 // end hears only the size that settles, as tmux control mode does.
 private const val REMOTE_RESIZE_SETTLE_MS = 150L
-private const val REMOTE_RESIZE_RETRY_MS = 500L
 
 /**
  * Resizes a tab's terminal to its view, and gives the far end, through [sendRemote], the
@@ -31,6 +30,7 @@ internal class SessionResize(
     // transport is open. They differ while a resize settles.
     private var viewGeometry: TerminalGeometry? = null
     private var remoteGeometry: TerminalGeometry? = null
+    private var retryPending = false
     private var job: Job? = null
 
     // Whether the grid waits for the size that settles rather than following the view.
@@ -71,11 +71,13 @@ internal class SessionResize(
     /** The far end opened at [geometry]. */
     fun opened(geometry: TerminalGeometry) {
         remoteGeometry = geometry
+        retryPending = false
     }
 
     /** The far end closed or failed, so nothing more is sent until it opens again. */
     fun remoteClosed() {
         remoteGeometry = null
+        retryPending = false
     }
 
     /** Stops a resize that is settling, as the tab closes. */
@@ -83,6 +85,12 @@ internal class SessionResize(
         job?.cancel()
         job = null
         remoteGeometry = null
+        retryPending = false
+    }
+
+    /** Retries a resize that waited on a full send buffer. */
+    fun onTransportWritable() {
+        if (retryPending) sync()
     }
 
     /**
@@ -99,19 +107,19 @@ internal class SessionResize(
             gridHeld = false
             if (geometry != emulator.geometry && !resizeGrid(geometry)) return
         }
-        if (geometry == sent) return
+        if (geometry == sent) {
+            retryPending = false
+            return
+        }
         try {
             if (sendRemote(geometry)) {
                 remoteGeometry = geometry
+                retryPending = false
             } else {
-                // The send buffer is full; try again once it has had time to drain.
-                job?.cancel()
-                job = scope.launch(dispatcher) {
-                    delay(REMOTE_RESIZE_RETRY_MS)
-                    sync()
-                }
+                retryPending = true
             }
         } catch (e: Exception) {
+            retryPending = false
             Log.e(TAG, "Resize failed", e)
             onFailed(e)
         }

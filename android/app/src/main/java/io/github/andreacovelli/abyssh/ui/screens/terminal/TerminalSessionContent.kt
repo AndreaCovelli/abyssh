@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -331,7 +330,7 @@ private fun TerminalPane(
             if (waiting != null) {
                 // Sizes the tab as its terminal will, so its connection opens at that size.
                 TerminalGridProbe(
-                    fontSizeSp = host.fontSize.floatValue,
+                    fontSizeSp = host.fontSizeSp,
                     ligatures = host.settings.ligatures,
                     onResize = vm.input::onCanvasSizeChanged,
                     resizeTarget = activeTab?.engine,
@@ -381,11 +380,11 @@ private fun BoxScope.TerminalLayers(
             when (viewKey) {
                 is TerminalViewKey.ScrollPages -> vm.input.scrollPages(viewKey.pages)
 
-                is TerminalViewKey.FontSize -> stepFontSize(host.fontSize, viewKey.step.toFloat())
+                is TerminalViewKey.FontSize ->
+                    host.onFontSizeChange((host.fontSizeSp.roundToInt() + viewKey.step).toFloat())
 
                 TerminalViewKey.ResetFontSize ->
-                    host.fontSize.floatValue =
-                        SettingsRepository.DEFAULT_TERMINAL_FONT_SIZE
+                    host.onFontSizeChange(SettingsRepository.DEFAULT_TERMINAL_FONT_SIZE)
             }
             // Shows the new size, as pinch zoom does.
             if (viewKey !is TerminalViewKey.ScrollPages) pinchZoomSteps++
@@ -394,7 +393,7 @@ private fun BoxScope.TerminalLayers(
     TerminalZoomFrame(zoom = host.overlay.zoom, snapshot = snapshot, onTap = input::requestFocus) {
         TerminalCanvas(
             snapshot = snapshot,
-            fontSizeSp = host.fontSize.floatValue,
+            fontSizeSp = host.fontSizeSp,
             minFontSizeSp = SettingsRepository.MIN_TERMINAL_FONT_SIZE,
             maxFontSizeSp = SettingsRepository.MAX_TERMINAL_FONT_SIZE,
             cursorColor = theme?.cursorColor ?: Color.White.copy(alpha = 0.28f),
@@ -421,7 +420,7 @@ private fun BoxScope.TerminalLayers(
             cursorBlinkDefault = host.settings.cursorBlink,
             onScroll = vm.input::onScroll,
             onFontSizeChange = { sizeSp ->
-                host.fontSize.floatValue = sizeSp
+                host.onFontSizeChange(sizeSp)
                 pinchZoomSteps++
             },
             onSelectionChanged = { state -> input.selectionState = state },
@@ -430,7 +429,7 @@ private fun BoxScope.TerminalLayers(
         )
     }
     TerminalZoomIndicator(
-        text = stringResource(R.string.terminal_zoom_font_size, host.fontSize.floatValue.roundToInt()),
+        text = stringResource(R.string.terminal_zoom_font_size, host.fontSizeSp.roundToInt()),
         changes = pinchZoomSteps,
         modifier = Modifier.align(Alignment.Center),
     )
@@ -741,9 +740,4 @@ private fun TerminalPaletteSheet(
         },
         multiplexerPanel = { TerminalMultiplexerPanel(vm, onDismiss = { overlay.showTabSheet = false }) },
     )
-}
-
-private fun stepFontSize(fontSize: MutableFloatState, step: Float) {
-    fontSize.floatValue = (fontSize.floatValue.roundToInt() + step)
-        .coerceIn(SettingsRepository.MIN_TERMINAL_FONT_SIZE, SettingsRepository.MAX_TERMINAL_FONT_SIZE)
 }

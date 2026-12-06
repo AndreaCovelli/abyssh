@@ -2,10 +2,10 @@ package io.github.andreacovelli.abyssh.service.terminal
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.model.UiTextException
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyPolicy
+import io.github.andreacovelli.abyssh.service.ssh.HostKeyRejectedException
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -47,7 +47,7 @@ class MultiplexerPreflightTest {
     private fun connect(): String {
         attempts++
         if (!policy.verify(HOST, PORT, ALGORITHM, KEY)) {
-            throw UiTextException(UiText.Resource(R.string.error_host_key_rejected), "Host key rejected")
+            throw HostKeyRejectedException()
         }
         return "session"
     }
@@ -89,7 +89,7 @@ class MultiplexerPreflightTest {
             preflight.run {
                 policy.verify(HOST, PORT, ALGORITHM, KEY)
                 preflight.cancel()
-                error("connect failed")
+                throw HostKeyRejectedException()
             }
             error("Expected IllegalStateException")
         } catch (error: IllegalStateException) {
@@ -97,6 +97,23 @@ class MultiplexerPreflightTest {
         }
 
         assertEquals("Disconnected while preparing the connection", error.message)
+        assertNull(preflight.hostKeyPrompt.value)
+        assertNull(store.loadKey(HOST, PORT, ALGORITHM))
+    }
+
+    @Test
+    fun `an unrelated error after an untrusted key is not treated as a refusal`() = runTest {
+        val error = try {
+            preflight.run<Unit> {
+                policy.verify(HOST, PORT, ALGORITHM, KEY)
+                error("socket closed")
+            }
+            error("Expected IllegalStateException")
+        } catch (error: IllegalStateException) {
+            error
+        }
+
+        assertEquals("socket closed", error.message)
         assertNull(preflight.hostKeyPrompt.value)
         assertNull(store.loadKey(HOST, PORT, ALGORITHM))
     }

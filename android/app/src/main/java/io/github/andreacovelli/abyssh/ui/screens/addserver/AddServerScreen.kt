@@ -549,7 +549,7 @@ private fun KeyAuthSection(
 ) {
     val typography = AbyssTypography.current
     val colors = AbyssColors.current
-    val selectedKey = keys.firstOrNull { it.id == form.keyId }
+    val selectedKey = form.pendingKey ?: keys.firstOrNull { it.id == form.keyId }
     var pickerExpanded by remember { mutableStateOf(false) }
 
     if (selectedKey != null) {
@@ -619,7 +619,7 @@ private fun KeyAuthSection(
         if (pickerExpanded) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 keys.forEach { key ->
-                    val isSelected = key.id == form.keyId
+                    val isSelected = form.pendingKey == null && key.id == form.keyId
                     Row(
                         modifier =
                             Modifier.fillMaxWidth()
