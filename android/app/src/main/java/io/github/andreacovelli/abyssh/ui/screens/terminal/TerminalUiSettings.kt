@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.ui.components.OnScreenKeyboardPolicy
+import io.github.andreacovelli.abyssh.ui.components.findActivity
 import io.github.andreacovelli.abyssh.ui.screens.files.ConnectionTab
 import io.github.andreacovelli.abyssh.ui.terminal.AbysshKeyBindings
 import io.github.andreacovelli.abyssh.ui.terminal.AccessoryBarPositions
@@ -125,7 +126,7 @@ private fun clampFontSize(sizeSp: Float): Float =
 internal fun KeepScreenOnEffect(enabled: Boolean) {
     val view = LocalView.current
     DisposableEffect(enabled, view) {
-        val window = (view.context as? Activity)?.window
+        val window = view.context.findActivity<Activity>()?.window
         if (enabled) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }

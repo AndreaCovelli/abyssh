@@ -164,11 +164,16 @@ android {
     }
     testBuildType = instrumentedBuildType
     sourceSets {
+        getByName("test") {
+            kotlin.directories.add("src/sharedTest/java")
+        }
         getByName("androidTest") {
             // The debug run includes the minified smoke tests, so they keep working.
             if (instrumentedBuildType == "minified") {
                 kotlin.directories.clear()
                 java.directories.clear()
+            } else {
+                kotlin.directories.add("src/sharedTest/java")
             }
             kotlin.directories.add("src/androidTest/minified/java")
         }
@@ -232,7 +237,15 @@ detekt {
 
 tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
     jvmTarget = "21"
-    setSource(files("src/main/java", "src/test/java", "src/androidTest/java", "src/androidTest/minified/java"))
+    setSource(
+        files(
+            "src/main/java",
+            "src/test/java",
+            "src/sharedTest/java",
+            "src/androidTest/java",
+            "src/androidTest/minified/java",
+        ),
+    )
     include("**/*.kt")
     reports {
         html.required.set(true)

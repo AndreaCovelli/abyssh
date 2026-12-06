@@ -1,25 +1,19 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
 import android.hardware.HardwareBuffer
+import io.github.andreacovelli.abyssh.service.NativeLibrary
 import java.nio.ByteBuffer
 
 // One external fun per JNI export in zig-src/src/bridge.
 @Suppress("TooManyFunctions")
 class GhosttyBridge {
-    companion object {
-        private val loadError: Throwable? = runCatching {
-            System.loadLibrary("abyssh_jni")
-        }.exceptionOrNull()
+    init {
+        NativeLibrary.ensureLoaded()
     }
 
-    fun nativeStatus(): String = if (loadError == null) {
-            "loaded"
-        } else {
-            val message = loadError.message?.takeIf { it.isNotBlank() } ?: "unknown"
-            "not loaded (${loadError::class.simpleName}: $message)"
-        }
+    fun nativeStatus(): String = NativeLibrary.status()
 
-    fun isLoaded(): Boolean = loadError == null
+    fun isLoaded(): Boolean = NativeLibrary.isLoaded()
 
     external fun nativeVersion(): String
     external fun nativeCreate(cols: Int, rows: Int, maxScrollbackBytes: Int): Long

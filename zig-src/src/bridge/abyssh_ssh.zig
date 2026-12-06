@@ -2,28 +2,19 @@ const std = @import("std");
 const time = @import("time.zig");
 
 const c = @import("c");
-const jni_string = @import("jni_string.zig");
+const android_log = @import("android_log.zig");
+const jni_util = @import("jni_util.zig");
 const wake = @import("abyssh_wake.zig");
 const output_pause = @import("output_pause.zig");
 const keepalive = @import("keepalive.zig");
 
 const allocator = std.heap.c_allocator;
-const LOG_TAG = "AbyssKittySSH";
+const log = android_log.scoped("AbyssKittySSH");
 const verbose_ssh_logs = false;
-
-fn androidLog(prio: c_int, comptime fmt: []const u8, args: anytype) void {
-    var buf: [256]u8 = undefined;
-    const line = std.fmt.bufPrint(&buf, fmt, args) catch return;
-    _ = c.__android_log_print(prio, LOG_TAG, "%.*s", @as(c_int, @intCast(line.len)), line.ptr);
-}
 
 fn logInfo(comptime fmt: []const u8, args: anytype) void {
     if (!verbose_ssh_logs) return;
-    androidLog(4, fmt, args); // ANDROID_LOG_INFO = 4
-}
-
-fn logError(comptime fmt: []const u8, args: anytype) void {
-    androidLog(6, fmt, args); // ANDROID_LOG_ERROR = 6
+    log.info(fmt, args);
 }
 const setup_wait_timeout_ms = 10_000;
 // How long a resize waits for room in the send buffer before it is left for later.
@@ -146,14 +137,7 @@ fn socketWritable(fd: c_int) bool {
 }
 
 fn sessionFromHandle(handle: c.jlong) ?*NativeSshSession {
-    if (handle == 0) return null;
-    const raw_handle: u64 = @bitCast(handle);
-    return @ptrFromInt(@as(usize, @truncate(raw_handle)));
-}
-
-fn handleFromSession(session: *NativeSshSession) c.jlong {
-    const raw_ptr: u64 = @intCast(@intFromPtr(session));
-    return @bitCast(raw_ptr);
+    return jni_util.fromHandle(NativeSshSession, handle);
 }
 
 fn setError(session: *NativeSshSession, comptime fmt: []const u8, args: anytype) void {
@@ -404,33 +388,44 @@ fn freeSession(session: *NativeSshSession, ssh_session: *c.LIBSSH2_SESSION, dead
     while (c.libssh2_session_free(ssh_session) == c.LIBSSH2_ERROR_EAGAIN) {
         attempts += 1;
         if (attempts >= 8) {
-            logError("SSH session free kept returning EAGAIN; leaking it", .{});
+            log.err("SSH session free kept returning EAGAIN; leaking it", .{});
             return;
         }
     }
 }
 
-fn destroyNativeSshSession(session: *NativeSshSession) void {
+fn closeSessionResources(session: *NativeSshSession) void {
     const deadline_ms = nowMs() + teardown_wait_ms;
-    if (session.upload_handle) |uh| {
-        _ = closeSftpHandle(session, uh, "destroy upload handle");
+    // Best-effort SFTP teardown: even if it stalls (e.g. the peer is gone), we
+    // must still free the channel, session, and socket below. libssh2_session_free
+    // releases any remaining SFTP state, so a stalled shutdown is not fatal here.
+    if (session.upload_handle) |upload_handle| {
+        _ = closeSftpHandle(session, upload_handle, "close upload handle");
         session.upload_handle = null;
     }
-    if (session.download_handle) |dh| {
-        _ = closeSftpHandle(session, dh, "destroy download handle");
+    if (session.download_handle) |download_handle| {
+        _ = closeSftpHandle(session, download_handle, "close download handle");
         session.download_handle = null;
     }
     if (session.sftp) |sftp| {
-        _ = shutdownSftp(session, sftp, "destroy session");
+        _ = shutdownSftp(session, sftp, "close session");
         session.sftp = null;
     }
     if (session.channel) |channel| {
         freeChannel(session, channel, deadline_ms);
+        session.channel = null;
+        session.output_paused = false;
     }
     if (session.session) |ssh_session| {
         freeSession(session, ssh_session, deadline_ms);
+        session.session = null;
     }
     closeSocket(session.socket_fd);
+    session.socket_fd = -1;
+}
+
+fn destroyNativeSshSession(session: *NativeSshSession) void {
+    closeSessionResources(session);
     if (session.username) |username| allocator.free(username);
     clearHostKeyCopy(session);
     session.last_error.deinit(allocator);
@@ -506,7 +501,7 @@ fn shutdownSftp(session: *NativeSshSession, sftp: *c.LIBSSH2_SFTP, reason: []con
             .stalled => {
                 const idle_ms = nowMs() - idle_since_ms;
                 setError(session, "SFTP shutdown stalled during {s} (idle {d}ms)", .{ reason, idle_ms });
-                logError("SFTP shutdown stalled during {s} idle={}ms", .{ reason, idle_ms });
+                log.err("SFTP shutdown stalled during {s} idle={}ms", .{ reason, idle_ms });
                 return false;
             },
         }
@@ -531,7 +526,7 @@ fn closeSftpHandle(session: *NativeSshSession, handle: *c.LIBSSH2_SFTP_HANDLE, r
             .stalled => {
                 const idle_ms = nowMs() - idle_since_ms;
                 setError(session, "{s} stalled (idle {d}ms)", .{ reason, idle_ms });
-                logError("{s} stalled idle={}ms", .{ reason, idle_ms });
+                log.err("{s} stalled idle={}ms", .{ reason, idle_ms });
                 return false;
             },
         }
@@ -541,10 +536,10 @@ fn closeSftpHandle(session: *NativeSshSession, handle: *c.LIBSSH2_SFTP_HANDLE, r
 fn resetSftpAfterFailure(session: *NativeSshSession, reason: []const u8) void {
     if (session.sftp == null) return;
     if (session.upload_handle != null or session.download_handle != null) {
-        logError("Skipping SFTP reset after {s}: transfer active", .{reason});
+        log.err("Skipping SFTP reset after {s}: transfer active", .{reason});
         return;
     }
-    logError("Resetting SFTP subsystem after {s}", .{reason});
+    log.err("Resetting SFTP subsystem after {s}", .{reason});
     if (session.sftp) |sftp| {
         if (shutdownSftp(session, sftp, reason)) {
             session.sftp = null;
@@ -553,36 +548,7 @@ fn resetSftpAfterFailure(session: *NativeSshSession, reason: []const u8) void {
 }
 
 fn sftpOpenDir(session: *NativeSshSession, sftp: *c.LIBSSH2_SFTP, path_z: [:0]u8) ?*c.LIBSSH2_SFTP_HANDLE {
-    const started_ms = nowMs();
-    var idle_since_ms = started_ms;
-    var eagain_count: u32 = 0;
-    while (true) {
-        const dir = c.libssh2_sftp_opendir(sftp, path_z.ptr);
-        if (dir != null) return dir;
-        const rc = c.libssh2_session_last_errno(session.session.?);
-        if (rc != c.LIBSSH2_ERROR_EAGAIN) {
-            setSftpError(session, sftp, "SFTP opendir failed", rc);
-            return null;
-        }
-
-        eagain_count +%= 1;
-        switch (awaitSftpProgress(session, &idle_since_ms)) {
-            .retry => {},
-            .no_socket, .stalled => {
-                const now = nowMs();
-                setError(
-                    session,
-                    "SFTP opendir timed out for {s} after {d}ms (idle {d}ms, EAGAIN={d})",
-                    .{ path_z, now - started_ms, now - idle_since_ms, eagain_count },
-                );
-                logError(
-                    "SFTP opendir timeout path={s} elapsed={}ms idle={}ms eagain={}",
-                    .{ path_z, now - started_ms, now - idle_since_ms, eagain_count },
-                );
-                return null;
-            },
-        }
-    }
+    return sftpOpenRetry(session, sftp, "SFTP opendir", path_z, .sftp_status, c.libssh2_sftp_opendir, .{ sftp, path_z.ptr });
 }
 
 fn connectSocket(session: *NativeSshSession, host: [:0]const u8, port: u16) !c_int {
@@ -731,13 +697,7 @@ fn applyMethodPrefs(session: *NativeSshSession, ssh_session: *c.LIBSSH2_SESSION,
 /// The UTF-8 form of `s`, owned by the caller. Null when `s` is null, on failure, or
 /// when it holds a NUL, which would cut the string short once it reaches C.
 fn jniDupString(env: *c.JNIEnv, s: c.jstring) ?[]u8 {
-    const bytes = jni_string.dupUtf8(env, allocator, s) orelse return null;
-    if (std.mem.indexOfScalar(u8, bytes, 0) != null) {
-        std.crypto.secureZero(u8, bytes);
-        allocator.free(bytes);
-        return null;
-    }
-    return bytes;
+    return jni_util.dupString(env, allocator, s);
 }
 
 /// Overwrites a buffer that held a secret, then frees it.
@@ -752,23 +712,11 @@ fn freeSecretZ(buf: [:0]u8) void {
 }
 
 fn dupSentinel(bytes: []const u8) ?[:0]u8 {
-    const out = allocator.allocSentinel(u8, bytes.len, 0) catch return null;
-    @memcpy(out[0..bytes.len], bytes);
-    return out;
+    return jni_util.dupSentinel(allocator, bytes);
 }
 
 fn jniNewStringOrNull(env: *c.JNIEnv, bytes: []const u8) c.jstring {
-    if (bytes.len == 0) return null;
-    return jni_string.newString(env, allocator, bytes);
-}
-
-fn jniNewByteArrayOrNull(env: *c.JNIEnv, bytes: []const u8) c.jbyteArray {
-    const array = env.*.*.NewByteArray.?(env, @intCast(bytes.len));
-    if (array == null) return null;
-    if (bytes.len > 0) {
-        env.*.*.SetByteArrayRegion.?(env, array, 0, @intCast(bytes.len), @ptrCast(bytes.ptr));
-    }
-    return array;
+    return jni_util.newStringOrNull(env, allocator, bytes);
 }
 
 fn hostkeyAlgorithmName(kind: c_int) []const u8 {
@@ -869,7 +817,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     _ = c.libssh2_init(0);
     const session = allocator.create(NativeSshSession) catch return 0;
     session.* = .{};
-    return handleFromSession(session);
+    return jni_util.toHandle(session);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeDestroySession(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) void {
@@ -946,12 +894,12 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
         const handshake_rc = c.libssh2_session_handshake(ssh_session, fd);
         if (handshake_rc == 0) break;
         if (handshake_rc != c.LIBSSH2_ERROR_EAGAIN) {
-            logError("SSH handshake failed rc={}", .{handshake_rc});
+            log.err("SSH handshake failed rc={}", .{handshake_rc});
             setLibssh2Error(session, "SSH handshake failed", handshake_rc);
             return c.JNI_FALSE;
         }
         if (!waitSocket(session, setup_wait_timeout_ms)) {
-            logError("SSH handshake timed out", .{});
+            log.err("SSH handshake timed out", .{});
             setError(session, "SSH handshake timed out", .{});
             return c.JNI_FALSE;
         }
@@ -1001,7 +949,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
         },
         .failed => return c.JNI_FALSE,
         .methods => |methods| {
-            logError("None auth rejected, server requires: {s}", .{methods});
+            log.err("None auth rejected, server requires: {s}", .{methods});
             setError(session, "None auth rejected, server requires: {s}", .{methods});
             return c.JNI_FALSE;
         },
@@ -1025,7 +973,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     _ = thiz;
     const session = sessionFromHandle(handle) orelse return null;
     if (session.hostkey_ptr == null or session.hostkey_len == 0) return null;
-    return jniNewByteArrayOrNull(env, session.hostkey_ptr.?[0..session.hostkey_len]);
+    return jni_util.newByteArray(env, session.hostkey_ptr.?[0..session.hostkey_len]);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeGetHostKeyAlgorithm(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jstring {
@@ -1091,7 +1039,7 @@ fn authenticatePassword(session: *NativeSshSession, ssh_session: *c.LIBSSH2_SESS
             return true;
         }
         if (rc != c.LIBSSH2_ERROR_EAGAIN) {
-            logError("Password auth failed rc={}", .{rc});
+            log.err("Password auth failed rc={}", .{rc});
             setLibssh2Error(session, "Password auth failed", rc);
             return false;
         }
@@ -1150,7 +1098,7 @@ fn authenticateKeyboardInteractive(session: *NativeSshSession, ssh_session: *c.L
             return true;
         }
         if (rc != c.LIBSSH2_ERROR_EAGAIN) {
-            logError("Keyboard-interactive auth failed rc={}", .{rc});
+            log.err("Keyboard-interactive auth failed rc={}", .{rc});
             if (ctx.unanswerable) {
                 setError(session, "Keyboard-interactive auth failed: the server asked for more than a password (rc={})", .{rc});
             } else {
@@ -1226,7 +1174,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
         }
         if (rc != c.LIBSSH2_ERROR_EAGAIN) {
             const last_errno = c.libssh2_session_last_errno(ssh_session);
-            logError("Public key memory auth failed rc={} last_errno={}", .{ rc, last_errno });
+            log.err("Public key memory auth failed rc={} last_errno={}", .{ rc, last_errno });
             // userauth_list() can leave an unrelated EAGAIN message behind. Show
             // libssh2's text only when it belongs to this attempt's return code.
             if (last_errno == rc) {
@@ -1559,7 +1507,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
             return null;
         }
     }
-    return jniNewByteArrayOrNull(env, output.items);
+    return jni_util.newByteArray(env, output.items);
 }
 
 /// Sends the PTY size: 1 once it is sent, 0 when the send buffer stays full and the
@@ -1604,7 +1552,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     _ = thiz;
     const session = sessionFromHandle(handle) orelse return null;
     const bytes = readChannel(session, @intCast(@max(max_bytes, 1))) orelse return null;
-    return jniNewByteArrayOrNull(env, bytes);
+    return jni_util.newByteArray(env, bytes);
 }
 
 /// Waits up to `timeout_ms` for output, or for `wake_fd` to be signalled; returns one of
@@ -1720,33 +1668,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     _ = env;
     _ = thiz;
     const session = sessionFromHandle(handle) orelse return;
-    const deadline_ms = nowMs() + teardown_wait_ms;
-    // Best-effort SFTP teardown: even if it stalls (e.g. the peer is gone), we
-    // must still free the channel, session, and socket below. libssh2_session_free
-    // releases any remaining SFTP state, so a stalled shutdown is not fatal here.
-    if (session.upload_handle) |upload_handle| {
-        _ = closeSftpHandle(session, upload_handle, "native close upload handle");
-        session.upload_handle = null;
-    }
-    if (session.download_handle) |download_handle| {
-        _ = closeSftpHandle(session, download_handle, "native close download handle");
-        session.download_handle = null;
-    }
-    if (session.sftp) |sftp| {
-        _ = shutdownSftp(session, sftp, "native close");
-        session.sftp = null;
-    }
-    if (session.channel) |channel| {
-        freeChannel(session, channel, deadline_ms);
-        session.channel = null;
-        session.output_paused = false;
-    }
-    if (session.session) |ssh_session| {
-        freeSession(session, ssh_session, deadline_ms);
-        session.session = null;
-    }
-    closeSocket(session.socket_fd);
-    session.socket_fd = -1;
+    closeSessionResources(session);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeSftpInit(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jboolean {
@@ -1834,7 +1756,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
                         "SFTP readdir timed out for {s} after {d}ms (idle {d}ms, EAGAIN={d}, entries={d})",
                         .{ path_z, now - started_ms, now - idle_since_ms, eagain_count, names.items.len },
                     );
-                    logError(
+                    log.err(
                         "SFTP readdir timeout path={s} elapsed={}ms idle={}ms eagain={} entries={}",
                         .{ path_z, now - started_ms, now - idle_since_ms, eagain_count, names.items.len },
                     );
@@ -1906,7 +1828,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
                     "SFTP realpath timed out for {s} after {d}ms (idle {d}ms, EAGAIN={d})",
                     .{ path_z, now - started_ms, now - idle_since_ms, eagain_count },
                 );
-                logError(
+                log.err(
                     "SFTP realpath timeout path={s} elapsed={}ms idle={}ms eagain={}",
                     .{ path_z, now - started_ms, now - idle_since_ms, eagain_count },
                 );
@@ -1947,7 +1869,7 @@ fn closeStaleUpload(session: *NativeSshSession) void {
     const stale = session.upload_handle orelse return;
     session.upload_handle = null;
     if (!closeSftpHandle(session, stale, "SFTP close of a stale upload")) {
-        logError("Couldn't close a stale SFTP upload", .{});
+        log.err("Couldn't close a stale SFTP upload", .{});
     }
 }
 
@@ -1989,7 +1911,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     if (session.download_handle) |stale| {
         session.download_handle = null;
         if (!closeSftpHandle(session, stale, "SFTP close of a stale download")) {
-            logError("Couldn't close a stale SFTP download", .{});
+            log.err("Couldn't close a stale SFTP download", .{});
         }
     }
     const file = sftpOpenFile(session, sftp, path_z, c.LIBSSH2_FXF_READ, 0) orelse return c.JNI_FALSE;
@@ -2042,7 +1964,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
             },
         }
     }
-    return jniNewByteArrayOrNull(env, buffer[0..filled]);
+    return jni_util.newByteArray(env, buffer[0..filled]);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeSftpCloseRead(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jboolean {
@@ -2227,7 +2149,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
                         "SFTP write timed out after {d}ms (idle {d}ms, EAGAIN={d})",
                         .{ now - started_ms, now - idle_since_ms, eagain_count },
                     );
-                    logError(
+                    log.err(
                         "SFTP write timeout elapsed={}ms idle={}ms eagain={}",
                         .{ now - started_ms, now - idle_since_ms, eagain_count },
                     );
@@ -2253,35 +2175,10 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     const session = sessionFromHandle(handle) orelse return c.JNI_FALSE;
     const sftp_handle = session.upload_handle orelse return c.JNI_FALSE;
     session.upload_handle = null;
-    const started_ms = nowMs();
-    var idle_since_ms = started_ms;
-    var eagain_count: u64 = 0;
-    while (true) {
-        const rc = c.libssh2_sftp_close_handle(sftp_handle);
-        if (rc == 0) return c.JNI_TRUE;
-        if (rc == c.LIBSSH2_ERROR_EAGAIN) {
-            eagain_count +%= 1;
-            switch (awaitSftpProgress(session, &idle_since_ms)) {
-                .retry => {},
-                .no_socket, .stalled => {
-                    const now = nowMs();
-                    setError(
-                        session,
-                        "SFTP close timed out after {d}ms (idle {d}ms, EAGAIN={d})",
-                        .{ now - started_ms, now - idle_since_ms, eagain_count },
-                    );
-                    logError(
-                        "SFTP close timeout elapsed={}ms idle={}ms eagain={}",
-                        .{ now - started_ms, now - idle_since_ms, eagain_count },
-                    );
-                    return c.JNI_FALSE;
-                },
-            }
-            continue;
-        }
-        setLibssh2Error(session, "SFTP close failed", @intCast(rc));
-        return c.JNI_FALSE;
-    }
+    const rc = sftpRetry(session, "SFTP close", c.libssh2_sftp_close_handle, .{sftp_handle});
+    if (rc == 0) return c.JNI_TRUE;
+    if (rc != c.LIBSSH2_ERROR_EAGAIN) setLibssh2Error(session, "SFTP close failed", @intCast(rc));
+    return c.JNI_FALSE;
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeSftpDeleteFile(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, path: c.jstring) callconv(.c) c.jboolean {
@@ -2290,36 +2187,14 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     const sftp = ensureSftp(session) orelse return c.JNI_FALSE;
     const path_bytes = jniDupString(env, path) orelse return c.JNI_FALSE;
     defer allocator.free(path_bytes);
-    const path_z = dupSentinel(path_bytes) orelse return c.JNI_FALSE;
-    defer allocator.free(path_z);
-    const started_ms = nowMs();
-    var idle_since_ms = started_ms;
-    var eagain_count: u64 = 0;
-    while (true) {
-        const rc = c.libssh2_sftp_unlink_ex(sftp, path_z.ptr, @intCast(path_z.len));
-        if (rc == 0) return c.JNI_TRUE;
-        if (rc == c.LIBSSH2_ERROR_EAGAIN) {
-            eagain_count +%= 1;
-            switch (awaitSftpProgress(session, &idle_since_ms)) {
-                .retry => continue,
-                .no_socket, .stalled => {
-                    const now = nowMs();
-                    setError(
-                        session,
-                        "SFTP delete file timed out after {d}ms (idle {d}ms, EAGAIN={d})",
-                        .{ now - started_ms, now - idle_since_ms, eagain_count },
-                    );
-                    logError(
-                        "SFTP delete file timeout elapsed={}ms idle={}ms eagain={}",
-                        .{ now - started_ms, now - idle_since_ms, eagain_count },
-                    );
-                    return c.JNI_FALSE;
-                },
-            }
-        }
-        setLibssh2Error(session, "SFTP delete file failed", @intCast(rc));
+    if (path_bytes.len > std.math.maxInt(c_uint)) {
+        setError(session, "SFTP delete file failed: path too long", .{});
         return c.JNI_FALSE;
     }
+    const rc = sftpRetry(session, "SFTP delete file", c.libssh2_sftp_unlink_ex, .{ sftp, path_bytes.ptr, @as(c_uint, @intCast(path_bytes.len)) });
+    if (rc == 0) return c.JNI_TRUE;
+    if (rc != c.LIBSSH2_ERROR_EAGAIN) setLibssh2Error(session, "SFTP delete file failed", @intCast(rc));
+    return c.JNI_FALSE;
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeSftpDeleteDirectory(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, path: c.jstring) callconv(.c) c.jboolean {
@@ -2328,36 +2203,14 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     const sftp = ensureSftp(session) orelse return c.JNI_FALSE;
     const path_bytes = jniDupString(env, path) orelse return c.JNI_FALSE;
     defer allocator.free(path_bytes);
-    const path_z = dupSentinel(path_bytes) orelse return c.JNI_FALSE;
-    defer allocator.free(path_z);
-    const started_ms = nowMs();
-    var idle_since_ms = started_ms;
-    var eagain_count: u64 = 0;
-    while (true) {
-        const rc = c.libssh2_sftp_rmdir_ex(sftp, path_z.ptr, @intCast(path_z.len));
-        if (rc == 0) return c.JNI_TRUE;
-        if (rc == c.LIBSSH2_ERROR_EAGAIN) {
-            eagain_count +%= 1;
-            switch (awaitSftpProgress(session, &idle_since_ms)) {
-                .retry => continue,
-                .no_socket, .stalled => {
-                    const now = nowMs();
-                    setError(
-                        session,
-                        "SFTP delete directory timed out after {d}ms (idle {d}ms, EAGAIN={d})",
-                        .{ now - started_ms, now - idle_since_ms, eagain_count },
-                    );
-                    logError(
-                        "SFTP delete directory timeout elapsed={}ms idle={}ms eagain={}",
-                        .{ now - started_ms, now - idle_since_ms, eagain_count },
-                    );
-                    return c.JNI_FALSE;
-                },
-            }
-        }
-        setLibssh2Error(session, "SFTP delete directory failed", @intCast(rc));
+    if (path_bytes.len > std.math.maxInt(c_uint)) {
+        setError(session, "SFTP delete directory failed: path too long", .{});
         return c.JNI_FALSE;
     }
+    const rc = sftpRetry(session, "SFTP delete directory", c.libssh2_sftp_rmdir_ex, .{ sftp, path_bytes.ptr, @as(c_uint, @intCast(path_bytes.len)) });
+    if (rc == 0) return c.JNI_TRUE;
+    if (rc != c.LIBSSH2_ERROR_EAGAIN) setLibssh2Error(session, "SFTP delete directory failed", @intCast(rc));
+    return c.JNI_FALSE;
 }
 
 /// Repeats an SFTP call while it returns EAGAIN. When the peer stops making progress it
@@ -2378,16 +2231,29 @@ fn sftpRetry(session: *NativeSshSession, what: []const u8, call: anytype, args: 
     }
 }
 
-fn sftpOpenFile(session: *NativeSshSession, sftp: *c.LIBSSH2_SFTP, path_z: [:0]u8, flags: c_ulong, mode: c_long) ?*c.LIBSSH2_SFTP_HANDLE {
+const SftpOpenErrorKind = enum { sftp_status, libssh2 };
+
+fn sftpOpenRetry(
+    session: *NativeSshSession,
+    sftp: *c.LIBSSH2_SFTP,
+    comptime op: []const u8,
+    path_z: [:0]const u8,
+    error_kind: SftpOpenErrorKind,
+    call: anytype,
+    args: anytype,
+) ?*c.LIBSSH2_SFTP_HANDLE {
     const started_ms = nowMs();
     var idle_since_ms = started_ms;
     var eagain_count: u64 = 0;
     while (true) {
-        const file = c.libssh2_sftp_open(sftp, path_z.ptr, flags, mode);
-        if (file != null) return file;
+        const file_handle = @call(.auto, call, args);
+        if (file_handle != null) return file_handle;
         const rc = c.libssh2_session_last_errno(session.session.?);
         if (rc != c.LIBSSH2_ERROR_EAGAIN) {
-            setLibssh2Error(session, "SFTP open failed", rc);
+            switch (error_kind) {
+                .sftp_status => setSftpError(session, sftp, op ++ " failed", rc),
+                .libssh2 => setLibssh2Error(session, op ++ " failed", rc),
+            }
             return null;
         }
         eagain_count +%= 1;
@@ -2397,17 +2263,21 @@ fn sftpOpenFile(session: *NativeSshSession, sftp: *c.LIBSSH2_SFTP, path_z: [:0]u
                 const now = nowMs();
                 setError(
                     session,
-                    "SFTP open timed out after {d}ms (idle {d}ms, EAGAIN={d})",
-                    .{ now - started_ms, now - idle_since_ms, eagain_count },
+                    op ++ " timed out for {s} after {d}ms (idle {d}ms, EAGAIN={d})",
+                    .{ path_z, now - started_ms, now - idle_since_ms, eagain_count },
                 );
-                logError(
-                    "SFTP open timeout elapsed={}ms idle={}ms eagain={}",
-                    .{ now - started_ms, now - idle_since_ms, eagain_count },
+                log.err(
+                    op ++ " timeout path={s} elapsed={}ms idle={}ms eagain={}",
+                    .{ path_z, now - started_ms, now - idle_since_ms, eagain_count },
                 );
                 return null;
             },
         }
     }
+}
+
+fn sftpOpenFile(session: *NativeSshSession, sftp: *c.LIBSSH2_SFTP, path_z: [:0]u8, flags: c_ulong, mode: c_long) ?*c.LIBSSH2_SFTP_HANDLE {
+    return sftpOpenRetry(session, sftp, "SFTP open", path_z, .libssh2, c.libssh2_sftp_open, .{ sftp, path_z.ptr, flags, mode });
 }
 
 // ---------------------------------------------------------------------------
@@ -2738,7 +2608,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     var public_openssh: []u8 = undefined;
 
     generateEd25519Key(comment_slice, passphrase_slice, &private_pem, &public_openssh) catch |err| {
-        logError("Ed25519 keygen failed: {}", .{err});
+        log.err("Ed25519 keygen failed: {}", .{err});
         return null;
     };
     defer freeSecret(private_pem);
@@ -2807,7 +2677,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     var algorithm: []u8 = undefined;
     var public_openssh: []u8 = undefined;
     derivePublicKeyOpenSsh(pem_owned, &algorithm, &public_openssh) catch |err| {
-        logError("Derive public key failed: {}", .{err});
+        log.err("Derive public key failed: {}", .{err});
         return null;
     };
     defer allocator.free(algorithm);

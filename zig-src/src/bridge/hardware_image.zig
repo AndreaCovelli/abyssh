@@ -4,8 +4,9 @@
 //! of the pixels and hwui uploads no third.
 const std = @import("std");
 const c = @import("c");
+const android_log = @import("android_log.zig");
 
-const log_tag = "AbyssKittyNative";
+const log = android_log.scoped("AbyssKittyNative");
 
 /// Copies straight-alpha RGBA `pixels` of `width` by `height` into a new hardware
 /// buffer, multiplying each color by alpha as Android's bitmaps expect, and returns it
@@ -24,7 +25,7 @@ pub fn newHardwareBuffer(env: *c.JNIEnv, pixels: []const u8, width: u32, height:
     var buffer: ?*c.AHardwareBuffer = null;
     const allocated = c.AHardwareBuffer_allocate(&desc, &buffer);
     if (allocated != 0 or buffer == null) {
-        logWarn("hardware buffer allocation failed size={}x{} status={}", .{ width, height, allocated });
+        log.warn("hardware buffer allocation failed size={}x{} status={}", .{ width, height, allocated });
         return null;
     }
     // The Java object takes its own reference, so this one is always released.
@@ -35,7 +36,7 @@ pub fn newHardwareBuffer(env: *c.JNIEnv, pixels: []const u8, width: u32, height:
     var address: ?*anyopaque = null;
     const locked = c.AHardwareBuffer_lock(buffer, c.AHARDWAREBUFFER_USAGE_CPU_WRITE_RARELY, -1, null, &address);
     if (locked != 0 or address == null) {
-        logWarn("hardware buffer lock failed size={}x{} status={}", .{ width, height, locked });
+        log.warn("hardware buffer lock failed size={}x{} status={}", .{ width, height, locked });
         return null;
     }
     const dst: [*]u8 = @ptrCast(address.?);
@@ -64,10 +65,4 @@ fn copyPremultiplied(dst: []u8, src: []const u8) void {
         }
         dst[i + 3] = src[i + 3];
     }
-}
-
-fn logWarn(comptime fmt: []const u8, args: anytype) void {
-    var buf: [256]u8 = undefined;
-    const line = std.fmt.bufPrintSentinel(&buf, fmt, args, 0) catch return;
-    _ = c.__android_log_write(c.ANDROID_LOG_WARN, log_tag, line.ptr);
 }

@@ -34,13 +34,6 @@ abstract class SshKeyDao(private val db: AppDatabase) {
         return id
     }
 
-    @Transaction
-    open suspend fun insertForImport(key: SshKey): Long {
-        val id = insertForImportSealed(key.copy(id = 0, privateKeyPem = ""))
-        updatePrivateKeySealed(id, db.secretBox.seal(key.privateKeyPem, SecretBox.privateKey(id)))
-        return id
-    }
-
     @Query("UPDATE ssh_keys SET name = :name WHERE id = :id")
     abstract suspend fun rename(id: Long, name: String)
 
@@ -67,8 +60,6 @@ abstract class SshKeyDao(private val db: AppDatabase) {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     protected abstract suspend fun insertSealed(key: SshKey): Long
-
-    @Insert protected abstract suspend fun insertForImportSealed(key: SshKey): Long
 
     @Query("UPDATE ssh_keys SET privateKeyPem = :sealed WHERE id = :id")
     protected abstract suspend fun updatePrivateKeySealed(id: Long, sealed: String)

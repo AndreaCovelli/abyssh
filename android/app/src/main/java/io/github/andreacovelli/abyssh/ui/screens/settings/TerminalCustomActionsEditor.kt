@@ -8,12 +8,9 @@ import androidx.compose.foundation.layout.Spacer
 import io.github.andreacovelli.abyssh.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,13 +32,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
@@ -53,9 +48,10 @@ import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssSheetHeader
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssCard
-import io.github.andreacovelli.abyssh.ui.components.AbyssSwitch
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
+import io.github.andreacovelli.abyssh.ui.components.SettingSwitchRow
+import io.github.andreacovelli.abyssh.ui.components.SwipeRevealRow
 import io.github.andreacovelli.abyssh.ui.terminal.BuiltinCommand
 import io.github.andreacovelli.abyssh.ui.terminal.CustomActionModifier
 import io.github.andreacovelli.abyssh.ui.terminal.ShortcutMenuLayout
@@ -68,7 +64,6 @@ import io.github.andreacovelli.abyssh.ui.terminal.modifierStateForCustomAction
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 private data class CustomKeyValueDraft(
     val id: Long,
@@ -364,7 +359,15 @@ private fun CustomActionFormCard(
                     color = colors.error,
                 )
             } else if (form.menuKey != null) {
-                ShowInMenuRow(form)
+                val showInMenuLabel = stringResource(R.string.custom_actions_show_in_menu)
+                SettingSwitchRow(
+                    title = showInMenuLabel,
+                    hint = stringResource(R.string.custom_actions_show_in_menu_hint),
+                    checked = form.showInMenu,
+                    onCheckedChange = { form.showInMenu = it },
+                    hintStyle = typography.labelSmall,
+                    switchContentDescription = showInMenuLabel,
+                )
             }
             ModifierPicker(form = form)
             AbyssTextField(
@@ -412,33 +415,6 @@ private fun CustomActionFormCard(
                 }
             }
         }
-    }
-}
-
-/** The switch that shows or hides the action's key in the ⚡ menu. */
-@Composable
-private fun ShowInMenuRow(form: CustomActionForm) {
-    val colors = AbyssColors.current
-    val typography = AbyssTypography.current
-    val label = stringResource(R.string.custom_actions_show_in_menu)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            AbyssText(label, style = typography.label)
-            AbyssText(
-                stringResource(R.string.custom_actions_show_in_menu_hint),
-                style = typography.labelSmall,
-                color = colors.textMuted,
-            )
-        }
-        AbyssSwitch(
-            checked = form.showInMenu,
-            onCheckedChange = { form.showInMenu = it },
-            modifier = Modifier.semantics { contentDescription = label },
-        )
     }
 }
 
@@ -503,51 +479,22 @@ private fun CustomActionSwipeRow(
 ) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val maxSwipePx = with(density) { 120.dp.toPx() }
-    val deleteThresholdPx = with(density) { 72.dp.toPx() }
-    val offsetX = remember(keyText, valueText) { Animatable(0f) }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(colors.error.copy(alpha = 0.78f))
-                .padding(end = 12.dp),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            AbyssText(stringResource(R.string.custom_actions_swipe_delete), style = typography.label, color = colors.background)
-        }
-
+    SwipeRevealRow(
+        swipeKey = keyText to valueText,
+        revealLabel = stringResource(R.string.custom_actions_swipe_delete),
+        revealColor = colors.error.copy(alpha = 0.78f),
+        onSwipe = onDelete,
+        modifier = Modifier.offset { IntOffset(0, dragOffsetPx.roundToInt()) },
+        minHeight = 56.dp,
+        foregroundModifier = Modifier
+            .semantics { customActions = accessibilityActions }
+            .background(if (dragging) colors.accent.copy(alpha = 0.12f) else colors.surface)
+            .clickable(onClick = onEdit)
+            .padding(horizontal = 12.dp),
+    ) {
         Row(
-            modifier = Modifier
-                .offset { IntOffset(offsetX.value.roundToInt(), dragOffsetPx.roundToInt()) }
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .semantics { customActions = accessibilityActions }
-                .background(if (dragging) colors.accent.copy(alpha = 0.12f) else colors.surface)
-                .padding(horizontal = 12.dp)
-                .clickable(onClick = onEdit)
-                .pointerInput(keyText, valueText) {
-                    detectHorizontalDragGestures(
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            val next = (offsetX.value + dragAmount).coerceIn(-maxSwipePx, 0f)
-                            scope.launch { offsetX.snapTo(next) }
-                        },
-                        onDragEnd = {
-                            if (offsetX.value <= -deleteThresholdPx) {
-                                onDelete()
-                            } else {
-                                scope.launch { offsetX.animateTo(0f, animationSpec = tween(140)) }
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch { offsetX.animateTo(0f, animationSpec = tween(140)) }
-                        },
-                    )
-                },
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {

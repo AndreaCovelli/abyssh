@@ -17,23 +17,16 @@ class TmuxWindowCompositorTest {
     private val sideBySide = TmuxLayout.parse("0000,7x2,0,0{3x2,0,0,1,3x2,4,0,2}")!!
     private val nested = TmuxLayout.parse("0000,7x5,0,0{3x5,0,0,1,3x5,4,0[3x2,4,0,2,3x2,4,3,3]}")!!
 
-    private fun pane(vararg lines: String, cursorX: Int = 0, cursorY: Int = 0): TerminalSnapshot {
-        val cols = lines.first().length
-        val cells = lines.joinToString("")
-        return TerminalSnapshot.fromCells(
-            cols = cols,
-            rows = lines.size,
+    private fun pane(vararg lines: String, cursorX: Int = 0, cursorY: Int = 0): TerminalSnapshot =
+        textSnapshot(
+            *lines,
+            cols = lines.first().length,
             cursorX = cursorX,
             cursorY = cursorY,
             cursorVisible = true,
             defaultBgArgb = BG,
             defaultFgArgb = FG,
-            codepoints = IntArray(cells.length) { cells[it].code },
-            fgArgb = IntArray(cells.length) { FG },
-            bgArgb = IntArray(cells.length) { BG },
-            flags = ByteArray(cells.length),
         )
-    }
 
     private fun TerminalSnapshot.line(row: Int): String =
         rowData[row].codepoints.joinToString("") { if (it == 0) " " else Character.toString(it) }

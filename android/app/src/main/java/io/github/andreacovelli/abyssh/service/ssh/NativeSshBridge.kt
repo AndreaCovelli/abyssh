@@ -1,21 +1,17 @@
 package io.github.andreacovelli.abyssh.service.ssh
 
+import io.github.andreacovelli.abyssh.service.NativeLibrary
+
 // One external fun per JNI export in zig-src/src/bridge.
 @Suppress("TooManyFunctions")
 class NativeSshBridge {
-    companion object {
-        private val loadError: Throwable? =
-            runCatching { System.loadLibrary("abyssh_jni") }.exceptionOrNull()
+    init {
+        NativeLibrary.ensureLoaded()
     }
 
-    fun isLoaded(): Boolean = loadError == null
+    fun isLoaded(): Boolean = NativeLibrary.isLoaded()
 
-    fun nativeStatus(): String = if (loadError == null) {
-            "loaded"
-        } else {
-            val message = loadError.message?.takeIf { it.isNotBlank() } ?: "unknown"
-            "not loaded (${loadError::class.simpleName}: $message)"
-        }
+    fun nativeStatus(): String = NativeLibrary.status()
 
     external fun nativeCreateSession(): Long
 

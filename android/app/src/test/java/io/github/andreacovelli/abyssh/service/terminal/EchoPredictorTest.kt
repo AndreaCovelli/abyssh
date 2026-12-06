@@ -17,25 +17,16 @@ class EchoPredictorTest {
         cursorY: Int = 0,
         scrollY: Int = 0,
         alternateScreen: Boolean = false,
-    ): TerminalSnapshot {
-        val rows = lines.size
-        val codepoints = IntArray(COLS * rows) { ' '.code }
-        lines.forEachIndexed { row, line -> line.forEachIndexed { col, char -> codepoints[row * COLS + col] = char.code } }
-        return TerminalSnapshot.fromCells(
-            cols = COLS,
-            rows = rows,
-            cursorX = cursorX,
-            cursorY = cursorY,
-            cursorVisible = true,
-            defaultBgArgb = BG,
-            defaultFgArgb = FG,
-            codepoints = codepoints,
-            fgArgb = IntArray(COLS * rows) { FG },
-            bgArgb = IntArray(COLS * rows) { BG },
-            flags = ByteArray(COLS * rows),
-            viewportScrollY = scrollY,
-        ).copy(alternateScreen = alternateScreen)
-    }
+    ): TerminalSnapshot = textSnapshot(
+        *lines,
+        cols = COLS,
+        cursorX = cursorX,
+        cursorY = cursorY,
+        cursorVisible = true,
+        defaultBgArgb = BG,
+        defaultFgArgb = FG,
+        viewportScrollY = scrollY,
+    ).copy(alternateScreen = alternateScreen)
 
     private fun type(text: String, screen: TerminalSnapshot, atMs: Long = 0L) =
         predictor.onInput(text.toByteArray(Charsets.UTF_8), screen, atMs)

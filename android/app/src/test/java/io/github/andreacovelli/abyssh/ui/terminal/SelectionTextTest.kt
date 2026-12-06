@@ -1,25 +1,12 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
-import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
+import io.github.andreacovelli.abyssh.service.terminal.textSnapshot
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SelectionTextTest {
-    private val snapshot = TerminalSnapshot.fromCells(
-        cols = 3,
-        rows = 2,
-        cursorX = 0,
-        cursorY = 0,
-        cursorVisible = false,
-        defaultBgArgb = 0,
-        defaultFgArgb = 0,
-        codepoints = "abcdef".map { it.code }.toIntArray(),
-        fgArgb = IntArray(6),
-        bgArgb = IntArray(6),
-        flags = ByteArray(6),
-        viewportScrollY = 4,
-    )
+    private val snapshot = textSnapshot("abc", "def", viewportScrollY = 4)
 
     @Test
     fun readsScreenCellsOffsetByTheViewportScroll() = runBlocking {

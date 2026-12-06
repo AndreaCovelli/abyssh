@@ -3,6 +3,7 @@ package io.github.andreacovelli.abyssh.ui.terminal
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
+import io.github.andreacovelli.abyssh.service.terminal.testSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -81,18 +82,11 @@ class TerminalDecorationsTest {
         (0 until bitmap.height).filter { y -> (0 until bitmap.width).any { x -> bitmap.getPixel(x, y) != 0 } }
 
     private fun row(decoration: Int, underlineArgb: Int, cols: Int) = TerminalFrame(
-        snapshot = TerminalSnapshot.fromCells(
+        snapshot = testSnapshot(
             cols = cols,
-            rows = 1,
-            cursorX = 0,
-            cursorY = 0,
-            cursorVisible = false,
-            defaultBgArgb = 0,
             defaultFgArgb = fg,
             codepoints = IntArray(cols) { 'a'.code },
-            fgArgb = IntArray(cols) { fg },
             bgArgb = IntArray(cols),
-            flags = ByteArray(cols),
             decorations = ByteArray(cols) { decoration.toByte() },
             underlineArgb = IntArray(cols) { underlineArgb },
         ),

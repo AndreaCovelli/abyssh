@@ -8,6 +8,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.size
 import io.github.andreacovelli.abyssh.ui.components.AbyssSectionHeader
 import io.github.andreacovelli.abyssh.ui.components.AbyssExpandIcon
+import io.github.andreacovelli.abyssh.ui.components.SettingSwitchRow
 import io.github.andreacovelli.abyssh.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedVisibility

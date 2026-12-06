@@ -7,11 +7,7 @@ import io.github.andreacovelli.abyssh.service.ssh.HostKeyPolicy
 import io.github.andreacovelli.abyssh.service.ssh.NativeSshService
 import io.github.andreacovelli.abyssh.service.ssh.RemoteTerm
 import io.github.andreacovelli.abyssh.service.ssh.SshLogin
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.yield
 
-private const val READ_CHUNK_BYTES = 65536
 private const val DETACH_WAIT_READS = 10
 private const val DETACH_WAIT_MS = 20L
 
@@ -84,25 +80,10 @@ internal class TmuxControlLink(
      * everything that arrives, before it is parsed.
      */
     suspend fun read(awaitRoom: suspend () -> Unit = {}, onOutput: () -> Unit = {}, onEvent: (TmuxControlEvent) -> Unit) {
-        pacer.onActivity()
-        while (currentCoroutineContext().isActive) {
-            awaitRoom()
-            val chunk = ssh.read(READ_CHUNK_BYTES) ?: return
-            when {
-                chunk.isNotEmpty() -> {
-                    pacer.onActivity()
-                    onOutput()
-                    parser.feed(chunk) { event ->
-                        if (event is TmuxControlEvent.Reply) replies.removeFirstOrNull()?.invoke(event) else onEvent(event)
-                    }
-                    yield()
-                }
-                ssh.isChannelEof() -> return
-                // The read may have taken in the window adjust that lets queued commands
-                // out; once the channel is full again, the wait returns when it frees up.
-                ssh.hasPendingWrites && ssh.flushPendingWrites() -> pacer.onActivity()
-                // Block until output or other work for the thread, or poll when that can't wait.
-                !outputWaiter.awaitOutput { wakeFd -> ssh.waitReadable(wakeFd, MAX_OUTPUT_WAIT_MS) } -> pacer.idle()
+        readSshChannel(ssh, pacer, outputWaiter, awaitRoom = awaitRoom) { chunk ->
+            onOutput()
+            parser.feed(chunk) { event ->
+                if (event is TmuxControlEvent.Reply) replies.removeFirstOrNull()?.invoke(event) else onEvent(event)
             }
         }
     }

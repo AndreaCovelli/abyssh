@@ -2,7 +2,7 @@
 //! scaling them down when they don't.
 const std = @import("std");
 const zigimg = @import("zigimg");
-const c = @import("c");
+const android_log = @import("android_log.zig");
 const image_downscale = @import("image_downscale.zig");
 
 comptime {
@@ -14,23 +14,9 @@ comptime {
 }
 
 const c_allocator = std.heap.c_allocator;
-const LOG_TAG = "AbyssKittyNative";
-
-fn logLine(prio: c_int, message: []const u8) void {
-    _ = c.__android_log_print(prio, LOG_TAG, "%.*s", @as(c_int, @intCast(message.len)), message.ptr);
-}
-
-fn logInfo(comptime fmt: []const u8, args: anytype) void {
-    var buf: [256]u8 = undefined;
-    const line = std.fmt.bufPrint(&buf, fmt, args) catch return;
-    logLine(c.ANDROID_LOG_INFO, line);
-}
-
-fn logWarn(comptime fmt: []const u8, args: anytype) void {
-    var buf: [256]u8 = undefined;
-    const line = std.fmt.bufPrint(&buf, fmt, args) catch return;
-    logLine(c.ANDROID_LOG_WARN, line);
-}
+const log = android_log.scoped("AbyssKittyNative");
+const logInfo = log.info;
+const logWarn = log.warn;
 
 /// Decodes a PNG buffer into RGBA pixels, with at most `max_pixels` pixels and at most
 /// `max_side` on either side, which is held to Ghostty's limit. A larger PNG is scaled

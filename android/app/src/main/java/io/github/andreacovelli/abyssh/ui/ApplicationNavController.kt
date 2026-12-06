@@ -1,8 +1,6 @@
 package io.github.andreacovelli.abyssh.ui
 
 import android.app.Application
-import android.content.Context
-import android.content.res.Resources
 import android.net.Uri
 import io.github.andreacovelli.abyssh.R
 import androidx.compose.runtime.Composable
@@ -39,6 +37,7 @@ import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalScreen
 import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalViewModel
 import io.github.andreacovelli.abyssh.ui.security.AppLockGate
 import io.github.andreacovelli.abyssh.ui.security.AppLockState
+import io.github.andreacovelli.abyssh.ui.security.verifySessionAccessThen
 import io.github.andreacovelli.abyssh.ui.security.verifyThen
 
 @Composable
@@ -63,20 +62,6 @@ fun ApplicationNavController() {
     }
 }
 
-/** Runs [onVerified], after device verification when [required]. */
-private fun verifyHostThen(context: Context, resources: Resources, required: Boolean, onVerified: () -> Unit) {
-    if (!required) {
-        onVerified()
-        return
-    }
-    verifyThen(
-        context = context,
-        title = resources.getString(R.string.terminal_verify_title),
-        subtitle = resources.getString(R.string.terminal_verify_subtitle),
-        onVerified = onVerified,
-    )
-}
-
 @Composable
 private fun ServersRoute(navController: NavHostController, application: Application) {
     val context = LocalContext.current
@@ -96,16 +81,13 @@ private fun ServersRoute(navController: NavHostController, application: Applicat
         onAddServer = { navController.navigate("servers/add") { launchSingleTop = true } },
         onOpenLocalShell = localShell@{
             if (!localShellEnabled) return@localShell
-            val open = { navController.navigate("terminal/local") }
-            if (!requireAuthOnConnect) {
-                open()
-            } else {
-                verifyThen(
-                    context = context,
-                    title = resources.getString(R.string.nav_verify_local_shell_title),
-                    subtitle = resources.getString(R.string.nav_verify_local_shell_subtitle),
-                    onVerified = open,
-                )
+            verifySessionAccessThen(
+                context = context,
+                resources = resources,
+                required = requireAuthOnConnect,
+                localShell = true,
+            ) {
+                navController.navigate("terminal/local")
             }
         },
         onEditServer = { id -> navController.navigate("servers/edit/$id") { launchSingleTop = true } },
@@ -115,11 +97,21 @@ private fun ServersRoute(navController: NavHostController, application: Applicat
                 vm.prepareConnect(host.id)
                 navController.navigate("terminal/${host.id}")
             }
-            verifyHostThen(context, resources, requireAuthOnConnect || host.requireAuthOnConnect, connect)
+            verifySessionAccessThen(
+                context = context,
+                resources = resources,
+                required = requireAuthOnConnect || host.requireAuthOnConnect,
+                onVerified = connect,
+            )
         },
         onNewSession = { host ->
-            val open = { navController.navigate("terminal/${host.id}?newSession=true") }
-            verifyHostThen(context, resources, requireAuthOnConnect || host.requireAuthOnConnect, open)
+            verifySessionAccessThen(
+                context = context,
+                resources = resources,
+                required = requireAuthOnConnect || host.requireAuthOnConnect,
+            ) {
+                navController.navigate("terminal/${host.id}?newSession=true")
+            }
         },
         onOpenSettings = { navController.navigate("settings") },
         onQuickConnect = { target ->
@@ -204,7 +196,11 @@ private fun NavGraphBuilder.serverEditorRoutes(navController: NavHostController,
                 // Back stays with the list, whether or not verification lets the session open.
                 if (backStackEntry.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                     navController.popBackStack()
-                    verifyHostThen(context, resources, requireAuthOnConnect.value || host.requireAuthOnConnect) {
+                    verifySessionAccessThen(
+                        context = context,
+                        resources = resources,
+                        required = requireAuthOnConnect.value || host.requireAuthOnConnect,
+                    ) {
                         navController.navigate("terminal/${host.id}")
                     }
                 }

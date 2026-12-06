@@ -169,7 +169,7 @@ class SealedDaoTest {
         assertEquals(emptyList<String>(), dao.unreadableNames())
 
         val keyDao = db.sshKeyDao()
-        val keyId = keyDao.insertForImport(SshKey(name = "k", privateKeyPem = "pem", publicKeyOpenSsh = "", createdAtEpochMs = 0))
+        val keyId = keyDao.insert(SshKey(name = "k", privateKeyPem = "pem", publicKeyOpenSsh = "", createdAtEpochMs = 0))
         assertEquals("pem", keyDao.getById(keyId)!!.privateKeyPem)
         assertEquals(emptyList<String>(), keyDao.unreadableNames())
     }

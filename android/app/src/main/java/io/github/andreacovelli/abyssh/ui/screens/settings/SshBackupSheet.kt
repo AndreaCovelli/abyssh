@@ -28,13 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import android.content.ClipData
 import android.content.Context
 import androidx.compose.ui.graphics.Color
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
-import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.unit.dp
@@ -48,6 +43,7 @@ import io.github.andreacovelli.abyssh.data.backup.KeyImportAction
 import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.ui.components.AbyssBottomSheet
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
+import io.github.andreacovelli.abyssh.ui.components.copyToClipboard
 import io.github.andreacovelli.abyssh.ui.components.AbyssSheetHeader
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssCard
@@ -417,8 +413,7 @@ private fun KeyDetailsContent(
 ) {
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     AbyssCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -437,11 +432,7 @@ private fun KeyDetailsContent(
             AbyssText(stringResource(R.string.action_back), style = typography.label, color = colors.textMuted)
         }
         AbyssButton(
-            onClick = {
-                scope.launch {
-                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("public key", key.publicKeyOpenSsh)))
-                }
-            },
+            onClick = { copyToClipboard(context, "SSH Public Key", key.publicKeyOpenSsh, R.string.public_key_copied) },
             variant = AbyssButtonVariant.Outlined,
             modifier = Modifier.weight(1f),
         ) {

@@ -63,6 +63,7 @@ import io.github.andreacovelli.abyssh.ui.components.AbyssSegmentedControl
 import io.github.andreacovelli.abyssh.ui.components.AbyssSwitch
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
+import io.github.andreacovelli.abyssh.ui.components.SettingSwitchRow
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 
@@ -683,44 +684,22 @@ private fun MultiplexerSection(
         },
     )
     if (selected != null && selected.runtimeSupported) {
-        PersistenceSwitchRow(
+        SettingSwitchRow(
             title = stringResource(R.string.server_choose_session),
-            description = stringResource(R.string.server_choose_session_description),
+            hint = stringResource(R.string.server_choose_session_description),
             checked = chooseSessionOnConnect,
             onCheckedChange = onChooseSessionOnConnectChange,
+            hintColor = AbyssColors.current.textSecondary,
         )
     }
     if (selected == MultiplexerType.Tmux) {
-        PersistenceSwitchRow(
+        SettingSwitchRow(
             title = stringResource(R.string.server_tmux_control_mode),
-            description = stringResource(R.string.server_tmux_control_mode_description),
+            hint = stringResource(R.string.server_tmux_control_mode_description),
             checked = tmuxControlMode,
             onCheckedChange = onTmuxControlModeChange,
+            hintColor = AbyssColors.current.textSecondary,
         )
-    }
-}
-
-@Composable
-private fun PersistenceSwitchRow(
-    title: String,
-    description: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            AbyssText(title, style = AbyssTypography.current.label)
-            AbyssText(
-                description,
-                style = AbyssTypography.current.bodySmall,
-                color = AbyssColors.current.textSecondary,
-            )
-        }
-        AbyssSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

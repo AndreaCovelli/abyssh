@@ -1,6 +1,6 @@
 package io.github.andreacovelli.abyssh.data.repository
 
-import io.github.andreacovelli.abyssh.data.backup.uniqueName
+import io.github.andreacovelli.abyssh.data.uniqueName
 import io.github.andreacovelli.abyssh.model.AuthMethod
 import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.needsSetup

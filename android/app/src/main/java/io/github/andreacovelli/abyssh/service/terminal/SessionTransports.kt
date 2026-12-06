@@ -13,7 +13,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 
-private const val READ_CHUNK_BYTES = 65536
+internal const val READ_CHUNK_BYTES = 65536
 
 // Idle thresholds and the poll delay for each tier.
 private const val ACTIVE_WINDOW_MS = 50L
@@ -140,29 +140,8 @@ internal class SessionTransports(
     }
 
     /** Feeds SSH output to [onChunk]; returns true when the remote shell ended on its own (exit, Ctrl+D). */
-    suspend fun readSsh(onChunk: (ByteArray) -> Unit): Boolean {
-        pacer.onActivity()
-        while (currentCoroutineContext().isActive) {
-            val chunk = ssh.read(READ_CHUNK_BYTES) ?: break
-            when {
-                chunk.isNotEmpty() -> {
-                    pacer.onActivity()
-                    onChunk(chunk)
-                    // Output can arrive faster than it is read, so give queued input,
-                    // resizes, and disconnects a turn on the session thread.
-                    yield()
-                }
-                // The native read reports a closed channel the same way as "no data
-                // yet", so check EOF here; otherwise a finished shell is polled forever.
-                ssh.isChannelEof() -> return true
-                // The read may have taken in the window adjust that lets queued input
-                // out; once the channel is full again, the wait returns when it frees up.
-                ssh.hasPendingWrites && ssh.flushPendingWrites() -> pacer.onActivity()
-                else -> awaitOutput { wakeFd -> ssh.waitReadable(wakeFd, MAX_OUTPUT_WAIT_MS) }
-            }
-        }
-        return false
-    }
+    suspend fun readSsh(onChunk: (ByteArray) -> Unit): Boolean =
+        readSshChannel(ssh, pacer, outputWaiter, onChunk = onChunk)
 
     /** Feeds the local shell's output to [onChunk] until the shell ends or the loop is cancelled. */
     suspend fun readLocalShell(onChunk: (ByteArray) -> Unit) {
@@ -205,4 +184,36 @@ internal class SessionTransports(
         outputPause.onShellOpened()
         return size
     }
+}
+
+/** Reads SSH channel output through [onChunk] until EOF, disconnect, or cancellation. */
+internal suspend fun readSshChannel(
+    ssh: NativeSshService,
+    pacer: ReadPacer,
+    outputWaiter: OutputWaiter,
+    awaitRoom: suspend () -> Unit = {},
+    onChunk: (ByteArray) -> Unit,
+): Boolean {
+    pacer.onActivity()
+    while (currentCoroutineContext().isActive) {
+        awaitRoom()
+        val chunk = ssh.read(READ_CHUNK_BYTES) ?: return false
+        when {
+            chunk.isNotEmpty() -> {
+                pacer.onActivity()
+                onChunk(chunk)
+                // Output can arrive faster than it is read, so give queued input,
+                // resizes, and disconnects a turn on the session thread.
+                yield()
+            }
+            // The native read reports a closed channel the same way as "no data
+            // yet", so check EOF here; otherwise a finished shell is polled forever.
+            ssh.isChannelEof() -> return true
+            // The read may have taken in the window adjust that lets queued input
+            // out; once the channel is full again, the wait returns when it frees up.
+            ssh.hasPendingWrites && ssh.flushPendingWrites() -> pacer.onActivity()
+            !outputWaiter.awaitOutput { wakeFd -> ssh.waitReadable(wakeFd, MAX_OUTPUT_WAIT_MS) } -> pacer.idle()
+        }
+    }
+    return false
 }

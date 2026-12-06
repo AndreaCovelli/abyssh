@@ -1,6 +1,8 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
+import io.github.andreacovelli.abyssh.service.terminal.testSnapshot
+import io.github.andreacovelli.abyssh.service.terminal.textSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -122,15 +124,10 @@ class TerminalFrameTest {
         colors: TerminalCanvasColors = this.colors,
         blinkTextHidden: Boolean = false,
     ) = TerminalFrame(
-        snapshot = TerminalSnapshot.fromCells(
-            cols = text.length,
-            rows = 1,
-            cursorX = 0,
-            cursorY = 0,
-            cursorVisible = false,
+        snapshot = textSnapshot(
+            text,
             defaultBgArgb = bg,
             defaultFgArgb = fg,
-            codepoints = IntArray(text.length) { text[it].code },
             fgArgb = fgs,
             bgArgb = bgs,
             flags = flags,
@@ -168,18 +165,13 @@ class TerminalFrameTest {
     @Test
     fun `a row's selected columns are the selection inside it`() {
         val frame = TerminalFrame(
-            snapshot = TerminalSnapshot.fromCells(
+            snapshot = testSnapshot(
                 cols = 4,
                 rows = 3,
-                cursorX = 0,
-                cursorY = 0,
-                cursorVisible = false,
                 defaultBgArgb = bg,
                 defaultFgArgb = fg,
-                codepoints = IntArray(12),
                 fgArgb = IntArray(12),
                 bgArgb = IntArray(12),
-                flags = ByteArray(12),
             ),
             cell = cell,
             colors = colors,
@@ -196,18 +188,13 @@ class TerminalFrameTest {
     @Test
     fun `a rectangle selects the same columns in every row it spans`() {
         val frame = TerminalFrame(
-            snapshot = TerminalSnapshot.fromCells(
+            snapshot = testSnapshot(
                 cols = 4,
                 rows = 3,
-                cursorX = 0,
-                cursorY = 0,
-                cursorVisible = false,
                 defaultBgArgb = bg,
                 defaultFgArgb = fg,
-                codepoints = IntArray(12),
                 fgArgb = IntArray(12),
                 bgArgb = IntArray(12),
-                flags = ByteArray(12),
             ),
             cell = cell,
             colors = colors,

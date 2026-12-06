@@ -2,6 +2,7 @@ package io.github.andreacovelli.abyssh.data.repository
 
 import android.database.sqlite.SQLiteConstraintException
 import io.github.andreacovelli.abyssh.data.db.SshKeyDao
+import io.github.andreacovelli.abyssh.data.uniqueName
 import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.service.ssh.Ed25519KeyGenerator
 import io.github.andreacovelli.abyssh.service.ssh.SshKeyImporter
@@ -26,7 +27,7 @@ class SshKeyRepository(
 
     suspend fun generate(nameHint: String, passphrase: String = ""): KeyGenerationResult {
         val base = nameHint.trim().ifBlank { "android-ed25519" }
-        var name = uniquify(base, dao.getAll().mapTo(HashSet()) { it.name })
+        var name = uniqueName(base, dao.getAll().mapTo(HashSet()) { it.name })
         while (true) {
             val key =
                 try {
@@ -37,7 +38,7 @@ class SshKeyRepository(
             try {
                 return KeyGenerationResult.Success(key.copy(id = dao.insert(key)))
             } catch (_: SQLiteConstraintException) {
-                name = uniquify(base, dao.getAll().mapTo(HashSet()) { it.name })
+                name = uniqueName(base, dao.getAll().mapTo(HashSet()) { it.name })
             }
         }
     }
@@ -49,7 +50,7 @@ class SshKeyRepository(
 
         val derived = withContext(Dispatchers.Default) { keyImporter.derivePublicKey(pem) }
         val base = nameHint.trim().ifBlank { "imported-key" }
-        var name = uniquify(base, dao.getAll().mapTo(HashSet()) { it.name })
+        var name = uniqueName(base, dao.getAll().mapTo(HashSet()) { it.name })
         while (true) {
             val key =
                 SshKey(
@@ -65,7 +66,7 @@ class SshKeyRepository(
                     publicKeyDerived = derived != null,
                 )
             } catch (_: SQLiteConstraintException) {
-                name = uniquify(base, dao.getAll().mapTo(HashSet()) { it.name })
+                name = uniqueName(base, dao.getAll().mapTo(HashSet()) { it.name })
             }
         }
     }
@@ -90,17 +91,6 @@ class SshKeyRepository(
             keytype.startsWith("ecdsa-") -> "ECDSA"
             else -> keytype
         }
-
-    private fun uniquify(base: String, existingNames: Set<String>): String {
-        if (base !in existingNames) return base
-        var index = 2
-        var candidate = "$base-$index"
-        while (candidate in existingNames) {
-            index += 1
-            candidate = "$base-$index"
-        }
-        return candidate
-    }
 }
 
 enum class RenameResult {

@@ -3,10 +3,10 @@ package io.github.andreacovelli.abyssh.ui.screens.serverlist
 import io.github.andreacovelli.abyssh.ui.components.rememberLocalNetworkPermissionGate
 
 import io.github.andreacovelli.abyssh.ui.components.AbyssStatusDot
+import io.github.andreacovelli.abyssh.ui.components.SwipeRevealRow
 import io.github.andreacovelli.abyssh.ui.components.rememberNotificationPermissionGate
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CardDefaults
-import androidx.compose.ui.draw.clip
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.ui.res.painterResource
@@ -15,12 +15,9 @@ import io.github.andreacovelli.abyssh.ui.components.onSecondaryClick
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import android.widget.Toast
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,7 +29,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -48,20 +44,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.QuickConnectTarget
 import io.github.andreacovelli.abyssh.model.needsSetup
@@ -520,7 +510,17 @@ private fun HostCard(
                 onDelete = actions.onDelete,
             )
         }
-        SwipeToDisconnect(swipeKey = host.id, enabled = isConnected, onDisconnect = actions.onDisconnect) {
+        SwipeRevealRow(
+            swipeKey = host.id,
+            revealLabel = stringResource(R.string.server_list_swipe_disconnect),
+            revealColor = AbyssColors.current.warning.copy(alpha = 0.82f),
+            onSwipe = actions.onDisconnect,
+            enabled = isConnected,
+            revealShape = CardDefaults.outlinedShape,
+            maxSwipe = 132.dp,
+            resetOnTrigger = true,
+            minHeight = 114.dp,
+        ) {
             HostCardContent(
                 host = host,
                 isConnected = isConnected,
@@ -582,69 +582,6 @@ private fun HostSelectionActions(
         }
         AbyssButton(onClick = onDelete, variant = AbyssButtonVariant.Outlined, contentPadding = padding) {
             AbyssText(stringResource(R.string.action_delete), style = typography.label, color = colors.error)
-        }
-    }
-}
-
-/** Lets [content] slide left over a disconnect hint; a long enough swipe calls [onDisconnect]. */
-@Composable
-private fun SwipeToDisconnect(
-    swipeKey: Any,
-    enabled: Boolean,
-    onDisconnect: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    val colors = AbyssColors.current
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-    val maxSwipePx = with(density) { 132.dp.toPx() }
-    val disconnectThresholdPx = with(density) { 72.dp.toPx() }
-    val swipeOffsetX = remember(swipeKey) { Animatable(0f) }
-
-    LaunchedEffect(enabled) {
-        if (!enabled) swipeOffsetX.snapTo(0f)
-    }
-
-    Box(modifier = Modifier.fillMaxWidth()) {
-        if (enabled) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .clip(CardDefaults.outlinedShape)
-                    .background(colors.warning.copy(alpha = 0.82f))
-                    .padding(end = 14.dp),
-            ) {
-                AbyssText(
-                    stringResource(R.string.server_list_swipe_disconnect),
-                    style = AbyssTypography.current.label,
-                    color = colors.background,
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
-            }
-        }
-        Box(
-            modifier = Modifier
-                .offset { IntOffset(swipeOffsetX.value.roundToInt(), 0) }
-                .fillMaxWidth()
-                .heightIn(min = 114.dp)
-                .pointerInput(swipeKey, enabled) {
-                    if (!enabled) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            val next = (swipeOffsetX.value + dragAmount).coerceIn(-maxSwipePx, 0f)
-                            scope.launch { swipeOffsetX.snapTo(next) }
-                        },
-                        onDragEnd = {
-                            if (swipeOffsetX.value <= -disconnectThresholdPx) onDisconnect()
-                            scope.launch { swipeOffsetX.animateTo(0f, animationSpec = tween(140)) }
-                        },
-                    )
-                },
-            // The card fills the row's minimum height and grows past it with large text.
-            propagateMinConstraints = true,
-        ) {
-            content()
         }
     }
 }

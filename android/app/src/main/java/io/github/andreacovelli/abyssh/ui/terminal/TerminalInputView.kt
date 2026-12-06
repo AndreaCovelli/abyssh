@@ -1,12 +1,9 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
 import androidx.core.view.WindowInsetsCompat
-
 import androidx.core.view.WindowCompat
-
-import android.content.ContextWrapper
-
 import android.app.Activity
+import io.github.andreacovelli.abyssh.ui.components.findActivity
 
 import android.content.Context
 import android.graphics.Rect
@@ -159,7 +156,7 @@ class TerminalInputView(context: Context) : EditText(context) {
             if (field == value) return
             field = value
             if (!value) {
-                context.findActivity()?.window?.let { window ->
+                context.findActivity<Activity>()?.window?.let { window ->
                     WindowCompat.getInsetsController(window, this).hide(WindowInsetsCompat.Type.ime())
                 }
             }
@@ -462,7 +459,7 @@ class TerminalInputView(context: Context) : EditText(context) {
             if (!usesOnScreenKeyboard) return@post
             // No restartInput here either, so tapping the terminal keeps the input mode.
             // The insets controller replaces showSoftInput(SHOW_IMPLICIT), deprecated in API 37.
-            val window = context.findActivity()?.window
+            val window = context.findActivity<Activity>()?.window
             if (window != null) {
                 WindowCompat.getInsetsController(window, this).show(WindowInsetsCompat.Type.ime())
             } else {
@@ -881,13 +878,4 @@ class TerminalInputView(context: Context) : EditText(context) {
             return super.sendKeyEvent(event)
         }
     }
-}
-
-private fun Context.findActivity(): Activity? {
-    var current: Context? = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return null
 }

@@ -1,5 +1,6 @@
 package io.github.andreacovelli.abyssh.data.backup
 
+import io.github.andreacovelli.abyssh.data.uniqueName
 import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.model.Transport
@@ -115,18 +116,6 @@ object AbysshBackupImportPlanner {
 
     private fun HostProfile.withoutOrganization(): HostProfile =
         copy(groupName = "", favorite = false, lastConnectedAtEpochMs = 0L)
-}
-
-/** [baseName], with a number added if needed to keep it out of [usedNames], which it joins. */
-internal fun uniqueName(baseName: String, usedNames: MutableSet<String>): String {
-    val trimmed = baseName.trim().ifBlank { "imported" }
-    if (usedNames.add(trimmed)) return trimmed
-    var index = 2
-    while (true) {
-        val candidate = "$trimmed-$index"
-        if (usedNames.add(candidate)) return candidate
-        index += 1
-    }
 }
 
 data class BackupImportPlan(

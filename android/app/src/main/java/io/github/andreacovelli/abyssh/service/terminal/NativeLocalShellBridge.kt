@@ -1,19 +1,15 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
+import io.github.andreacovelli.abyssh.service.NativeLibrary
+
 class NativeLocalShellBridge {
-    companion object {
-        private val loadError: Throwable? =
-            runCatching { System.loadLibrary("abyssh_jni") }.exceptionOrNull()
+    init {
+        NativeLibrary.ensureLoaded()
     }
 
-    fun isLoaded(): Boolean = loadError == null
+    fun isLoaded(): Boolean = NativeLibrary.isLoaded()
 
-    fun nativeStatus(): String = if (loadError == null) {
-            "loaded"
-        } else {
-            val message = loadError.message?.takeIf { it.isNotBlank() } ?: "unknown"
-            "not loaded (${loadError::class.simpleName}: $message)"
-        }
+    fun nativeStatus(): String = NativeLibrary.status()
 
     external fun nativeCreateSession(): Long
 

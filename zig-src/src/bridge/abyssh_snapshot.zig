@@ -9,10 +9,12 @@ const image_downscale = @import("image_downscale.zig");
 const hardware_image = @import("hardware_image.zig");
 
 const c = @import("c");
+const android_log = @import("android_log.zig");
 const jni_string = @import("jni_string.zig");
+const jni_util = @import("jni_util.zig");
 
 const allocator = std.heap.c_allocator;
-const LOG_TAG = "AbyssKittyNative";
+const log = android_log.scoped("AbyssKittyNative");
 const verbose_kitty_logs = false;
 const verbose_snapshot_perf_logs = false;
 // Header layout (LE i32 fields):
@@ -281,14 +283,7 @@ fn hexValue(byte: u8) ?u8 {
 }
 
 fn abysshFromHandle(handle: c.jlong) ?*AbysshTerminal {
-    if (handle == 0) return null;
-    const raw_handle: u64 = @bitCast(handle);
-    return @ptrFromInt(@as(usize, @truncate(raw_handle)));
-}
-
-fn abysshHandleFromPtr(ptr: *AbysshTerminal) c.jlong {
-    const raw_ptr: u64 = @intCast(@intFromPtr(ptr));
-    return @bitCast(raw_ptr);
+    return jni_util.fromHandle(AbysshTerminal, handle);
 }
 
 fn clampI32(value: c.jint, minimum: i32, fallback: i32) i32 {
@@ -315,21 +310,9 @@ fn terminalFromHandler(handler: *ghostty.TerminalStream.Handler) *AbysshTerminal
     return @fieldParentPtr("terminal", handler.terminal);
 }
 
-fn logLine(prio: c_int, message: []const u8) void {
-    _ = c.__android_log_print(prio, LOG_TAG, "%.*s", @as(c_int, @intCast(message.len)), message.ptr);
-}
-
 fn logInfo(comptime fmt: []const u8, args: anytype) void {
     if (!verbose_kitty_logs) return;
-    var buf: [256]u8 = undefined;
-    const line = std.fmt.bufPrint(&buf, fmt, args) catch return;
-    logLine(c.ANDROID_LOG_INFO, line);
-}
-
-fn logWarn(comptime fmt: []const u8, args: anytype) void {
-    var buf: [256]u8 = undefined;
-    const line = std.fmt.bufPrint(&buf, fmt, args) catch return;
-    logLine(c.ANDROID_LOG_WARN, line);
+    log.info(fmt, args);
 }
 
 fn maybeLogSnapshotPerf(
@@ -365,7 +348,7 @@ fn maybeLogSnapshotPerf(
     const update_ms = @as(f64, @floatFromInt(@as(u64, @intCast(update_ns)))) / @as(f64, @floatFromInt(std.time.ns_per_ms));
     const build_ms = @as(f64, @floatFromInt(@as(u64, @intCast(build_ns)))) / @as(f64, @floatFromInt(std.time.ns_per_ms));
 
-    logWarn(
+    log.warn(
         "snapshot_perf total={d:.2}ms avg={d:.2}ms update={d:.2}ms build={d:.2}ms grid={}x{} extras={} non_blank={} bytes={} calls={}",
         .{ total_ms, avg_ms, update_ms, build_ms, cols, rows, extras_records, non_blank_cells, total_size, terminal.snapshot_perf_calls },
     );
@@ -608,7 +591,7 @@ const max_scrollback_limit_bytes: i32 = 100_000_000;
 
 export fn abyssh_create_terminal(cols: c.jint, rows: c.jint, max_scrollback_bytes: c.jint) callconv(.c) c.jlong {
     const terminal = createTerminal(cols, rows, max_scrollback_bytes) catch return 0;
-    return abysshHandleFromPtr(terminal);
+    return jni_util.toHandle(terminal);
 }
 
 // Returns an error union so the errdefers free what was built when a step fails;
@@ -686,20 +669,12 @@ export fn abyssh_destroy_terminal(handle: c.jlong) callconv(.c) void {
     allocator.destroy(terminal);
 }
 
-fn jniNewByteArray(env: *c.JNIEnv, len: c.jsize) c.jbyteArray {
-    return env.*.*.NewByteArray.?(env, len);
-}
-
-fn jniEmptyByteArray(env: *c.JNIEnv) c.jbyteArray {
-    return jniNewByteArray(env, 0);
-}
-
 fn jniNewDirectByteBuffer(env: *c.JNIEnv, ptr: ?*anyopaque, len: c.jlong) c.jobject {
     return env.*.*.NewDirectByteBuffer.?(env, ptr, len);
 }
 
 fn jniNewString(env: *c.JNIEnv, bytes: []const u8) c.jstring {
-    return jni_string.newString(env, allocator, bytes);
+    return jni_util.newString(env, allocator, bytes);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeVersion(env: *c.JNIEnv, clazz: c.jclass) callconv(.c) c.jstring {
@@ -834,7 +809,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativePollClipboard(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jbyteArray {
     _ = thiz;
     const bytes = abyssh_poll_clipboard(handle) orelse return null;
-    return jniByteArrayFromBytes(env, bytes);
+    return jni_util.newByteArray(env, bytes);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeDrainBellCount(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jint {
@@ -863,9 +838,9 @@ fn keyMods(bits: c.jint) ?ghostty.input.KeyMods {
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeEncodeKey(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, key: c.jint, codepoint: c.jint, mods: c.jint, action: c.jint, utf8_jstring: c.jstring, consumed_mods: c.jint) callconv(.c) c.jbyteArray {
     _ = thiz;
-    const terminal = abysshFromHandle(handle) orelse return jniEmptyByteArray(env);
-    const action_value: ghostty.input.KeyAction = std.enums.fromInt(ghostty.input.KeyAction, action) orelse return jniEmptyByteArray(env);
-    const key_value: ghostty.input.Key = std.enums.fromInt(ghostty.input.Key, key) orelse return jniEmptyByteArray(env);
+    const terminal = abysshFromHandle(handle) orelse return jni_util.emptyByteArray(env);
+    const action_value: ghostty.input.KeyAction = std.enums.fromInt(ghostty.input.KeyAction, action) orelse return jni_util.emptyByteArray(env);
+    const key_value: ghostty.input.Key = std.enums.fromInt(ghostty.input.Key, key) orelse return jni_util.emptyByteArray(env);
 
     // Convert Java string to Zig slice for Ghostty's utf8 field.
     // For printable characters this allows the legacy encoding path to emit
@@ -880,35 +855,35 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     const event: ghostty.input.KeyEvent = .{
         .action = action_value,
         .key = key_value,
-        .mods = keyMods(mods) orelse return jniEmptyByteArray(env),
+        .mods = keyMods(mods) orelse return jni_util.emptyByteArray(env),
         // The modifiers that went into the text, such as Shift for ":". Kitty mode sends
         // the text as is when nothing else is held, rather than as Shift+":".
-        .consumed_mods = keyMods(consumed_mods) orelse return jniEmptyByteArray(env),
+        .consumed_mods = keyMods(consumed_mods) orelse return jni_util.emptyByteArray(env),
         .unshifted_codepoint = if (codepoint > 0 and codepoint <= std.math.maxInt(u21)) @intCast(codepoint) else 0,
         .utf8 = utf8_slice,
     };
     const options = key_encode_options.forEvent(ghostty.input.KeyEncodeOptions.fromTerminal(&terminal.terminal), event);
-    ghostty.input.encodeKey(&writer, event, options) catch return jniEmptyByteArray(env);
-    return jniByteArrayFromBytes(env, writer.buffered());
+    ghostty.input.encodeKey(&writer, event, options) catch return jni_util.emptyByteArray(env);
+    return jni_util.newByteArray(env, writer.buffered());
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeEncodePaste(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, data_jstring: c.jstring) callconv(.c) c.jbyteArray {
     _ = thiz;
-    const terminal = abysshFromHandle(handle) orelse return jniEmptyByteArray(env);
-    if (data_jstring == null) return jniEmptyByteArray(env);
+    const terminal = abysshFromHandle(handle) orelse return jni_util.emptyByteArray(env);
+    if (data_jstring == null) return jni_util.emptyByteArray(env);
 
     // encodePaste may need to mutate the data in place (stripping unsafe
     // bytes and, for non-bracketed pastes, converting newlines to \r), so
     // it gets its own copy of the string.
-    const data_copy = jni_string.dupUtf8(env, allocator, data_jstring) orelse return jniEmptyByteArray(env);
+    const data_copy = jni_string.dupUtf8(env, allocator, data_jstring) orelse return jni_util.emptyByteArray(env);
     defer allocator.free(data_copy);
-    if (data_copy.len == 0) return jniEmptyByteArray(env);
+    if (data_copy.len == 0) return jni_util.emptyByteArray(env);
 
     const segments = ghostty.input.encodePaste(data_copy, ghostty.input.PasteOptions.fromTerminal(&terminal.terminal));
     const total = segments[0].len + segments[1].len + segments[2].len;
-    if (total == 0) return jniEmptyByteArray(env);
+    if (total == 0) return jni_util.emptyByteArray(env);
 
-    const out = allocator.alloc(u8, total) catch return jniEmptyByteArray(env);
+    const out = allocator.alloc(u8, total) catch return jni_util.emptyByteArray(env);
     defer allocator.free(out);
     var offset: usize = 0;
     for (segments) |segment| {
@@ -916,21 +891,21 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
         offset += segment.len;
     }
 
-    return jniByteArrayFromBytes(env, out);
+    return jni_util.newByteArray(env, out);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeEncodeMouse(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, action: c.jint, button: c.jint, mods: c.jint, x: c.jfloat, y: c.jfloat, any_button_pressed: c.jboolean, track_last_cell: c.jboolean) callconv(.c) c.jbyteArray {
     _ = thiz;
-    const terminal = abysshFromHandle(handle) orelse return jniEmptyByteArray(env);
-    if (!terminal.mouse_size_set) return jniEmptyByteArray(env);
+    const terminal = abysshFromHandle(handle) orelse return jni_util.emptyByteArray(env);
+    if (!terminal.mouse_size_set) return jni_util.emptyByteArray(env);
     var buf: [64]u8 = undefined;
     var writer: std.Io.Writer = .fixed(&buf);
     var last_cell = terminal.last_mouse_cell;
-    const action_value = std.enums.fromInt(ghostty.input.MouseAction, action) orelse return jniEmptyByteArray(env);
+    const action_value = std.enums.fromInt(ghostty.input.MouseAction, action) orelse return jni_util.emptyByteArray(env);
     const button_value: ?ghostty.input.MouseButton = if (button <= 0)
         null
     else
-        std.enums.fromInt(ghostty.input.MouseButton, button) orelse return jniEmptyByteArray(env);
+        std.enums.fromInt(ghostty.input.MouseButton, button) orelse return jni_util.emptyByteArray(env);
     const event: ghostty.input.MouseEncodeEvent = .{
         .action = action_value,
         .button = button_value,
@@ -938,26 +913,26 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
         .pos = .{ .x = x, .y = y },
     };
     const opts = ghosttyMouseEncodeOptions(terminal, any_button_pressed == c.JNI_TRUE, track_last_cell == c.JNI_TRUE, &last_cell);
-    ghostty.input.encodeMouse(&writer, event, opts) catch return jniEmptyByteArray(env);
+    ghostty.input.encodeMouse(&writer, event, opts) catch return jni_util.emptyByteArray(env);
     if (track_last_cell == c.JNI_TRUE) terminal.last_mouse_cell = last_cell;
-    return jniByteArrayFromBytes(env, writer.buffered());
+    return jni_util.newByteArray(env, writer.buffered());
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeEncodeFocus(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, focused: c.jboolean) callconv(.c) c.jbyteArray {
     _ = thiz;
-    const terminal = abysshFromHandle(handle) orelse return jniEmptyByteArray(env);
-    if (!terminal.terminal.modes.get(.focus_event)) return jniEmptyByteArray(env);
+    const terminal = abysshFromHandle(handle) orelse return jni_util.emptyByteArray(env);
+    if (!terminal.terminal.modes.get(.focus_event)) return jni_util.emptyByteArray(env);
     var buf: [ghostty.input.max_focus_encode_size]u8 = undefined;
     var writer: std.Io.Writer = .fixed(&buf);
-    ghostty.input.encodeFocus(&writer, if (focused == c.JNI_TRUE) .gained else .lost) catch return jniEmptyByteArray(env);
-    return jniByteArrayFromBytes(env, writer.buffered());
+    ghostty.input.encodeFocus(&writer, if (focused == c.JNI_TRUE) .gained else .lost) catch return jni_util.emptyByteArray(env);
+    return jni_util.newByteArray(env, writer.buffered());
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeDrainPtyWrites(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jbyteArray {
     _ = thiz;
-    const terminal = abysshFromHandle(handle) orelse return jniEmptyByteArray(env);
-    if (terminal.pty_write_len == 0) return jniEmptyByteArray(env);
-    const out = jniByteArrayFromBytes(env, terminal.pty_write_buffer.items[0..terminal.pty_write_len]);
+    const terminal = abysshFromHandle(handle) orelse return jni_util.emptyByteArray(env);
+    if (terminal.pty_write_len == 0) return jni_util.emptyByteArray(env);
+    const out = jni_util.newByteArray(env, terminal.pty_write_buffer.items[0..terminal.pty_write_len]);
     terminal.pty_write_len = 0;
     return out;
 }
@@ -1016,14 +991,6 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
 fn writeIntLe(comptime T: type, buffer: []u8, offset: usize, value: T) void {
     const le_value = std.mem.nativeToLittle(T, value);
     @memcpy(buffer[offset .. offset + @sizeOf(T)], std.mem.asBytes(&le_value));
-}
-
-fn jniByteArrayFromBytes(env: *c.JNIEnv, bytes: []const u8) c.jbyteArray {
-    const out = jniNewByteArray(env, @intCast(bytes.len));
-    if (out != null and bytes.len > 0) {
-        env.*.*.SetByteArrayRegion.?(env, out, 0, @intCast(bytes.len), @ptrCast(bytes.ptr));
-    }
-    return out;
 }
 
 export fn shm_open(name: [*:0]const u8, oflag: c_int, mode: c_uint) callconv(.c) c_int {
@@ -1313,7 +1280,7 @@ fn prepareImageData(image_id: u32, image: ghostty.kitty.graphics.Image) ?Prepare
         .rgb => {
             const rgb_len = @as(usize, img_w) * @as(usize, img_h) * 3;
             if (data_ptr == null or data_len < rgb_len) {
-                logWarn("kitty placement skipped image_id={} reason=short_rgb data_len={} need={}", .{ image_id, data_len, rgb_len });
+                log.warn("kitty placement skipped image_id={} reason=short_rgb data_len={} need={}", .{ image_id, data_len, rgb_len });
                 return null;
             }
             const rgba = allocRgba(pixel_count) orelse return null;
@@ -1335,7 +1302,7 @@ fn prepareImageData(image_id: u32, image: ghostty.kitty.graphics.Image) ?Prepare
         .gray => {
             const gray_len = @as(usize, img_w) * @as(usize, img_h);
             if (data_ptr == null or data_len < gray_len) {
-                logWarn("kitty placement skipped image_id={} reason=short_gray data_len={} need={}", .{ image_id, data_len, gray_len });
+                log.warn("kitty placement skipped image_id={} reason=short_gray data_len={} need={}", .{ image_id, data_len, gray_len });
                 return null;
             }
             const rgba = allocRgba(pixel_count) orelse return null;
@@ -1358,7 +1325,7 @@ fn prepareImageData(image_id: u32, image: ghostty.kitty.graphics.Image) ?Prepare
         .gray_alpha => {
             const ga_len = @as(usize, img_w) * @as(usize, img_h) * 2;
             if (data_ptr == null or data_len < ga_len) {
-                logWarn("kitty placement skipped image_id={} reason=short_gray_alpha data_len={} need={}", .{ image_id, data_len, ga_len });
+                log.warn("kitty placement skipped image_id={} reason=short_gray_alpha data_len={} need={}", .{ image_id, data_len, ga_len });
                 return null;
             }
             const rgba = allocRgba(pixel_count) orelse return null;
@@ -1380,7 +1347,7 @@ fn prepareImageData(image_id: u32, image: ghostty.kitty.graphics.Image) ?Prepare
         },
         .png => {
             if (data_ptr == null or data_len == 0) {
-                logWarn("kitty placement skipped image_id={} reason=empty_png", .{image_id});
+                log.warn("kitty placement skipped image_id={} reason=empty_png", .{image_id});
                 return null;
             }
             var png_w: u32 = 0;
@@ -1388,7 +1355,7 @@ fn prepareImageData(image_id: u32, image: ghostty.kitty.graphics.Image) ?Prepare
             const rgba = zignal_png.decodePng(data_ptr, data_len, max_kitty_image_pixels, max_image_side.load(.monotonic), &png_w, &png_h) orelse return null;
             if (png_w == 0 or png_h == 0) {
                 zignal_png.freePixels(rgba, png_w, png_h);
-                logWarn("kitty placement skipped image_id={} reason=png_decode_zero", .{image_id});
+                log.warn("kitty placement skipped image_id={} reason=png_decode_zero", .{image_id});
                 return null;
             }
             img_w = png_w;
@@ -1400,14 +1367,14 @@ fn prepareImageData(image_id: u32, image: ghostty.kitty.graphics.Image) ?Prepare
         },
         .rgba => {
             if (data_ptr == null or data_len < expected_len) {
-                logWarn("kitty placement skipped image_id={} reason=short_rgba data_len={} need={}", .{ image_id, data_len, expected_len });
+                log.warn("kitty placement skipped image_id={} reason=short_rgba data_len={} need={}", .{ image_id, data_len, expected_len });
                 return null;
             }
         },
     }
 
     if (data_ptr == null or data_len < expected_len) {
-        logWarn("kitty placement skipped image_id={} reason=short_final data_len={} need={}", .{ image_id, data_len, expected_len });
+        log.warn("kitty placement skipped image_id={} reason=short_final data_len={} need={}", .{ image_id, data_len, expected_len });
         return null;
     }
 
@@ -1996,21 +1963,21 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     query_jstring: c.jstring,
 ) callconv(.c) c.jintArray {
     _ = thiz;
-    const terminal = abysshFromHandle(handle) orelse return jniIntArray(env, &.{});
-    if (query_jstring == null) return jniIntArray(env, &.{});
-    const query = jni_string.dupUtf8(env, allocator, query_jstring) orelse return jniIntArray(env, &.{});
+    const terminal = abysshFromHandle(handle) orelse return jni_util.newIntArray(env, &.{});
+    if (query_jstring == null) return jni_util.newIntArray(env, &.{});
+    const query = jni_string.dupUtf8(env, allocator, query_jstring) orelse return jni_util.newIntArray(env, &.{});
     defer allocator.free(query);
-    if (query.len == 0) return jniIntArray(env, &.{});
+    if (query.len == 0) return jni_util.newIntArray(env, &.{});
 
     const screen = terminal.terminal.screens.active;
-    var search = ghostty.search.Screen.init(allocator, screen, query) catch return jniIntArray(env, &.{});
+    var search = ghostty.search.Screen.init(allocator, screen, query) catch return jni_util.newIntArray(env, &.{});
     defer search.deinit();
-    search.searchAll() catch return jniIntArray(env, &.{});
-    const found = search.matches(allocator) catch return jniIntArray(env, &.{});
+    search.searchAll() catch return jni_util.newIntArray(env, &.{});
+    const found = search.matches(allocator) catch return jni_util.newIntArray(env, &.{});
     defer allocator.free(found);
 
     const count = @min(found.len, MAX_SEARCH_MATCHES);
-    const out = allocator.alloc(c.jint, count * 4) catch return jniIntArray(env, &.{});
+    const out = allocator.alloc(c.jint, count * 4) catch return jni_util.newIntArray(env, &.{});
     defer allocator.free(out);
     var n: usize = 0;
     for (found[0..count]) |hl| {
@@ -2022,7 +1989,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
         out[n * 4 + 3] = @intCast(end.screen.x);
         n += 1;
     }
-    return jniIntArray(env, out[0 .. n * 4]);
+    return jni_util.newIntArray(env, out[0 .. n * 4]);
 }
 
 /// Scrolls the viewport so screen row `screen_y` is visible, centering it
@@ -2149,12 +2116,6 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     if (after.screen.y == before.screen.y) return c.JNI_FALSE;
     update_render_state(terminal);
     return c.JNI_TRUE;
-}
-
-fn jniIntArray(env: *c.JNIEnv, values: []const c.jint) c.jintArray {
-    const array = env.*.*.NewIntArray.?(env, @intCast(values.len)) orelse return null;
-    if (values.len > 0) env.*.*.SetIntArrayRegion.?(env, array, 0, @intCast(values.len), values.ptr);
-    return array;
 }
 
 /// The OSC 8 hyperlink URI of a viewport cell, or null when it has none.

@@ -1,7 +1,6 @@
 package io.github.andreacovelli.abyssh.data.db
 
 import android.content.Context
-import android.util.Base64
 import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -9,11 +8,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.andreacovelli.abyssh.data.secure.SecretBox
+import io.github.andreacovelli.abyssh.data.secure.sealV1
 import io.github.andreacovelli.abyssh.model.MultiplexerType
 import io.github.andreacovelli.abyssh.model.Transport
-import java.security.SecureRandom
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -95,13 +92,13 @@ class MigrationPathTest {
         db.execSQL(
             "INSERT INTO ssh_keys (id, name, algorithm, privateKeyPem, publicKeyOpenSsh, createdAtEpochMs) " +
                 "VALUES (1, 'key', 'ED25519', ?, 'ssh-ed25519 AAAA', 0)",
-            arrayOf(sealV1("pem")),
+            arrayOf(sealV1(key, "pem")),
         )
         db.execSQL(
             "INSERT INTO host_profiles (id, name, host, port, username, password, keyId, keyPassphrase, " +
                 "transport, authMethod, requireAuthOnConnect, postConnectCommand, multiplexer) " +
                 "VALUES (1, 'server', 'example.org', 2222, 'me', ?, 1, ?, 'SSH', 'KeyWithPassphrase', 0, 'ls', 'tmux')",
-            arrayOf(sealV1("secret"), sealV1("passphrase")),
+            arrayOf(sealV1(key, "secret"), sealV1(key, "passphrase")),
         )
         db.execSQL(
             "INSERT INTO host_profiles (id, name, host, port, username, password, keyId, keyPassphrase, " +
@@ -113,12 +110,5 @@ class MigrationPathTest {
                 "transport, authMethod, requireAuthOnConnect) " +
                 "VALUES (3, 'mosh', 'example.com', 22, 'me', '', NULL, '', 'Mosh', 'Password', 0)",
         )
-    }
-
-    private fun sealV1(plain: String): String {
-        val iv = ByteArray(12).also(SecureRandom()::nextBytes)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
-        return "v1:" + Base64.encodeToString(iv + cipher.doFinal(plain.toByteArray()), Base64.NO_WRAP)
     }
 }

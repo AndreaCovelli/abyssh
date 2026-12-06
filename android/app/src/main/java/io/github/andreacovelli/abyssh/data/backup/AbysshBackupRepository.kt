@@ -40,13 +40,8 @@ class AbysshBackupRepository(
         )
 
     suspend fun importPayload(payload: BackupPayload): BackupImportResult = db.withTransaction {
-            val plan = AbysshBackupImportPlanner.planImport(
-                payload = payload,
-                existingKeys = db.sshKeyDao().getAll(),
-                existingHosts = db.hostProfileDao().getAll(),
-            )
-            applyImportPlan(plan)
-        }
+        applyImportPlan(planImport(payload))
+    }
 
     suspend fun importEncryptedBackup(
         bytes: ByteArray,
@@ -61,7 +56,7 @@ class AbysshBackupRepository(
         plan.keyActions.forEachIndexed { index, action ->
             if (action is KeyImportAction.Insert) {
                 check(action.key.id == 0L) { "Imported SSH keys must not preserve exported ids" }
-                val localId = db.sshKeyDao().insertForImport(action.key)
+                val localId = db.sshKeyDao().insert(action.key.copy(id = 0))
                 insertedKeyIdsByActionIndex[index] = localId
             }
         }

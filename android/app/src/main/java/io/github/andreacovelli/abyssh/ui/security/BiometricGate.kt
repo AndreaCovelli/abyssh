@@ -1,7 +1,7 @@
 package io.github.andreacovelli.abyssh.ui.security
 
 import android.content.Context
-import android.content.ContextWrapper
+import android.content.res.Resources
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.biometric.BiometricManager
@@ -9,6 +9,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import io.github.andreacovelli.abyssh.R
+import io.github.andreacovelli.abyssh.ui.components.findActivity
 
 /**
  * Runs [onVerified] after the user passes device verification. A device with no screen
@@ -34,13 +35,40 @@ fun verifyThen(
     }
 }
 
+/**
+ * Runs [onVerified] immediately when [required] is false, or after device verification
+ * with the host or local-shell prompt copy depending on [localShell].
+ */
+fun verifySessionAccessThen(
+    context: Context,
+    resources: Resources,
+    required: Boolean,
+    localShell: Boolean = false,
+    onCancel: () -> Unit = {},
+    onVerified: () -> Unit,
+) {
+    if (!required) {
+        onVerified()
+        return
+    }
+    val titleRes = if (localShell) R.string.nav_verify_local_shell_title else R.string.terminal_verify_title
+    val subtitleRes = if (localShell) R.string.nav_verify_local_shell_subtitle else R.string.terminal_verify_subtitle
+    verifyThen(
+        context = context,
+        title = resources.getString(titleRes),
+        subtitle = resources.getString(subtitleRes),
+        onCancel = onCancel,
+        onVerified = onVerified,
+    )
+}
+
 fun requireUserVerification(
     context: Context,
     title: String,
     subtitle: String,
     onResult: (VerificationResult) -> Unit,
 ) {
-    val activity = context.findFragmentActivity() ?: run {
+    val activity = context.findActivity<FragmentActivity>() ?: run {
         onResult(VerificationResult.Unavailable)
         return
     }
@@ -73,13 +101,4 @@ fun requireUserVerification(
         .setAllowedAuthenticators(authenticators)
         .build()
     prompt.authenticate(promptInfo)
-}
-
-private fun Context.findFragmentActivity(): FragmentActivity? {
-    var current: Context? = this
-    while (current is ContextWrapper) {
-        if (current is FragmentActivity) return current
-        current = current.baseContext
-    }
-    return null
 }

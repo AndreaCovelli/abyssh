@@ -3,6 +3,7 @@ package io.github.andreacovelli.abyssh.ui.terminal
 import io.github.andreacovelli.abyssh.service.terminal.TerminalCellArea
 import io.github.andreacovelli.abyssh.service.terminal.TerminalPane
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
+import io.github.andreacovelli.abyssh.service.terminal.textSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,28 +15,13 @@ class SplitPaneSelectionTest {
     private val left = TerminalCellArea(col = 0, row = 0, cols = 3, rows = 2)
     private val right = TerminalCellArea(col = 4, row = 0, cols = 3, rows = 2)
 
-    private fun window(vararg rows: String, rightTracksMouse: Boolean = false): TerminalSnapshot {
-        val cols = rows.first().length
-        val text = rows.joinToString("")
-        return TerminalSnapshot.fromCells(
-            cols = cols,
-            rows = rows.size,
-            cursorX = 0,
-            cursorY = 0,
-            cursorVisible = false,
-            defaultBgArgb = 0,
-            defaultFgArgb = 0,
-            codepoints = text.map { it.code }.toIntArray(),
-            fgArgb = IntArray(text.length),
-            bgArgb = IntArray(text.length),
-            flags = ByteArray(text.length),
-        ).copy(
+    private fun window(vararg rows: String, rightTracksMouse: Boolean = false): TerminalSnapshot =
+        textSnapshot(*rows, cols = rows.first().length).copy(
             panes = listOf(
                 TerminalPane(left, viewportScrollY = 0, appHandlesSelectionDrag = false, appTracksMouse = false),
                 TerminalPane(right, viewportScrollY = 7, appHandlesSelectionDrag = rightTracksMouse, appTracksMouse = rightTracksMouse),
             ),
         )
-    }
 
     @Test
     fun `copying a selection in one pane leaves out the pane beside it`() {
@@ -99,19 +85,7 @@ class SplitPaneSelectionTest {
 
     @Test
     fun `a link wraps at the pane's edge and not into the pane beside it`() {
-        val snapshot = TerminalSnapshot.fromCells(
-            cols = 21,
-            rows = 2,
-            cursorX = 0,
-            cursorY = 0,
-            cursorVisible = false,
-            defaultBgArgb = 0,
-            defaultFgArgb = 0,
-            codepoints = ("x https://ex│abcdefgh" + ".com/a      │other   ").map { it.code }.toIntArray(),
-            fgArgb = IntArray(42),
-            bgArgb = IntArray(42),
-            flags = ByteArray(42),
-        ).copy(
+        val snapshot = textSnapshot("x https://ex│abcdefgh", ".com/a      │other   ", cols = 21).copy(
             panes = listOf(
                 TerminalPane(TerminalCellArea(0, 0, 12, 2), 0, appHandlesSelectionDrag = false, appTracksMouse = false),
                 TerminalPane(TerminalCellArea(13, 0, 8, 2), 0, appHandlesSelectionDrag = false, appTracksMouse = false),
