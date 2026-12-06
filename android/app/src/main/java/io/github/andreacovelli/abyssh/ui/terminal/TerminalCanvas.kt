@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -339,14 +340,14 @@ private fun TerminalResizeEffect(
     target: Any?,
     onResize: (cols: Int, rows: Int, cellWidth: Int, cellHeight: Int, widthPx: Int, heightPx: Int) -> Unit,
 ) {
-    var lastResizedGrid by remember(target) { mutableStateOf(0 to 0) }
-    LaunchedEffect(canvasSize, cell, target) {
-        if (canvasSize.width <= 0 || canvasSize.height <= 0) return@LaunchedEffect
+    val lastResizedGrid = remember(target) { IntArray(2) }
+    SideEffect {
+        if (canvasSize.width <= 0 || canvasSize.height <= 0) return@SideEffect
         val cols = max(1, floor(canvasSize.width / cell.width).toInt())
         val rows = max(1, floor(canvasSize.height / cell.height).toInt())
-        val grid = cols to rows
-        if (grid != lastResizedGrid) {
-            lastResizedGrid = grid
+        if (cols != lastResizedGrid[0] || rows != lastResizedGrid[1]) {
+            lastResizedGrid[0] = cols
+            lastResizedGrid[1] = rows
             onResize(cols, rows, cell.widthPx, cell.heightPx, canvasSize.width, canvasSize.height)
         }
     }

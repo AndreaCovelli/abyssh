@@ -4,6 +4,7 @@ import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.model.UiTextException
 import io.github.andreacovelli.abyssh.model.toUiText
+import io.github.andreacovelli.abyssh.service.suspendRunCatching
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -112,7 +113,7 @@ class FileTransferQueue internal constructor(
         stopRequests -= id
         scope.launch(ioDispatcher) {
             val remote = if (row.kind == TransferKind.Upload && row.started) {
-                runCatching { remoteFor(row.tabId) }.getOrNull()
+                suspendRunCatching { remoteFor(row.tabId) }.getOrNull()
             } else {
                 null
             }
@@ -154,9 +155,9 @@ class FileTransferQueue internal constructor(
     private suspend fun cleanUp(row: FileTransfer, remote: RemoteTransferFiles?) {
         if (!row.started) return
         if (row.kind == TransferKind.Upload) {
-            runCatching { remote?.delete(checkNotNull(row.tempPath), isDirectory = false) }
+            suspendRunCatching { remote?.delete(checkNotNull(row.tempPath), isDirectory = false) }
         } else {
-            runCatching { local.delete(row.localUri) }
+            suspendRunCatching { local.delete(row.localUri) }
         }
     }
 

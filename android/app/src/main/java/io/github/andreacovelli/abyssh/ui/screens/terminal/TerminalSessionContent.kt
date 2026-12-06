@@ -226,15 +226,17 @@ private fun rememberFilesShortcut(vm: TerminalViewModel, filesSupported: Boolean
             vm.files.selectPane(ConnectionTab.Terminal)
         }
     }
-    return FilesShortcut(filesSupported, message) {
-        if (filesSupported) {
-            vm.files.selectPane(ConnectionTab.Files)
-        } else {
-            val unsupported = resources.getString(R.string.terminal_files_unsupported_local)
-            message = unsupported
-            Toast.makeText(context, unsupported, Toast.LENGTH_SHORT).show()
+    return remember(filesSupported, message, vm, context, resources) {
+        FilesShortcut(filesSupported, message) {
+            if (filesSupported) {
+                vm.files.selectPane(ConnectionTab.Files)
+            } else {
+                val unsupported = resources.getString(R.string.terminal_files_unsupported_local)
+                message = unsupported
+                Toast.makeText(context, unsupported, Toast.LENGTH_SHORT).show()
+            }
+            filesSupported
         }
-        filesSupported
     }
 }
 

@@ -10,9 +10,10 @@ import io.github.andreacovelli.abyssh.R
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.data.db.SavedSecrets
 import io.github.andreacovelli.abyssh.data.repository.HostRepository
@@ -58,14 +59,8 @@ class AddServerViewModel(
             copy: Boolean = false,
             prefill: QuickConnectTarget? = null,
         ): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    if (modelClass.isAssignableFrom(AddServerViewModel::class.java)) {
-                        @Suppress("UNCHECKED_CAST")
-                        return AddServerViewModel(application, hostId, copy, prefill) as T
-                    }
-                    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-                }
+            viewModelFactory {
+                initializer { AddServerViewModel(application, hostId, copy, prefill) }
             }
     }
 

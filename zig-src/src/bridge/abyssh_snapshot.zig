@@ -188,13 +188,13 @@ const AbysshTerminal = struct {
     // milliseconds. A fling reaches the program only shortly after it; see
     // scroll_momentum.zig.
     last_direct_scroll_ms: ?u64 = null,
-    snapshot_buffer: std.ArrayListUnmanaged(u8) = .empty,
-    snapshot_extras_scratch: std.ArrayListUnmanaged(u32) = .empty,
+    snapshot_buffer: std.ArrayList(u8) = .empty,
+    snapshot_extras_scratch: std.ArrayList(u32) = .empty,
     // The colors the last text snapshot resolved its cells with. Cells hold
     // resolved RGB values, so a change here means every row must be sent.
     snapshot_colors: ?SnapshotColors = null,
-    image_snapshot_buffer: std.ArrayListUnmanaged(u8) = .empty,
-    pty_write_buffer: std.ArrayListUnmanaged(u8) = .empty,
+    image_snapshot_buffer: std.ArrayList(u8) = .empty,
+    pty_write_buffer: std.ArrayList(u8) = .empty,
     pty_write_len: usize = 0,
 };
 
@@ -308,7 +308,7 @@ fn terminalFromHandler(handler: *ghostty.TerminalStream.Handler) *AbysshTerminal
 /// Sets the list's length to `size_needed`. Capacity grows geometrically, so a buffer
 /// that is appended to a little at a time, like the PTY write buffer, doesn't
 /// reallocate and copy on every append.
-fn ensureListSize(list: *std.ArrayListUnmanaged(u8), size_needed: usize) ?[*]u8 {
+fn ensureListSize(list: *std.ArrayList(u8), size_needed: usize) ?[*]u8 {
     list.ensureTotalCapacity(allocator, size_needed) catch return null;
     list.items.len = size_needed;
     return list.items.ptr;
@@ -321,7 +321,7 @@ const shrink_factor = 4;
 /// Like ensureListSize, for a buffer about to be rebuilt from scratch. When it is far
 /// larger than this build needs, as after a huge grid or image, it is freed first, so
 /// the terminal doesn't hold that peak for the rest of its life.
-fn resetListSize(list: *std.ArrayListUnmanaged(u8), size_needed: usize) ?[*]u8 {
+fn resetListSize(list: *std.ArrayList(u8), size_needed: usize) ?[*]u8 {
     if (list.capacity > shrink_floor_bytes and list.capacity / shrink_factor > size_needed) {
         list.clearAndFree(allocator);
     }
@@ -917,8 +917,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
 }
 
 fn writeIntLe(comptime T: type, buffer: []u8, offset: usize, value: T) void {
-    const le_value = std.mem.nativeToLittle(T, value);
-    @memcpy(buffer[offset .. offset + @sizeOf(T)], std.mem.asBytes(&le_value));
+    std.mem.writeInt(T, buffer[offset..][0..@sizeOf(T)], value, .little);
 }
 
 fn resolvedStyle(render_cell: ghostty.RenderState.Cell) ghostty.Style {

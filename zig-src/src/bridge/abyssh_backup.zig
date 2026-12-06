@@ -118,9 +118,7 @@ fn readJCharArrayAsBigEndianBytes(env: *c.JNIEnv, array: c.jcharArray) ![]u8 {
     const out = try allocator.alloc(u8, char_count * 2);
     var i: usize = 0;
     while (i < char_count) : (i += 1) {
-        const unit = utf16[i];
-        out[(i * 2)] = @intCast((unit >> 8) & 0xff);
-        out[(i * 2) + 1] = @intCast(unit & 0xff);
+        std.mem.writeInt(u16, out[i * 2 ..][0..2], utf16[i], .big);
     }
     return out;
 }

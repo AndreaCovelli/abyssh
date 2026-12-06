@@ -7,7 +7,7 @@ import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalTabMode
 import io.github.andreacovelli.abyssh.ui.terminal.AccessoryBarPosition
 import io.github.andreacovelli.abyssh.ui.terminal.AccessoryBarPositions
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
@@ -43,7 +43,7 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `fresh install gets the documented defaults`() = runBlocking {
+    fun `fresh install gets the documented defaults`() = runTest {
         clearPrefs()
         val repo = newRepository()
 
@@ -62,7 +62,7 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `setters update flows and persist across repository instances`() = runBlocking {
+    fun `setters update flows and persist across repository instances`() = runTest {
         clearPrefs()
         val repo = newRepository()
 
@@ -87,7 +87,7 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `terminal font size is clamped to the supported range`() = runBlocking {
+    fun `terminal font size is clamped to the supported range`() = runTest {
         clearPrefs()
         val repo = newRepository()
 
@@ -102,7 +102,7 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `terminal scrollback is clamped and persisted`() = runBlocking {
+    fun `terminal scrollback is clamped and persisted`() = runTest {
         clearPrefs()
         val repo = newRepository()
 
@@ -117,7 +117,7 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `stored scrollback outside the range is clamped on load`() = runBlocking {
+    fun `stored scrollback outside the range is clamped on load`() = runTest {
         clearPrefs()
         context.getSharedPreferences("abyssh_settings", Context.MODE_PRIVATE)
             .edit()
@@ -128,7 +128,7 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `legacy font size is migrated from the old prefs file`() = runBlocking {
+    fun `legacy font size is migrated from the old prefs file`() = runTest {
         clearPrefs()
         // The app once stored the font size in the "abyssh_terminal" file; the repository
         // must still pick it up until the user customizes the size in the new store.
@@ -142,7 +142,7 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `unknown stored enum values fall back instead of crashing`() = runBlocking {
+    fun `unknown stored enum values fall back instead of crashing`() = runTest {
         clearPrefs()
         context.getSharedPreferences("abyssh_settings", Context.MODE_PRIVATE)
             .edit()
@@ -156,7 +156,7 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `the accessory bar keeps a position for each orientation`() = runBlocking {
+    fun `the accessory bar keeps a position for each orientation`() = runTest {
         clearPrefs()
         assertEquals(AccessoryBarPositions(), newRepository().accessoryBar.positions.first())
 
@@ -170,7 +170,7 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `an unknown accessory bar position falls back to the bottom`() = runBlocking {
+    fun `an unknown accessory bar position falls back to the bottom`() = runTest {
         clearPrefs()
         context.getSharedPreferences("abyssh_settings", Context.MODE_PRIVATE)
             .edit()

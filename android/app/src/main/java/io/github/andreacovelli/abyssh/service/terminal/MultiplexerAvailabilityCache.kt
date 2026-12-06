@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
  * successes are kept, so a multiplexer installed after a failed check is seen at once.
  */
 internal class MultiplexerAvailabilityCache(
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = ::monotonicMillis,
     private val ttlMs: Long = TTL_MS,
 ) {
     private data class Key(

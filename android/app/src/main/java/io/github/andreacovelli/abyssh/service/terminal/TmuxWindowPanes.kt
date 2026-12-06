@@ -47,7 +47,7 @@ internal class TmuxWindowPanes(
 
     // Bells the panes rang since the window was last composed, and when that was.
     private var pendingBells = 0
-    private var lastComposeAtMs = 0L
+    private var lastComposeAtMs: Long? = null
     private var composeScheduled = false
 
     // The pane a drag started in, which gets the rest of the drag.
@@ -226,16 +226,16 @@ internal class TmuxWindowPanes(
      */
     private fun onPanePublished(pane: Pane) {
         pendingBells += pane.state.value.bellCount
-        val elapsed = System.currentTimeMillis() - lastComposeAtMs
+        val elapsed = lastComposeAtMs?.let { monotonicMillis() - it }
         val interval = snapshotIntervalMs()
-        if (elapsed >= interval) {
+        if (elapsed == null || elapsed >= interval) {
             compose()
             return
         }
         if (composeScheduled) return
         composeScheduled = true
         scope.launch(dispatcher) {
-            delay(interval - elapsed)
+            delay((interval - elapsed).coerceAtLeast(1L))
             composeScheduled = false
             compose()
         }
@@ -250,7 +250,7 @@ internal class TmuxWindowPanes(
         val activeState = active?.state?.value
         val bellCount = pendingBells
         pendingBells = 0
-        lastComposeAtMs = System.currentTimeMillis()
+        lastComposeAtMs = monotonicMillis()
         state.update {
             it.copy(
                 snapshot = snapshot,

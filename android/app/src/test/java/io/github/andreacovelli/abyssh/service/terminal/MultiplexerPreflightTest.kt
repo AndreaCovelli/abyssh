@@ -7,14 +7,15 @@ import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.model.UiTextException
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyPolicy
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,41 +53,47 @@ class MultiplexerPreflightTest {
     }
 
     @Test
-    fun `an accepted key is saved and the check runs again`() = runBlocking {
+    fun `an accepted key is saved and the check runs again`() = runTest {
         val result = async { preflight.run { connect() } }
 
-        val prompt = withTimeout(TIMEOUT_MS) { preflight.hostKeyPrompt.first { it != null } }
+        val prompt = withContext(Dispatchers.Default) {
+            withTimeout(TIMEOUT_MS) { preflight.hostKeyPrompt.first { it != null } }
+        }
         assertEquals(HOST, prompt?.host)
         preflight.respond(true)
 
-        assertEquals("session", withTimeout(TIMEOUT_MS) { result.await() })
+        assertEquals("session", withContext(Dispatchers.Default) { withTimeout(TIMEOUT_MS) { result.await() } })
         assertEquals(2, attempts)
         assertArrayEquals(KEY, store.loadKey(HOST, PORT, ALGORITHM))
         assertNull(preflight.hostKeyPrompt.value)
     }
 
     @Test
-    fun `a rejected key fails the check and is not saved`() = runBlocking {
+    fun `a rejected key fails the check and is not saved`() = runTest {
         val result = async { runCatching { preflight.run { connect() } } }
 
-        withTimeout(TIMEOUT_MS) { preflight.hostKeyPrompt.first { it != null } }
+        withContext(Dispatchers.Default) {
+            withTimeout(TIMEOUT_MS) { preflight.hostKeyPrompt.first { it != null } }
+        }
         preflight.respond(false)
 
-        assertEquals("Host key rejected", withTimeout(TIMEOUT_MS) { result.await() }.exceptionOrNull()?.message)
+        val failure = withContext(Dispatchers.Default) { withTimeout(TIMEOUT_MS) { result.await() } }
+        assertEquals("Host key rejected", failure.exceptionOrNull()?.message)
         assertEquals(1, attempts)
         assertNull(store.loadKey(HOST, PORT, ALGORITHM))
     }
 
     @Test
-    fun `a cancel between attempts raises no prompt`() {
-        val error = assertThrows(IllegalStateException::class.java) {
-            runBlocking {
-                preflight.run {
-                    policy.verify(HOST, PORT, ALGORITHM, KEY)
-                    preflight.cancel()
-                    error("connect failed")
-                }
+    fun `a cancel between attempts raises no prompt`() = runTest {
+        val error = try {
+            preflight.run {
+                policy.verify(HOST, PORT, ALGORITHM, KEY)
+                preflight.cancel()
+                error("connect failed")
             }
+            error("Expected IllegalStateException")
+        } catch (error: IllegalStateException) {
+            error
         }
 
         assertEquals("Disconnected while preparing the connection", error.message)
@@ -95,11 +102,12 @@ class MultiplexerPreflightTest {
     }
 
     @Test
-    fun `a failure with no untrusted key is reported as it is`() {
-        val error = assertThrows(UiTextException::class.java) {
-            runBlocking {
-                preflight.run<Unit> { throw UiTextException(UiText.Raw("tmux missing"), "tmux unavailable") }
-            }
+    fun `a failure with no untrusted key is reported as it is`() = runTest {
+        val error = try {
+            preflight.run<Unit> { throw UiTextException(UiText.Raw("tmux missing"), "tmux unavailable") }
+            error("Expected UiTextException")
+        } catch (error: UiTextException) {
+            error
         }
 
         assertEquals("tmux unavailable", error.message)

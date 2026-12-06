@@ -45,8 +45,8 @@ fun AbyssTheme(
 
     CompositionLocalProvider(
         LocalAbyssColors provides palette,
-        LocalChuFont provides fontOption,
-        LocalChuTypography provides typography,
+        LocalAbyssFont provides fontOption,
+        LocalAbyssTypography provides typography,
     ) {
         MaterialTheme(colorScheme = colorScheme, typography = materialTypography) {
             CompositionLocalProvider(LocalContentColor provides palette.textPrimary, content = content)

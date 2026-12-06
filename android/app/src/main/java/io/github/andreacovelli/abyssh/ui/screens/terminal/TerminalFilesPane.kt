@@ -25,11 +25,13 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.model.UiTextException
 import io.github.andreacovelli.abyssh.model.toUiText
+import io.github.andreacovelli.abyssh.service.suspendRunCatching
 import io.github.andreacovelli.abyssh.service.terminal.FileTransfer
 import io.github.andreacovelli.abyssh.service.terminal.TransferEvent
 import io.github.andreacovelli.abyssh.service.terminal.TransferKind
@@ -49,7 +51,6 @@ import io.github.andreacovelli.abyssh.ui.screens.files.FileTransferActions
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 import java.io.File
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,7 +112,7 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
     fun openLink(entry: FileBrowserEntry) {
         val tabId = activeTabId ?: return
         scope.launch {
-            val mode = runCatching { vm.files.targetMode(tabId, entry.path) }.getOrNull()
+            val mode = suspendRunCatching { vm.files.targetMode(tabId, entry.path) }.getOrNull()
             when {
                 vm.activeTabId.value != tabId -> Unit
                 mode == null -> context.toast(resources.getString(R.string.files_link_broken, entry.name))
@@ -128,12 +129,11 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
             return
         }
         scope.launch {
-            runCatching { vm.files.targetMode(transfer.tabId, transfer.remotePath) }.fold(
+            suspendRunCatching { vm.files.targetMode(transfer.tabId, transfer.remotePath) }.fold(
                 onSuccess = { mode ->
                     if (mode == null) queue.resume(transfer.id) else dialog = FilePaneDialog.ReplaceOnResume(transfer, mode)
                 },
                 onFailure = { error ->
-                    if (error is CancellationException) throw error
                     context.toastFailure(resources, transfer.name, error)
                 },
             )
@@ -144,12 +144,11 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
     fun change(failure: Int, onDone: () -> Unit = {}, action: suspend (tabId: String) -> Unit) {
         val tabId = activeTabId ?: return
         scope.launch(Dispatchers.IO) {
-            val result = runCatching { action(tabId) }
+            val result = suspendRunCatching { action(tabId) }
             withContext(Dispatchers.Main) {
                 result.fold(
                     onSuccess = { onDone() },
                     onFailure = { error ->
-                        if (error is CancellationException) throw error
                         val message = error.toUiText(UiText.Raw("")).resolve(resources)
                         context.toast(resources.getString(failure, message), Toast.LENGTH_LONG)
                     },
@@ -161,7 +160,7 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
     val uploadLauncher = rememberPickerLauncher(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isEmpty()) return@rememberPickerLauncher
         scope.launch(Dispatchers.IO) {
-            val plan = runCatching { planUploads(context, vm.files, uris) }
+            val plan = suspendRunCatching { planUploads(context, vm.files, uris) }
             withContext(Dispatchers.Main) {
                 plan.fold(
                     onSuccess = { uploads ->
@@ -172,7 +171,6 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
                         }
                     },
                     onFailure = { error ->
-                        if (error is CancellationException) throw error
                         context.toast(error.toUiText(UiText.Raw(error.javaClass.simpleName)).resolve(resources), Toast.LENGTH_LONG)
                     },
                 )
@@ -411,7 +409,7 @@ private fun remoteFileCache(context: Context, name: String): File =
 
 /** An intent that views the cached file at [localUri] through the FileProvider. */
 private fun viewCachedFile(context: Context, localUri: String): Intent {
-    val file = File(checkNotNull(Uri.parse(localUri).path))
+    val file = File(checkNotNull(localUri.toUri().path))
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     val mime = MimeTypeMap.getSingleton()
         .getMimeTypeFromExtension(file.name.substringAfterLast('.', "").lowercase())

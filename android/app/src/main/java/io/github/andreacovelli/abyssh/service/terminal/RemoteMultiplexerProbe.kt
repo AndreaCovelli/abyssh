@@ -165,8 +165,8 @@ internal class RemoteMultiplexerProbe(
         val ssh = running.ssh
         // Decoded once at the end: a read can end inside a multi-byte character.
         val output = ByteArrayOutputStream()
-        val deadline = System.currentTimeMillis() + COMMAND_TIMEOUT_MS
-        while (System.currentTimeMillis() < deadline) {
+        val deadline = monotonicMillis() + COMMAND_TIMEOUT_MS
+        while (monotonicMillis() < deadline) {
             running.throwIfCancelled()
             val chunk = ssh.read(EXEC_READ_BYTES)
             when {

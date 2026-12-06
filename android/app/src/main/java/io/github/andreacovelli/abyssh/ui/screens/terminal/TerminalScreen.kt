@@ -229,6 +229,7 @@ private fun TerminalRouteEffects(
     hasTabsToShow: Boolean,
     onBack: () -> Unit,
 ) {
+    val resources = LocalResources.current
     val currentOnBack by rememberUpdatedState(onBack)
     // Saved, so recreating the activity doesn't open the new session again.
     var newSessionPending by rememberSaveable(route) { mutableStateOf(newSession) }
@@ -245,7 +246,9 @@ private fun TerminalRouteEffects(
         when {
             route.localShell -> if (vm.selectLocalShellTab() == null) {
                 launcher.open(
-                    TerminalRoute.localShellSpec,
+                    TerminalRoute.localShellSpec.copy(
+                        displayName = resources.getString(R.string.server_list_local_shell),
+                    ),
                     requiresVerification = restored && vm.localShellRequiresVerification,
                     onCancel = currentOnBack,
                 )

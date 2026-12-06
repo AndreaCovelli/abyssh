@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -90,10 +91,12 @@ fun TerminalTabStrip(
     val tabOffsets = remember { mutableStateMapOf<String, Int>() }
     val rowRootLeft = remember { mutableIntStateOf(0) }
     val titles = tabs.map { tab ->
-        val title by remember(tab) {
-            tab.sessionState.map { it.title?.takeIf(String::isNotBlank) }
-        }.collectAsStateWithLifecycle(initialValue = null)
-        title
+        key(tab.id) {
+            val title by remember(tab) {
+                tab.sessionState.map { it.title?.takeIf(String::isNotBlank) }
+            }.collectAsStateWithLifecycle(initialValue = null)
+            title
+        }
     }
     val titlePrefixCounts = titles
         .filterNotNull()

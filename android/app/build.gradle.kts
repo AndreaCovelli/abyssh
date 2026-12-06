@@ -53,7 +53,7 @@ room {
 // Robolectric fetches its Android runtime jar from Maven Central on first use, outside
 // Gradle, with no retry and into ~/.m2, which CI does not cache. Resolve it through
 // Gradle instead and copy it where Robolectric's offline mode looks for it.
-val robolectricRuntime: Configuration by configurations.creating {
+val robolectricRuntime = configurations.create("robolectricRuntime") {
     isCanBeConsumed = false
     isTransitive = false
 }
@@ -93,8 +93,6 @@ android {
                     abiFilters += filters
                 }
             }
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     }
 

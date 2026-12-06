@@ -7,9 +7,10 @@ import io.github.andreacovelli.abyssh.R
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.andreacovelli.abyssh.data.backup.BackupFormatException
 import io.github.andreacovelli.abyssh.data.backup.BackupImportPlan
 import io.github.andreacovelli.abyssh.data.backup.BackupPayload
@@ -35,14 +36,8 @@ class SettingsBackupViewModel(
 ) : AndroidViewModel(application) {
     companion object {
         fun factory(application: Application): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    if (modelClass.isAssignableFrom(SettingsBackupViewModel::class.java)) {
-                        @Suppress("UNCHECKED_CAST")
-                        return SettingsBackupViewModel(application) as T
-                    }
-                    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-                }
+            viewModelFactory {
+                initializer { SettingsBackupViewModel(application) }
             }
     }
 

@@ -8,7 +8,7 @@ import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.SshKey
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,7 +40,7 @@ class SealedDaoTest {
         db.openHelper.readableDatabase.query(sql).use { c -> c.moveToFirst(); c.getString(0) }
 
     @Test
-    fun `host secrets are sealed in the table and plain through the dao`() = runBlocking {
+    fun `host secrets are sealed in the table and plain through the dao`() = runTest {
         val dao = db.hostProfileDao()
         val id = dao.insert(
             HostProfile(name = "box", host = "10.0.0.1", username = "me", password = "hunter2", keyPassphrase = "pp"),
@@ -60,7 +60,7 @@ class SealedDaoTest {
     }
 
     @Test
-    fun `private keys are sealed in the table and plain through the dao`() = runBlocking {
+    fun `private keys are sealed in the table and plain through the dao`() = runTest {
         val dao = db.sshKeyDao()
         val pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"
         val id = dao.insert(SshKey(name = "k", privateKeyPem = pem, publicKeyOpenSsh = "ssh-ed25519 AAAA", createdAtEpochMs = 1))
@@ -72,7 +72,7 @@ class SealedDaoTest {
     }
 
     @Test
-    fun `secrets are bound to their row`() = runBlocking {
+    fun `secrets are bound to their row`() = runTest {
         val dao = db.hostProfileDao()
         val first = dao.insert(HostProfile(name = "a", host = "h", username = "u", password = "one"))
         val second = dao.insert(HostProfile(name = "b", host = "h", username = "u", password = "two"))
@@ -99,7 +99,7 @@ class SealedDaoTest {
     }
 
     @Test
-    fun `saving an edit keeps secrets that can't be opened`() = runBlocking {
+    fun `saving an edit keeps secrets that can't be opened`() = runTest {
         val dao = db.hostProfileDao()
         val id = dao.insert(HostProfile(name = "box", host = "h", username = "u"))
         val (password, passphrase) = storeUnreadableSecrets(id)
@@ -122,7 +122,7 @@ class SealedDaoTest {
     }
 
     @Test
-    fun `a typed secret replaces one that can't be opened and leaves the other`() = runBlocking {
+    fun `a typed secret replaces one that can't be opened and leaves the other`() = runTest {
         val dao = db.hostProfileDao()
         val id = dao.insert(HostProfile(name = "box", host = "h", username = "u"))
         val (_, passphrase) = storeUnreadableSecrets(id)
@@ -135,7 +135,7 @@ class SealedDaoTest {
     }
 
     @Test
-    fun `only the discarded secret that can't be opened is erased`() = runBlocking {
+    fun `only the discarded secret that can't be opened is erased`() = runTest {
         val dao = db.hostProfileDao()
         val id = dao.insert(HostProfile(name = "box", host = "h", username = "u"))
         val (_, passphrase) = storeUnreadableSecrets(id)
@@ -148,7 +148,7 @@ class SealedDaoTest {
     }
 
     @Test
-    fun `an empty value still clears a secret that opens`() = runBlocking {
+    fun `an empty value still clears a secret that opens`() = runTest {
         val dao = db.hostProfileDao()
         val id = dao.insert(HostProfile(name = "box", host = "h", username = "u", password = "pw", keyPassphrase = "pp"))
 
@@ -160,7 +160,7 @@ class SealedDaoTest {
     }
 
     @Test
-    fun `hosts with an explicit id and imported rows are sealed for that row`() = runBlocking {
+    fun `hosts with an explicit id and imported rows are sealed for that row`() = runTest {
         val dao = db.hostProfileDao()
         dao.insert(HostProfile(id = 42, name = "fixed", host = "h", username = "u", password = "pw"))
         assertEquals("pw", dao.getById(42)!!.password)
@@ -175,7 +175,7 @@ class SealedDaoTest {
     }
 
     @Test
-    fun `deleting a key clears it from hosts`() = runBlocking {
+    fun `deleting a key clears it from hosts`() = runTest {
         val keyId = db.sshKeyDao().insert(SshKey(name = "k", privateKeyPem = "pem", publicKeyOpenSsh = "", createdAtEpochMs = 0))
         val hostId = db.hostProfileDao().insert(
             HostProfile(name = "a", host = "h", username = "u", keyId = keyId, authMethod = AuthMethod.Key),

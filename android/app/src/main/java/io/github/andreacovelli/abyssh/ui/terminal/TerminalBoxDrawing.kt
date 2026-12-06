@@ -3,6 +3,7 @@ package io.github.andreacovelli.abyssh.ui.terminal
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import androidx.core.graphics.withClip
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -244,10 +245,9 @@ internal class TerminalBoxDrawing {
             path.moveTo(-overX, -overY)
             path.lineTo(width + overX, height + overY)
         }
-        canvas.save()
-        canvas.clipRect(0f, 0f, width, height)
-        stroke(canvas, geometry, color)
-        canvas.restore()
+        canvas.withClip(0f, 0f, width, height) {
+            stroke(this, geometry, color)
+        }
     }
 
     private fun stroke(canvas: Canvas, geometry: SpriteGeometry, color: Int) {

@@ -213,9 +213,6 @@ jobs:
       matrix:
         build: [debug, minified]
     env:
-      # Leave memory for the emulator.
-      GRADLE_OPTS: >-
-        -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8 -Dkotlin.daemon.jvm.options=-Xmx1g"
       SYSTEM_IMAGE: system-images;android-34;aosp_atd;x86_64
     steps:
       - name: Checkout
@@ -285,6 +282,7 @@ jobs:
             args=(dev34DebugAndroidTest)
           fi
           ./gradlew "${args[@]}" --console=plain \
+            -Pkotlin.daemon.jvmargs="-Xmx1g -XX:ReservedCodeCacheSize=320m" \
             -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
 
       - name: Check that tests ran

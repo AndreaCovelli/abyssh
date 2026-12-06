@@ -23,7 +23,7 @@ internal data class TerminalRoute(
     companion object {
         val localShellSpec = TabSpec(
             hostId = null,
-            displayName = "local shell",
+            displayName = "",
             host = "localhost",
             username = "android",
             authMethod = AuthMethod.None,

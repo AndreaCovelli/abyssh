@@ -8,9 +8,9 @@ import android.graphics.Picture
 import android.graphics.Rect
 import android.graphics.RectF
 import androidx.compose.ui.geometry.Offset
+import androidx.core.os.trace
 import io.github.andreacovelli.abyssh.service.terminal.TerminalRow
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
-import io.github.andreacovelli.abyssh.service.terminal.traceSection
 import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.max
@@ -107,7 +107,7 @@ internal class TerminalRenderer(private val fonts: TerminalFonts) {
     private var glyphPaints: TerminalTextPaints? = null
 
     fun draw(canvas: Canvas, frame: TerminalFrame, paints: TerminalTextPaints, placement: SnapshotPlacement) {
-        traceSection("TerminalRenderer.draw") {
+        trace("TerminalRenderer.draw") {
             canvas.withTranslation(placement.offsetX, placement.offsetY) {
                 if (placement.scale != 1f) scale(placement.scale, placement.scale)
                 drawRows(this, frame, paints)

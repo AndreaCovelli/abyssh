@@ -3,6 +3,7 @@ package io.github.andreacovelli.abyssh.data.db
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
+import androidx.room.MapColumn
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
@@ -66,7 +67,12 @@ abstract class HostProfileDao(private val db: AppDatabase) {
         "SELECT keyId AS keyId, COUNT(*) AS count FROM host_profiles " +
             "WHERE keyId IS NOT NULL GROUP BY keyId"
     )
-    abstract fun observeKeyUsage(): Flow<List<KeyUsageCount>>
+    abstract fun observeKeyUsage(): Flow<Map<
+        @MapColumn("keyId")
+        Long,
+        @MapColumn("count")
+        Int
+        >>
 
     /** The names of hosts with a saved password or passphrase that can't be opened. */
     suspend fun unreadableNames(): List<String> =
@@ -134,8 +140,6 @@ abstract class HostProfileDao(private val db: AppDatabase) {
                 db.secretBox.openOrNull(profile.keyPassphrase, SecretBox.hostKeyPassphrase(profile.id)).orEmpty(),
         )
 }
-
-data class KeyUsageCount(val keyId: Long, val count: Int)
 
 /** A selection of the secrets saved with a host. */
 data class SavedSecrets(val password: Boolean = false, val keyPassphrase: Boolean = false) {

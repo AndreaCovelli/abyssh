@@ -6,9 +6,10 @@ import io.github.andreacovelli.abyssh.R
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.room.withTransaction
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.data.repository.HostRepository
@@ -28,14 +29,8 @@ import kotlinx.coroutines.launch
 class KeysViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         fun factory(application: Application): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    if (modelClass.isAssignableFrom(KeysViewModel::class.java)) {
-                        @Suppress("UNCHECKED_CAST")
-                        return KeysViewModel(application) as T
-                    }
-                    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-                }
+            viewModelFactory {
+                initializer { KeysViewModel(application) }
             }
     }
 

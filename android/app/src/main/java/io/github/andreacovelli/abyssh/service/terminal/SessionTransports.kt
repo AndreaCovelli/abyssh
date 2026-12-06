@@ -40,7 +40,7 @@ internal fun idleReadDelayMs(idleForMs: Long): Long = when {
  * Paces a read loop with [idleReadDelayMs], and cuts the wait short when the user sends
  * input, so the reply is read at the active cadence instead of after a long idle sleep.
  */
-internal class ReadPacer(private val clock: () -> Long = System::currentTimeMillis) {
+internal class ReadPacer(private val clock: () -> Long = ::monotonicMillis) {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var lastActivityMs = clock()
 

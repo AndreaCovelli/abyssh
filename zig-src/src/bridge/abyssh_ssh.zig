@@ -41,7 +41,7 @@ const NativeSshSession = struct {
     username: ?[]u8 = null,
     hostkey_type: c_int = 0,
     hostkey_copy: ?[]u8 = null,
-    last_error: std.ArrayListUnmanaged(u8) = .empty,
+    last_error: std.ArrayList(u8) = .empty,
     // The last error is a status the SFTP server sent back, so the connection still works.
     last_error_is_sftp_status: bool = false,
     // An eventfd Kotlin signals to cancel the connection; Kotlin owns and closes it. Once
@@ -2292,13 +2292,13 @@ const openssh_pem_end = "-----END OPENSSH PRIVATE KEY-----";
 const aes_block_len = 16;
 
 /// Append a uint32 big-endian to an ArrayList.
-fn sshPutU32(list: *std.ArrayListUnmanaged(u8), value: u32) !void {
+fn sshPutU32(list: *std.ArrayList(u8), value: u32) !void {
     const bytes: [4]u8 = @bitCast(std.mem.nativeToBig(u32, value));
     try list.appendSlice(allocator, &bytes);
 }
 
 /// Append a length-prefixed SSH string to an ArrayList.
-fn sshPutString(list: *std.ArrayListUnmanaged(u8), data: []const u8) !void {
+fn sshPutString(list: *std.ArrayList(u8), data: []const u8) !void {
     try sshPutU32(list, @intCast(data.len));
     try list.appendSlice(allocator, data);
 }
@@ -2321,7 +2321,7 @@ fn sshGetString(data: []const u8, pos: *usize) ![]const u8 {
 
 /// Build the public key blob: string "ssh-ed25519" + string <32-byte pubkey>
 fn buildPublicKeyBlob(pub_key: [32]u8) ![]u8 {
-    var blob: std.ArrayListUnmanaged(u8) = .empty;
+    var blob: std.ArrayList(u8) = .empty;
     errdefer blob.deinit(allocator);
     try sshPutString(&blob, "ssh-ed25519");
     try sshPutString(&blob, &pub_key);
@@ -2333,7 +2333,7 @@ fn buildPublicKeyBlob(pub_key: [32]u8) ![]u8 {
 /// capacity for it, so the list never reallocates and leaves a copy behind, and wipes
 /// it after use.
 fn buildPrivateSection(
-    section: *std.ArrayListUnmanaged(u8),
+    section: *std.ArrayList(u8),
     seed: [32]u8,
     pub_key: [32]u8,
     comment: []const u8,
@@ -2374,7 +2374,7 @@ fn privateSectionCapacity(comment: []const u8) usize {
 }
 
 /// Wipes a list that held a secret, including spare capacity, then frees it.
-fn deinitSecretList(list: *std.ArrayListUnmanaged(u8)) void {
+fn deinitSecretList(list: *std.ArrayList(u8)) void {
     std.crypto.secureZero(u8, list.allocatedSlice());
     list.deinit(allocator);
 }
@@ -2427,7 +2427,7 @@ fn decodePem(pem: []const u8, begin: []const u8, end: []const u8) ![]u8 {
 
     // Reserve the whole body up front so the list never reallocates and leaves a copy
     // of the key behind.
-    var cleaned: std.ArrayListUnmanaged(u8) = .empty;
+    var cleaned: std.ArrayList(u8) = .empty;
     try cleaned.ensureTotalCapacityPrecise(allocator, end_idx - body_start);
     defer deinitSecretList(&cleaned);
     for (pem[body_start..end_idx]) |ch| {
@@ -2495,7 +2495,7 @@ fn generateEd25519Key(
     const check = std.mem.readInt(u32, &check_bytes, .little);
 
     // Build private section (plaintext)
-    var private_list: std.ArrayListUnmanaged(u8) = .empty;
+    var private_list: std.ArrayList(u8) = .empty;
     try private_list.ensureTotalCapacityPrecise(allocator, privateSectionCapacity(comment));
     defer deinitSecretList(&private_list);
     try buildPrivateSection(&private_list, seed, pub_key, comment, check);
@@ -2507,7 +2507,7 @@ fn generateEd25519Key(
 
     // Assemble the full openssh-key-v1 binary. Without a passphrase it holds the
     // private key, so reserve room for every field up front and wipe it afterwards.
-    var key_data: std.ArrayListUnmanaged(u8) = .empty;
+    var key_data: std.ArrayList(u8) = .empty;
     try key_data.ensureTotalCapacityPrecise(
         allocator,
         openssh_auth_magic.len + (4 + "aes256-ctr".len) + (4 + "bcrypt".len) +
@@ -2526,7 +2526,7 @@ fn generateEd25519Key(
         try sshPutString(&key_data, "bcrypt");
 
         // kdfoptions: string(salt) + uint32(rounds)
-        var kdf_opts: std.ArrayListUnmanaged(u8) = .empty;
+        var kdf_opts: std.ArrayList(u8) = .empty;
         defer kdf_opts.deinit(allocator);
         var salt: [openssh_salt_len]u8 = undefined;
         std.c.arc4random_buf(&salt, salt.len);

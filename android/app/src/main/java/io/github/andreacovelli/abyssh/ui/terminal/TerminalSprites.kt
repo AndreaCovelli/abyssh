@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import androidx.core.graphics.withClip
 import androidx.core.graphics.withTranslation
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -154,10 +155,9 @@ internal class TerminalSprites {
             curvePaint.style = Paint.Style.STROKE
             curvePaint.strokeWidth = geometry.light.toFloat()
             curvePaint.strokeJoin = Paint.Join.MITER
-            canvas.save()
-            canvas.clipRect(0f, 0f, width, height)
-            canvas.drawPath(path, curvePaint)
-            canvas.restore()
+            canvas.withClip(0f, 0f, width, height) {
+                drawPath(path, curvePaint)
+            }
         }
     }
 }

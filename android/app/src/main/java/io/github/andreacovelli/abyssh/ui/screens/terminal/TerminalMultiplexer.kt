@@ -9,6 +9,7 @@ import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.model.MultiplexerType
 import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerRegistry
 import io.github.andreacovelli.abyssh.service.multiplexer.RemoteMultiplexerSession
+import io.github.andreacovelli.abyssh.service.suspendRunCatching
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
 import io.github.andreacovelli.abyssh.service.terminal.RemoteMultiplexerSessions
 import io.github.andreacovelli.abyssh.service.terminal.TabSpec
@@ -104,7 +105,7 @@ class TerminalMultiplexer internal constructor(
         val duplicateSpec = spec.withNewSession()
         scope.launch(Dispatchers.IO) {
             try {
-                val result = runCatching { sessionRepository.multiplexerSessions.resolveName(duplicateSpec) }
+                val result = suspendRunCatching { sessionRepository.multiplexerSessions.resolveName(duplicateSpec) }
                 withContext(Dispatchers.Main) {
                     result.fold(
                         onSuccess = { name -> sessionRepository.openTab(duplicateSpec.copy(multiplexerSessionName = name)) },
@@ -368,7 +369,7 @@ class TerminalMultiplexer internal constructor(
         // On the main thread: the listing picks a tmux connection from the open tabs, and
         // moves to the IO thread itself when it opens a new one.
         scope.launch(Dispatchers.Main) {
-            val result = runCatching { sessionRepository.multiplexerSessions.list(spec) }
+            val result = suspendRunCatching { sessionRepository.multiplexerSessions.list(spec) }
             val stale = requestGeneration != sessionListGeneration ||
                 sessionRepository.activeTab.value?.id != sourceTabId
             if (stale) return@launch
@@ -405,7 +406,7 @@ class TerminalMultiplexer internal constructor(
         val nextSpec = tab.spec.withNewSession()
         _state.update { it.copy(sessionCreating = true, sessionsError = null) }
         scope.launch(Dispatchers.IO) {
-            val result = runCatching { sessionRepository.multiplexerSessions.resolveName(nextSpec) }
+            val result = suspendRunCatching { sessionRepository.multiplexerSessions.resolveName(nextSpec) }
             withContext(Dispatchers.Main) {
                 _state.update { it.copy(sessionCreating = false) }
                 result.fold(
@@ -442,7 +443,7 @@ class TerminalMultiplexer internal constructor(
         val spec = sessionRepository.activeTab.value?.spec?.withDefaultMultiplexer() ?: return
         _state.update { it.copy(sessionsLoading = true, sessionsError = null) }
         scope.launch(Dispatchers.IO) {
-            val result = runCatching { sessionRepository.multiplexerSessions.kill(spec, name) }
+            val result = suspendRunCatching { sessionRepository.multiplexerSessions.kill(spec, name) }
             withContext(Dispatchers.Main) {
                 _state.update { it.copy(sessionsLoading = false) }
                 result.fold(

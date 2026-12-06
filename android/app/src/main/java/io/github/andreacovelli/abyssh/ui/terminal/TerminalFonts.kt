@@ -10,7 +10,7 @@ import androidx.core.content.res.ResourcesCompat
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.service.terminal.TerminalRow
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
-import io.github.andreacovelli.abyssh.ui.theme.LocalChuFont
+import io.github.andreacovelli.abyssh.ui.theme.LocalAbyssFont
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -126,7 +126,7 @@ internal data class PrimaryStyleFaces(
 @Composable
 internal fun rememberTerminalFonts(): TerminalFonts {
     val context = LocalContext.current
-    val fontOption = LocalChuFont.current
+    val fontOption = LocalAbyssFont.current
     return remember(context, fontOption) {
         TerminalFonts(
             primary = context.loadFont(fontOption.regularFontResId, Typeface.MONOSPACE),

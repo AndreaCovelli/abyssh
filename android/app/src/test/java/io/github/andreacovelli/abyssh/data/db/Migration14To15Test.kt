@@ -7,7 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.andreacovelli.abyssh.data.secure.SecretBox
 import io.github.andreacovelli.abyssh.data.secure.sealV1
 import javax.crypto.spec.SecretKeySpec
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -31,7 +31,7 @@ class Migration14To15Test {
     }
 
     @Test
-    fun `clears dangling keys, adds the foreign key and seals secrets for their row`() = runBlocking {
+    fun `clears dangling keys, adds the foreign key and seals secrets for their row`() = runTest {
         createVersion14 { db ->
             db.execSQL(
                 "INSERT INTO ssh_keys (id, name, algorithm, privateKeyPem, publicKeyOpenSsh, createdAtEpochMs) " +

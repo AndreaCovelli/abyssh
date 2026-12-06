@@ -2,9 +2,10 @@ package io.github.andreacovelli.abyssh.ui.screens.terminal
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.data.repository.HostRepository
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
@@ -153,14 +154,8 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     companion object {
         fun factory(application: Application): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    if (modelClass.isAssignableFrom(TerminalViewModel::class.java)) {
-                        @Suppress("UNCHECKED_CAST")
-                        return TerminalViewModel(application) as T
-                    }
-                    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-                }
+            viewModelFactory {
+                initializer { TerminalViewModel(application) }
             }
     }
 }

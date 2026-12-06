@@ -64,6 +64,7 @@ class MainActivity : FragmentActivity() {
             statusBarStyle = SystemBarStyle.dark(0x00000000),
             navigationBarStyle = SystemBarStyle.dark(0x00000000),
         )
+        GhosttyThemeRegistry.init(this)
         setContent {
             CompositionLocalProvider(LocalEscapeKeyBack provides escapeKeyBack) {
                 AppRoot()
@@ -97,7 +98,6 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun AppRoot() {
     val context = LocalContext.current
-    GhosttyThemeRegistry.init(context)
     val settings = SettingsRepository.getInstance(context)
     val fontName by settings.fontName.collectAsStateWithLifecycle()
     val themeName by settings.theme.darkThemeName.collectAsStateWithLifecycle()

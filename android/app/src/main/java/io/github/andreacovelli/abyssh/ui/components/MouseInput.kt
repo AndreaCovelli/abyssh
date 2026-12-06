@@ -19,6 +19,7 @@ import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.dp
 
 /** Runs [onClick] when a mouse's right button is pressed and released over the element. */
@@ -41,6 +42,12 @@ private data class MouseButtonClickElement(
     override fun update(node: MouseButtonClickNode) {
         node.button = button
         node.onClick = onClick
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "mouseButtonClick"
+        properties["button"] = button
+        properties["onClick"] = onClick
     }
 }
 
