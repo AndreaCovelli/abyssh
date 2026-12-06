@@ -17,6 +17,7 @@ import androidx.compose.ui.res.stringResource
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -400,7 +401,6 @@ private fun EmptyState(filtered: Boolean) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LocalShellCard(
     isOpen: Boolean,
@@ -414,7 +414,7 @@ private fun LocalShellCard(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 114.dp)
-            .combinedClickable(onClick = onOpen),
+            .clickable(onClick = onOpen),
         background = colors.surfaceVariant,
         border = if (isOpen) colors.success else colors.border,
     ) {

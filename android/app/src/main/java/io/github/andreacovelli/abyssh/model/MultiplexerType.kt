@@ -11,8 +11,6 @@ enum class MultiplexerType(
     ;
 
     companion object {
-        val runtimeOptions: List<MultiplexerType> = entries.filter { it.runtimeSupported }
-
         fun fromPersistedValue(value: String): MultiplexerType? =
             entries.firstOrNull { it.id == value } ?: entries.firstOrNull { it.name == value }
     }

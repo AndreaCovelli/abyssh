@@ -278,11 +278,8 @@ class SettingsBackupViewModel(
     }
 
     private fun clearAllState() {
-        _exportPassphrase.value = ""
-        _exportPassphraseConfirm.value = ""
-        _importPassphrase.value = ""
-        _importPlan.value = null
-        cachedPayload = null
+        clearExportPassphrase()
+        clearImportState()
         _error.value = null
         _success.value = null
     }

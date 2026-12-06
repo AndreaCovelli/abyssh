@@ -15,8 +15,6 @@ const jni_util = @import("jni_util.zig");
 
 const allocator = std.heap.c_allocator;
 const log = android_log.scoped("AbyssKittyNative");
-const verbose_kitty_logs = false;
-const verbose_snapshot_perf_logs = false;
 // Header layout (LE i32 fields):
 //   0  cols
 //   1  rows
@@ -198,9 +196,6 @@ const AbysshTerminal = struct {
     image_snapshot_buffer: std.ArrayListUnmanaged(u8) = .empty,
     pty_write_buffer: std.ArrayListUnmanaged(u8) = .empty,
     pty_write_len: usize = 0,
-    snapshot_perf_calls: u64 = 0,
-    snapshot_perf_total_ns: u64 = 0,
-    snapshot_perf_last_log_ns: i64 = 0,
 };
 
 const AbysshStreamHandler = struct {
@@ -308,72 +303,6 @@ fn rgbFromBytes(bytes: [*c]const u8) ghostty.color.RGB {
 
 fn terminalFromHandler(handler: *ghostty.TerminalStream.Handler) *AbysshTerminal {
     return @fieldParentPtr("terminal", handler.terminal);
-}
-
-fn logInfo(comptime fmt: []const u8, args: anytype) void {
-    if (!verbose_kitty_logs) return;
-    log.info(fmt, args);
-}
-
-fn maybeLogSnapshotPerf(
-    terminal: *AbysshTerminal,
-    cols: usize,
-    rows: usize,
-    extras_records: usize,
-    non_blank_cells: usize,
-    total_size: usize,
-    update_ns: i128,
-    build_ns: i128,
-    total_ns: i128,
-) void {
-    if (!verbose_snapshot_perf_logs) return;
-    if (total_ns <= 0) return;
-
-    const total_u64: u64 = @intCast(total_ns);
-    terminal.snapshot_perf_calls += 1;
-    terminal.snapshot_perf_total_ns +%= total_u64;
-
-    const now: i64 = @intCast(time.nanoTimestamp());
-    const slow = total_ns >= 8 * std.time.ns_per_ms or update_ns >= 4 * std.time.ns_per_ms or build_ns >= 6 * std.time.ns_per_ms;
-    const interval_elapsed = now - terminal.snapshot_perf_last_log_ns >= std.time.ns_per_s;
-    if (!slow and !interval_elapsed) return;
-
-    const avg_ns = if (terminal.snapshot_perf_calls > 0)
-        terminal.snapshot_perf_total_ns / terminal.snapshot_perf_calls
-    else
-        0;
-
-    const total_ms = @as(f64, @floatFromInt(total_u64)) / @as(f64, @floatFromInt(std.time.ns_per_ms));
-    const avg_ms = @as(f64, @floatFromInt(avg_ns)) / @as(f64, @floatFromInt(std.time.ns_per_ms));
-    const update_ms = @as(f64, @floatFromInt(@as(u64, @intCast(update_ns)))) / @as(f64, @floatFromInt(std.time.ns_per_ms));
-    const build_ms = @as(f64, @floatFromInt(@as(u64, @intCast(build_ns)))) / @as(f64, @floatFromInt(std.time.ns_per_ms));
-
-    log.warn(
-        "snapshot_perf total={d:.2}ms avg={d:.2}ms update={d:.2}ms build={d:.2}ms grid={}x{} extras={} non_blank={} bytes={} calls={}",
-        .{ total_ms, avg_ms, update_ms, build_ms, cols, rows, extras_records, non_blank_cells, total_size, terminal.snapshot_perf_calls },
-    );
-    terminal.snapshot_perf_last_log_ns = now;
-}
-
-fn logKittyState(stage: []const u8, terminal: *AbysshTerminal) void {
-    const storage = &terminal.terminal.screens.active.kitty_images;
-    const viewport_top = terminal.terminal.screens.active.pages.getTopLeft(.viewport);
-    logInfo(
-        "kitty_state stage={s} images={} placements={} loading={} total_bytes={} viewport=({}, {}) term={}x{} cell={}x{}",
-        .{
-            stage,
-            storage.images.count(),
-            storage.placements.count(),
-            storage.loading != null,
-            storage.total_bytes,
-            viewport_top.x,
-            viewport_top.y,
-            terminal.cols,
-            terminal.rows,
-            terminal.cell_width,
-            terminal.cell_height,
-        },
-    );
 }
 
 /// Sets the list's length to `size_needed`. Capacity grows geometrically, so a buffer
@@ -524,7 +453,6 @@ fn abysshDecodePng(alloc: std.mem.Allocator, data: []const u8) ghostty.sys.Decod
     var h: u32 = 0;
     const pixels = zignal_png.decodePng(data.ptr, data.len, max_kitty_image_pixels, max_image_side.load(.monotonic), &w, &h) orelse return error.InvalidData;
     defer zignal_png.freePixels(pixels, w, h);
-    logInfo("decode_png ok bytes={} width={} height={}", .{ data.len, w, h });
 
     const pixel_len = @as(usize, w) * @as(usize, h) * 4;
     const out = try alloc.alloc(u8, pixel_len);
@@ -548,7 +476,7 @@ var max_image_side = std.atomic.Value(u32).init(image_downscale.ghostty_max_side
 /// How long a synchronized output hold may keep the screen frozen, as in Ghostty.
 const sync_hold_timeout_ms: u64 = 1000;
 
-export fn update_render_state(terminal: ?*AbysshTerminal) callconv(.c) void {
+fn update_render_state(terminal: ?*AbysshTerminal) void {
     const t = terminal orelse return;
     if (syncHoldRemainingMs(t) == null) refreshRenderState(t);
     updateMetadata(t);
@@ -589,7 +517,7 @@ fn abysshRenderHold(handler: *ghostty.TerminalStream.Handler, held: bool) void {
 // 50 MB; this bounds what crosses JNI.
 const max_scrollback_limit_bytes: i32 = 100_000_000;
 
-export fn abyssh_create_terminal(cols: c.jint, rows: c.jint, max_scrollback_bytes: c.jint) callconv(.c) c.jlong {
+fn abyssh_create_terminal(cols: c.jint, rows: c.jint, max_scrollback_bytes: c.jint) c.jlong {
     const terminal = createTerminal(cols, rows, max_scrollback_bytes) catch return 0;
     return jni_util.toHandle(terminal);
 }
@@ -616,7 +544,7 @@ fn createTerminal(cols: c.jint, rows: c.jint, max_scrollback_bytes: c.jint) !*Ab
             // Ghostty also accepts /tmp and /dev/shm. Ghostty 1.3 used $TMPDIR,
             // which an Android app process doesn't set, so it was /tmp too.
             .temporary_file = .{ .enabled = .{ .directory = "/tmp" } },
-            .shared_memory = true,
+            .shared_memory = false,
         },
     });
     errdefer inner.deinit(allocator);
@@ -653,7 +581,7 @@ fn createTerminal(cols: c.jint, rows: c.jint, max_scrollback_bytes: c.jint) !*Ab
     return terminal;
 }
 
-export fn abyssh_destroy_terminal(handle: c.jlong) callconv(.c) void {
+fn abyssh_destroy_terminal(handle: c.jlong) void {
     const terminal = abysshFromHandle(handle) orelse return;
     terminal.snapshot_buffer.deinit(allocator);
     terminal.snapshot_extras_scratch.deinit(allocator);
@@ -993,18 +921,6 @@ fn writeIntLe(comptime T: type, buffer: []u8, offset: usize, value: T) void {
     @memcpy(buffer[offset .. offset + @sizeOf(T)], std.mem.asBytes(&le_value));
 }
 
-export fn shm_open(name: [*:0]const u8, oflag: c_int, mode: c_uint) callconv(.c) c_int {
-    _ = name;
-    _ = oflag;
-    _ = mode;
-    return -1;
-}
-
-export fn shm_unlink(name: [*:0]const u8) callconv(.c) c_int {
-    _ = name;
-    return -1;
-}
-
 fn resolvedStyle(render_cell: ghostty.RenderState.Cell) ghostty.Style {
     return if (render_cell.raw.style_id != 0) render_cell.style else .{};
 }
@@ -1035,13 +951,11 @@ fn cellHasExtras(render_cell: ghostty.RenderState.Cell) bool {
 /// or libghostty asks for a full redraw. Consumes the render state's dirty
 /// flags, so the caller must pass `full_requested` whenever it lost the
 /// previous snapshot.
-export fn abyssh_build_text_snapshot(handle: c.jlong, full_requested: bool, out_size: [*c]usize) callconv(.c) ?[*]u8 {
+fn abyssh_build_text_snapshot(handle: c.jlong, full_requested: bool, out_size: [*c]usize) ?[*]u8 {
     const terminal = abysshFromHandle(handle) orelse return null;
     if (out_size == null) return null;
 
-    const t_start = time.nanoTimestamp();
     update_render_state(terminal);
-    const t_after_update = time.nanoTimestamp();
 
     const cols: usize = terminal.render_state.cols;
     const rows: usize = terminal.render_state.rows;
@@ -1124,7 +1038,6 @@ export fn abyssh_build_text_snapshot(handle: c.jlong, full_requested: bool, out_
 
     terminal.snapshot_extras_scratch.clearRetainingCapacity();
     var extras_records: usize = 0;
-    var non_blank_cells: usize = 0;
 
     var slot: usize = 0;
     for (row_cells[0..rows], row_dirty[0..rows], 0..) |cells, *dirty, y| {
@@ -1178,7 +1091,6 @@ export fn abyssh_build_text_snapshot(handle: c.jlong, full_requested: bool, out_
             }
 
             const serialized_cp = resolvedCodepoint(render_cell);
-            if (serialized_cp != 0 and serialized_cp != 32) non_blank_cells += 1;
             writeIntLe(i32, buffer[0..base_total_size], base, @intCast(serialized_cp));
             buffer[base + 4] = fg.r;
             buffer[base + 5] = fg.g;
@@ -1204,19 +1116,6 @@ export fn abyssh_build_text_snapshot(handle: c.jlong, full_requested: bool, out_
 
     if (extras_records == 0) {
         out_size.* = base_total_size;
-
-        const t_end = time.nanoTimestamp();
-        maybeLogSnapshotPerf(
-            terminal,
-            cols,
-            rows,
-            extras_records,
-            non_blank_cells,
-            base_total_size,
-            t_after_update - t_start,
-            t_end - t_after_update,
-            t_end - t_start,
-        );
         return buffer;
     }
 
@@ -1245,19 +1144,6 @@ export fn abyssh_build_text_snapshot(handle: c.jlong, full_requested: bool, out_
     std.debug.assert(write_ptr == total_size);
 
     out_size.* = total_size;
-
-    const t_end = time.nanoTimestamp();
-    maybeLogSnapshotPerf(
-        terminal,
-        cols,
-        rows,
-        extras_records,
-        non_blank_cells,
-        total_size,
-        t_after_update - t_start,
-        t_end - t_after_update,
-        t_end - t_start,
-    );
     return buffer;
 }
 
@@ -1401,7 +1287,6 @@ fn buildImageSnapshot(env: *c.JNIEnv, handle: c.jlong, cached: []const u64, buff
     const buffer_slots: usize = @intCast(@max(env.*.*.GetArrayLength.?(env, buffers), 0));
     var sent: [MAX_KITTY_IMAGES]u64 = undefined;
     var sent_count: usize = 0;
-    logKittyState("image_snapshot_begin", terminal);
 
     // RenderState resolves every kitty placement to viewport cells: fixed,
     // relative (P=/Q=), and unicode placeholder runs, one per row.
@@ -1522,14 +1407,14 @@ fn ghosttyMouseEncodeOptions(terminal: *AbysshTerminal, any_button_pressed: bool
     return opts;
 }
 
-export fn abyssh_poll_title_ptr(handle: c.jlong) callconv(.c) ?[*:0]const u8 {
+fn abyssh_poll_title_ptr(handle: c.jlong) ?[*:0]const u8 {
     const terminal = abysshFromHandle(handle) orelse return null;
     if (!terminal.title_dirty) return null;
     terminal.title_dirty = false;
     return if (terminal.title) |title| @ptrCast(title) else "";
 }
 
-export fn abyssh_poll_pwd_ptr(handle: c.jlong) callconv(.c) ?[*:0]const u8 {
+fn abyssh_poll_pwd_ptr(handle: c.jlong) ?[*:0]const u8 {
     const terminal = abysshFromHandle(handle) orelse return null;
     if (!terminal.pwd_dirty) return null;
     terminal.pwd_dirty = false;
@@ -1543,14 +1428,14 @@ fn abyssh_poll_clipboard(handle: c.jlong) ?[]const u8 {
     return if (terminal.clipboard) |clipboard| clipboard[0..terminal.clipboard_len] else &.{};
 }
 
-export fn abyssh_drain_bell_count(handle: c.jlong) callconv(.c) c.jint {
+fn abyssh_drain_bell_count(handle: c.jlong) c.jint {
     const terminal = abysshFromHandle(handle) orelse return 0;
     const count = terminal.bell_count;
     terminal.bell_count = 0;
     return @intCast(count);
 }
 
-export fn abyssh_apply_default_colors(handle: c.jlong, has_fg: bool, fg: [*c]const u8, has_bg: bool, bg: [*c]const u8, has_cursor: bool, cursor: [*c]const u8, has_palette: bool, palette: [*c]const u8) callconv(.c) void {
+fn abyssh_apply_default_colors(handle: c.jlong, has_fg: bool, fg: [*c]const u8, has_bg: bool, bg: [*c]const u8, has_cursor: bool, cursor: [*c]const u8, has_palette: bool, palette: [*c]const u8) void {
     const terminal = abysshFromHandle(handle) orelse return;
 
     terminal.terminal.colors.foreground = if (has_fg) ghostty.color.DynamicRGB.init(rgbFromBytes(fg)) else .unset;
@@ -1573,13 +1458,13 @@ export fn abyssh_apply_default_colors(handle: c.jlong, has_fg: bool, fg: [*c]con
     update_render_state(terminal);
 }
 
-export fn abyssh_set_color_scheme(handle: c.jlong, scheme: c.jint) callconv(.c) void {
+fn abyssh_set_color_scheme(handle: c.jlong, scheme: c.jint) void {
     const terminal = abysshFromHandle(handle) orelse return;
     terminal.color_scheme = if (scheme == 0) .light else .dark;
     terminal.color_scheme_set = true;
 }
 
-export fn abyssh_set_mouse_encoding_size(handle: c.jlong, screen_width: c.jint, screen_height: c.jint, cell_width: c.jint, cell_height: c.jint, padding_top: c.jint, padding_bottom: c.jint, padding_left: c.jint, padding_right: c.jint) callconv(.c) void {
+fn abyssh_set_mouse_encoding_size(handle: c.jlong, screen_width: c.jint, screen_height: c.jint, cell_width: c.jint, cell_height: c.jint, padding_top: c.jint, padding_bottom: c.jint, padding_left: c.jint, padding_right: c.jint) void {
     const terminal = abysshFromHandle(handle) orelse return;
     terminal.mouse_size = .{
         .screen_width = @intCast(clampI32(screen_width, 1, 1)),
@@ -1594,7 +1479,7 @@ export fn abyssh_set_mouse_encoding_size(handle: c.jlong, screen_width: c.jint, 
     terminal.mouse_size_set = true;
 }
 
-export fn abyssh_write_remote(handle: c.jlong, data_ptr: [*c]const u8, data_len: usize) callconv(.c) void {
+fn abyssh_write_remote(handle: c.jlong, data_ptr: [*c]const u8, data_len: usize) void {
     const terminal = abysshFromHandle(handle) orelse return;
     if (data_ptr == null or data_len == 0) return;
     const data = data_ptr[0..data_len];
@@ -1602,7 +1487,7 @@ export fn abyssh_write_remote(handle: c.jlong, data_ptr: [*c]const u8, data_len:
     update_render_state(terminal);
 }
 
-export fn abyssh_resize(handle: c.jlong, cols: c.jint, rows: c.jint, cell_width: c.jint, cell_height: c.jint) callconv(.c) void {
+fn abyssh_resize(handle: c.jlong, cols: c.jint, rows: c.jint, cell_width: c.jint, cell_height: c.jint) void {
     const terminal = abysshFromHandle(handle) orelse return;
     const new_cols: u16 = gridDimension(cols, max_grid_cols, terminal.cols);
     const new_rows: u16 = gridDimension(rows, max_grid_rows, terminal.rows);
@@ -1663,7 +1548,7 @@ fn takeWheelEvents(terminal: *AbysshTerminal, delta: i32) i32 {
 /// scrolls the scrollback. A [momentum] step, from a fling after the finger
 /// lifts, reaches a program capped, as scroll_momentum.zig describes, so a flick
 /// never floods it with keys. Returns whether anything changed.
-export fn abyssh_scroll(handle: c.jlong, delta: c.jint, x: c.jfloat, y: c.jfloat, momentum: bool) callconv(.c) bool {
+fn abyssh_scroll(handle: c.jlong, delta: c.jint, x: c.jfloat, y: c.jfloat, momentum: bool) bool {
     const terminal = abysshFromHandle(handle) orelse return false;
     if (delta == 0) return false;
     const now = time.monotonicMillis();
@@ -1771,7 +1656,7 @@ fn sendCursorKeys(terminal: *AbysshTerminal, delta: i32) bool {
 /// Scrolls the viewport to the active area, and returns whether it moved. Every key
 /// calls this, and the view is nearly always there already, so the caller skips the
 /// snapshot that would only delay the key and the echo after it.
-export fn abyssh_scroll_to_active(handle: c.jlong) callconv(.c) bool {
+fn abyssh_scroll_to_active(handle: c.jlong) bool {
     const terminal = abysshFromHandle(handle) orelse return false;
     if (terminal.terminal.screens.active.pages.viewport == .active) return false;
     terminal.terminal.scrollViewport(.{ .bottom = {} });

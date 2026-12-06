@@ -19,10 +19,6 @@ class SshKeyRepository(
 
     suspend fun getById(id: Long): SshKey? = dao.getById(id)
 
-    suspend fun getAll(): List<SshKey> = dao.getAll()
-
-    suspend fun insert(key: SshKey): Long = dao.insert(key)
-
     suspend fun deleteById(id: Long) = dao.deleteById(id)
 
     suspend fun generate(nameHint: String, passphrase: String = ""): KeyGenerationResult {
@@ -74,7 +70,6 @@ class SshKeyRepository(
     suspend fun rename(id: Long, newName: String): RenameResult {
         val name = newName.trim()
         if (name.isBlank()) return RenameResult.Blank
-        if (dao.nameExists(name, excludeId = id)) return RenameResult.NameTaken
         return try {
             dao.rename(id, name)
             RenameResult.Success

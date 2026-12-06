@@ -21,7 +21,6 @@ class LocalNetworkAccess(context: Context) {
     /** Whether Android enforces the permission for this app and the user has not granted it. */
     val isRestricted: Boolean
         get() = Build.VERSION.SDK_INT >= LOCAL_NETWORK_API &&
-            context.applicationInfo.targetSdkVersion >= LOCAL_NETWORK_API &&
             ContextCompat.checkSelfPermission(context, PERMISSION) != PackageManager.PERMISSION_GRANTED
 
     /** Whether Android would block a connection to [host] now. Resolves [host]: call it off the main thread. */

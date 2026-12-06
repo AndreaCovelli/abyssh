@@ -37,8 +37,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import io.github.andreacovelli.abyssh.data.backup.BackupImportPlan
+import io.github.andreacovelli.abyssh.data.backup.ABYSSH_BACKUP_EXTENSION
 import io.github.andreacovelli.abyssh.data.backup.ABYSSH_BACKUP_MIME_TYPE
+import io.github.andreacovelli.abyssh.data.backup.BackupImportPlan
 import io.github.andreacovelli.abyssh.data.backup.KeyImportAction
 import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.ui.components.AbyssBottomSheet
@@ -735,5 +736,5 @@ private fun PostConnectCommand(command: String?) {
 
 private fun defaultBackupFileName(): String {
     val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-    return "abyssh-ssh-hosts-backup-$date.abyssh-backup"
+    return "abyssh-ssh-hosts-backup-$date.$ABYSSH_BACKUP_EXTENSION"
 }

@@ -44,7 +44,6 @@ fun AbyssTextField(
     singleLine: Boolean = false,
     maxLines: Int = Int.MAX_VALUE,
     showLabel: Boolean = true,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions(
         capitalization = KeyboardCapitalization.None,
         autoCorrectEnabled = false,
@@ -99,11 +98,7 @@ fun AbyssTextField(
         } else {
             null
         },
-        visualTransformation = when {
-            !secret -> visualTransformation
-            revealed -> VisualTransformation.None
-            else -> PasswordVisualTransformation()
-        },
+        visualTransformation = if (!secret || revealed) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = keyboardOptions
             .let { if (secret) it.copy(keyboardType = KeyboardType.Password) else it }
             .let { if (onSubmit != null) it.copy(imeAction = ImeAction.Done) else it },

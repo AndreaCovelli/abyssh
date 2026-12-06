@@ -8,9 +8,6 @@ import io.github.andreacovelli.abyssh.ui.components.AbyssCloseButton
 import io.github.andreacovelli.abyssh.R
 import androidx.compose.ui.res.stringResource
 import android.view.inputmethod.InputMethodManager
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.LocalIndication
@@ -96,73 +93,71 @@ fun CommandPalette(
     }
     HideSoftKeyboardOnShow()
 
-    AnimatedVisibility(visible = true, enter = fadeIn(), exit = fadeOut()) {
-        Box(
-            modifier =
-                Modifier.fillMaxSize()
-                    .background(colors.background)
-                    // No indication: a hovered or focused scrim would tint the whole screen.
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    ),
-        ) {
-            Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                // The panel scrolls in the space above the accessory bar, so its end stays in view.
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    Column(
-                        modifier =
-                            Modifier.align(Alignment.TopCenter)
-                                .windowInsetsPadding(
-                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-                                )
-                                .padding(top = 56.dp, start = 16.dp, end = 16.dp, bottom = 8.dp)
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.large)
-                                .background(colors.surface)
-                                .border(1.dp, colors.border.copy(alpha = 0.65f), MaterialTheme.shapes.large)
-                                // Swallow clicks so only the space around the panel dismisses it.
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = {},
-                                )
-                                // The tab list scrolls first, then the panel, so the sessions below stay in reach.
-                                .verticalScroll(rememberScrollState()),
-                    ) {
-                        PaletteHeader(shown = entries.size, total = tabs.size)
-                        if (entries.isNotEmpty()) {
-                            PaletteTabList(
-                                entries = entries,
-                                activeTabId = activeTabId,
-                                focusedTabIndex = focusedTabIndex.coerceIn(0, maxIndex),
-                                canClose = tabs.size > 1,
-                                onFocusTab = onFocusedTabIndexChange,
-                                onSelectTab = onSelectTab,
-                                onCloseTab = onCloseTab,
+    Box(
+        modifier =
+            Modifier.fillMaxSize()
+                .background(colors.background)
+                // No indication: a hovered or focused scrim would tint the whole screen.
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+    ) {
+        Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            // The panel scrolls in the space above the accessory bar, so its end stays in view.
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Column(
+                    modifier =
+                        Modifier.align(Alignment.TopCenter)
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                             )
-                        }
-                        entries.getOrNull(focusedTabIndex)?.first?.let { FocusedTabPreview(it) }
-                        PaletteDivider()
-                        PaletteFooter(
-                            onSearch = onSearch,
-                            onAddTab = onAddTab,
-                            addsWindow = tabs.firstOrNull { it.id == activeTabId }?.spec?.usesTmuxControlMode == true,
+                            .padding(top = 56.dp, start = 16.dp, end = 16.dp, bottom = 8.dp)
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.large)
+                            .background(colors.surface)
+                            .border(1.dp, colors.border.copy(alpha = 0.65f), MaterialTheme.shapes.large)
+                            // Swallow clicks so only the space around the panel dismisses it.
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            )
+                            // The tab list scrolls first, then the panel, so the sessions below stay in reach.
+                            .verticalScroll(rememberScrollState()),
+                ) {
+                    PaletteHeader(shown = entries.size, total = tabs.size)
+                    if (entries.isNotEmpty()) {
+                        PaletteTabList(
+                            entries = entries,
+                            activeTabId = activeTabId,
+                            focusedTabIndex = focusedTabIndex.coerceIn(0, maxIndex),
+                            canClose = tabs.size > 1,
+                            onFocusTab = onFocusedTabIndexChange,
+                            onSelectTab = onSelectTab,
+                            onCloseTab = onCloseTab,
                         )
-                        multiplexerPanel()
                     }
-                    shortcutMenu(Modifier.align(Alignment.BottomStart))
-                }
-                // Only the bottom and sides: the top inset would open a gap between the
-                // keys and the shortcut menu above them.
-                accessoryBar(
-                    Modifier.windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                    entries.getOrNull(focusedTabIndex)?.first?.let { FocusedTabPreview(it) }
+                    PaletteDivider()
+                    PaletteFooter(
+                        onSearch = onSearch,
+                        onAddTab = onAddTab,
+                        addsWindow = tabs.firstOrNull { it.id == activeTabId }?.spec?.usesTmuxControlMode == true,
                     )
-                        .background(colors.background.copy(alpha = 0.92f)),
-                )
+                    multiplexerPanel()
+                }
+                shortcutMenu(Modifier.align(Alignment.BottomStart))
             }
+            // Only the bottom and sides: the top inset would open a gap between the
+            // keys and the shortcut menu above them.
+            accessoryBar(
+                Modifier.windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                )
+                    .background(colors.background.copy(alpha = 0.92f)),
+            )
         }
     }
 }

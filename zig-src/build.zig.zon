@@ -13,10 +13,6 @@
         .libssh2 = .{
             .path = "src/vendor/libssh2",
         },
-        .openssl = .{
-            .url = "git+https://github.com/AndreaCovelli/openssl-zig?ref=zig-0.17#5735c23c601fa24bd7463e2a3ec6dd2b9272cbff",
-            .hash = "openssl-3.6.0-wZcA7zhG8gHDmn91q2-hJ0JFYl0dNb94m9SC89Mxrgth",
-        },
         .translate_c = .{
             .url = "git+https://codeberg.org/ziglang/translate-c?ref=zig-0.17.x#cfac21f3199b2b02ce3fd7db652aa456421fe4ab",
             .hash = "translate_c-2.0.2-Q_BUWvBNBwDnyehSiuAJmdFcMYHYGA-Jc3KiYdrV2Dqx",
@@ -26,7 +22,6 @@
     .paths = .{
         "build.zig",
         "build.zig.zon",
-        "native",
         "src",
     },
 }

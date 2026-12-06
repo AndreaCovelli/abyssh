@@ -105,7 +105,7 @@ fun SettingsScreen(
                     SettingsCategory.General ->
                         GeneralSettings(
                             state = state.general,
-                            actions = vm,
+                            viewModel = vm,
                             onEnableAppLock = onEnableAppLock,
                             onOpenBackup = { openSheet = SettingsSheet.Backup },
                             onOpenKnownHosts = onOpenKnownHosts,
@@ -113,7 +113,7 @@ fun SettingsScreen(
                     SettingsCategory.Terminal ->
                         TerminalSettings(
                             state = state.terminal,
-                            actions = vm,
+                            viewModel = vm,
                             onOpenSheet = { openSheet = it },
                         )
                     SettingsCategory.Keys -> KeysContent(vm = keysViewModel)
@@ -124,7 +124,7 @@ fun SettingsScreen(
         SettingsSheets(
             openSheet = openSheet,
             terminal = state.terminal,
-            actions = vm,
+            viewModel = vm,
             backupViewModel = backupViewModel,
             onDismiss = { openSheet = null },
         )
@@ -138,7 +138,7 @@ internal enum class SettingsSheet { AccessoryLayout, CustomActions, AppCommands,
 private fun SettingsSheets(
     openSheet: SettingsSheet?,
     terminal: TerminalSettingsState,
-    actions: TerminalSettingsActions,
+    viewModel: SettingsViewModel,
     backupViewModel: SettingsBackupViewModel,
     onDismiss: () -> Unit,
 ) {
@@ -146,7 +146,7 @@ private fun SettingsSheets(
         visible = openSheet == SettingsSheet.AccessoryLayout,
         selectedIds = terminal.accessoryLayoutIds,
         onSave = {
-            actions.setAccessoryLayout(it)
+            viewModel.setAccessoryLayout(it)
             onDismiss()
         },
         onDismiss = onDismiss,
@@ -156,8 +156,8 @@ private fun SettingsSheets(
         initialGroups = terminal.customKeyGroups,
         builtinShortcuts = terminal.builtinShortcuts,
         menuLayout = terminal.shortcutMenuLayout,
-        onSave = actions::setCustomKeyGroups,
-        onMenuKeyShown = actions.menu::setCustomKeyShown,
+        onSave = viewModel::setCustomKeyGroups,
+        onMenuKeyShown = viewModel.shortcutMenu::setCustomKeyShown,
         onDismiss = onDismiss,
     )
     AbysshCommandsEditorSheet(
@@ -166,8 +166,8 @@ private fun SettingsSheets(
         customGroups = terminal.customKeyGroups,
         menuLayout = terminal.shortcutMenuLayout,
         onSave = { shortcuts, layout ->
-            actions.setBuiltinShortcuts(shortcuts)
-            actions.menu.setLayout(layout)
+            viewModel.setBuiltinShortcuts(shortcuts)
+            viewModel.shortcutMenu.setLayout(layout)
             onDismiss()
         },
         onDismiss = onDismiss,
@@ -182,7 +182,7 @@ private fun SettingsSheets(
 @Composable
 private fun GeneralSettings(
     state: GeneralSettingsState,
-    actions: GeneralSettingsActions,
+    viewModel: SettingsViewModel,
     onEnableAppLock: () -> Unit,
     onOpenBackup: () -> Unit,
     onOpenKnownHosts: () -> Unit,
@@ -191,16 +191,16 @@ private fun GeneralSettings(
     val colors = AbyssColors.current
     ThemeSelectorSection(
         darkThemeName = state.darkThemeName,
-        onDarkThemeSelected = actions::setDarkTheme,
+        onDarkThemeSelected = viewModel.theme::setDarkTheme,
         lightThemeName = state.lightThemeName,
-        onLightThemeSelected = actions::setLightTheme,
+        onLightThemeSelected = viewModel.theme::setLightTheme,
         themeMode = state.themeMode,
-        onThemeModeChanged = actions::setThemeMode,
+        onThemeModeChanged = viewModel.theme::setMode,
         pureBlack = state.pureBlack,
-        onPureBlackChanged = actions::setPureBlack,
+        onPureBlackChanged = viewModel.theme::setPureBlack,
     )
     Spacer(modifier = Modifier.height(16.dp))
-    FontSelectorSection(currentFont = state.fontName, onFontSelected = actions::setFont)
+    FontSelectorSection(currentFont = state.fontName, onFontSelected = viewModel::setFont)
     Spacer(modifier = Modifier.height(16.dp))
     AbyssSectionHeader(stringResource(R.string.settings_section_keyboard))
     Spacer(modifier = Modifier.height(12.dp))
@@ -208,7 +208,7 @@ private fun GeneralSettings(
         title = stringResource(R.string.settings_show_keyboard_with_physical),
         hint = stringResource(R.string.settings_show_keyboard_with_physical_hint),
         checked = state.showKeyboardWithPhysicalKeyboard,
-        onCheckedChange = actions.physicalKeyboard::setShowOnScreenKeyboard,
+        onCheckedChange = viewModel.keyboard::setShowWithPhysicalKeyboard,
     )
     Spacer(modifier = Modifier.height(16.dp))
     AbyssSectionHeader(stringResource(R.string.settings_section_security))
@@ -227,7 +227,7 @@ private fun GeneralSettings(
         AbyssSwitch(
             checked = state.appLockEnabled,
             onCheckedChange = { enabled ->
-                if (enabled) onEnableAppLock() else actions.setAppLockEnabled(false)
+                if (enabled) onEnableAppLock() else viewModel.setAppLockEnabled(false)
             },
         )
     }
@@ -242,7 +242,7 @@ private fun GeneralSettings(
             style = typography.label,
             modifier = Modifier.weight(1f),
         )
-        AbyssSwitch(checked = state.requireAuthOnConnect, onCheckedChange = actions::setRequireAuthOnConnect)
+        AbyssSwitch(checked = state.requireAuthOnConnect, onCheckedChange = viewModel::setRequireAuthOnConnect)
     }
     Spacer(modifier = Modifier.height(4.dp))
     AbyssText(

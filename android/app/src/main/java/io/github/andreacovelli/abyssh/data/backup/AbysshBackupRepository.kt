@@ -3,8 +3,6 @@ package io.github.andreacovelli.abyssh.data.backup
 import androidx.room.withTransaction
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.service.backup.AbysshBackupCodec
-import io.github.andreacovelli.abyssh.model.HostProfile
-import io.github.andreacovelli.abyssh.model.SshKey
 
 class AbysshBackupRepository(
     private val db: AppDatabase,
@@ -41,14 +39,6 @@ class AbysshBackupRepository(
 
     suspend fun importPayload(payload: BackupPayload): BackupImportResult = db.withTransaction {
         applyImportPlan(planImport(payload))
-    }
-
-    suspend fun importEncryptedBackup(
-        bytes: ByteArray,
-        passphrase: CharArray,
-    ): BackupImportResult {
-        val payload = readEncryptedBackup(bytes, passphrase)
-        return importPayload(payload)
     }
 
     private suspend fun applyImportPlan(plan: BackupImportPlan): BackupImportResult {
@@ -92,12 +82,4 @@ data class BackupImportResult(
     val renamedKeys: Int,
     val renamedHosts: Int,
     val skippedHosts: Int = 0,
-)
-
-fun buildBackupPayload(
-    keys: List<SshKey>,
-    hosts: List<HostProfile>,
-): BackupPayload = BackupPayload(
-    keys = keys.map(BackupSshKey::fromEntity),
-    hosts = hosts.map(BackupHostProfile::fromEntity),
 )

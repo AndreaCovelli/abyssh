@@ -255,25 +255,6 @@ pub fn build(b: *std.Build) void {
         jni_step.dependOn(&no_ndk.step);
     }
 
-    // Test: try building openssl for aarch64 android
-    const openssl_test_step = b.step("test-openssl", "Test building OpenSSL for Android aarch64");
-    if (has_android_ndk) {
-        const test_target = b.resolveTargetQuery(.{
-            .cpu_arch = .aarch64,
-            .os_tag = .linux,
-            .abi = .android,
-            .android_api_level = 31,
-        });
-        const openssl_dep = b.dependency("openssl", .{
-            .target = test_target,
-            .optimize = .ReleaseSmall,
-        });
-        const crypto = openssl_dep.artifact("crypto");
-        const ssl = openssl_dep.artifact("ssl");
-        openssl_test_step.dependOn(&crypto.step);
-        openssl_test_step.dependOn(&ssl.step);
-    }
-
     // Zig tests that need no JNI or NDK, on the host: the backup container format, the
     // fling cap for full-screen programs, how a paused SSH channel is read, when an SSH
     // connection that hears nothing counts as lost, the scaling of oversized Kitty

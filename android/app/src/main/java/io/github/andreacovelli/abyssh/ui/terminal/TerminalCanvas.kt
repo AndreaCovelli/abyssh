@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
+import io.github.andreacovelli.abyssh.service.terminal.TerminalCellArea
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
 import kotlin.math.floor
 import kotlin.math.max
@@ -358,23 +359,37 @@ private fun TerminalResizeEffect(
 private class SearchSpanCache {
     private var matches: List<SearchMatch>? = null
     private var current: SearchMatch? = null
-    private var viewport: Any? = null
+    private var viewportScrollY: Int = 0
+    private var rows: Int = -1
+    private var cols: Int = -1
+    private var activeArea: TerminalCellArea? = null
     private var spans: Map<Int, List<Pair<SearchSpan, Boolean>>> = emptyMap()
 
     fun get(matches: List<SearchMatch>, current: SearchMatch?, snapshot: TerminalSnapshot): Map<Int, List<Pair<SearchSpan, Boolean>>> {
-        val viewport = listOf(snapshot.viewportScrollY, snapshot.rows, snapshot.cols, snapshot.activeArea)
-        if (matches !== this.matches || current != this.current || viewport != this.viewport) {
+        if (!sameMatches(matches, current) || !sameViewport(snapshot)) {
             this.matches = matches
             this.current = current
-            this.viewport = viewport
+            viewportScrollY = snapshot.viewportScrollY
+            rows = snapshot.rows
+            cols = snapshot.cols
+            activeArea = snapshot.activeArea
             spans = matches
                 .flatMap { match ->
-                    match.viewportSpans(snapshot.viewportScrollY, snapshot.rows, snapshot.cols, snapshot.activeArea).map { span -> span to (match == current) }
+                    match.viewportSpans(viewportScrollY, rows, cols, activeArea).map { span -> span to (match == current) }
                 }
                 .groupBy { it.first.row }
         }
         return spans
     }
+
+    private fun sameMatches(matches: List<SearchMatch>, current: SearchMatch?): Boolean =
+        matches === this.matches && current == this.current
+
+    private fun sameViewport(snapshot: TerminalSnapshot): Boolean =
+        snapshot.viewportScrollY == viewportScrollY &&
+            snapshot.rows == rows &&
+            snapshot.cols == cols &&
+            snapshot.activeArea == activeArea
 }
 
 private fun TerminalSelection.shiftedBy(deltaCells: Int, focusToo: Boolean): TerminalSelection =

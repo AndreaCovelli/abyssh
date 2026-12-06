@@ -39,8 +39,6 @@ const NativeSshSession = struct {
     upload_handle: ?*c.LIBSSH2_SFTP_HANDLE = null,
     download_handle: ?*c.LIBSSH2_SFTP_HANDLE = null,
     username: ?[]u8 = null,
-    hostkey_ptr: ?[*]const u8 = null,
-    hostkey_len: usize = 0,
     hostkey_type: c_int = 0,
     hostkey_copy: ?[]u8 = null,
     last_error: std.ArrayListUnmanaged(u8) = .empty,
@@ -248,8 +246,6 @@ fn setSocketNonBlocking(fd: c_int) void {
 fn clearHostKeyCopy(session: *NativeSshSession) void {
     if (session.hostkey_copy) |copy| allocator.free(copy);
     session.hostkey_copy = null;
-    session.hostkey_ptr = null;
-    session.hostkey_len = 0;
     session.hostkey_type = 0;
 }
 
@@ -918,8 +914,6 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     };
     @memcpy(hostkey_copy, hostkey_ptr[0..hostkey_len]);
     session.hostkey_copy = hostkey_copy;
-    session.hostkey_ptr = hostkey_copy.ptr;
-    session.hostkey_len = hostkey_len;
     return c.JNI_TRUE;
 }
 
@@ -972,8 +966,9 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeGetHostKey(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jbyteArray {
     _ = thiz;
     const session = sessionFromHandle(handle) orelse return null;
-    if (session.hostkey_ptr == null or session.hostkey_len == 0) return null;
-    return jni_util.newByteArray(env, session.hostkey_ptr.?[0..session.hostkey_len]);
+    const hostkey = session.hostkey_copy orelse return null;
+    if (hostkey.len == 0) return null;
+    return jni_util.newByteArray(env, hostkey);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeGetHostKeyAlgorithm(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jstring {

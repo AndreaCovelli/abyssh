@@ -17,7 +17,7 @@ sealed interface MultiplexerAvailability {
     data class Missing(val multiplexer: MultiplexerType) : MultiplexerAvailability
     data class UnsupportedMultiplexer(val multiplexer: MultiplexerType) : MultiplexerAvailability
     data class UnsupportedTransport(val transport: Transport) : MultiplexerAvailability
-    data class Error(val message: UiText, val output: String = "") : MultiplexerAvailability
+    data class Error(val message: UiText) : MultiplexerAvailability
 }
 
 data class MultiplexerCommandResult(

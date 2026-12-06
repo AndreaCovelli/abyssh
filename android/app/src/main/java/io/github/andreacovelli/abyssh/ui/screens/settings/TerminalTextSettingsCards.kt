@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.andreacovelli.abyssh.R
+import io.github.andreacovelli.abyssh.data.repository.TerminalTextSettings
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssCard
@@ -23,20 +24,20 @@ import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 
 /** The settings for how the terminal treats its text. */
 @Composable
-internal fun TerminalTextSettingsCards(state: TerminalTextState, actions: TerminalTextActions) {
+internal fun TerminalTextSettingsCards(state: TerminalTextState, text: TerminalTextSettings) {
     SettingSwitchCard(
         title = stringResource(R.string.settings_ligatures),
         hint = stringResource(R.string.settings_ligatures_hint),
         checked = state.ligatures,
-        onCheckedChange = actions::setLigatures,
+        onCheckedChange = text::setLigatures,
     )
     SettingSwitchCard(
         title = stringResource(R.string.settings_cursor_blink),
         hint = stringResource(R.string.settings_cursor_blink_hint),
         checked = state.cursorBlink,
-        onCheckedChange = actions::setCursorBlink,
+        onCheckedChange = text::setCursorBlink,
     )
-    WordSeparatorsCard(value = state.wordSeparators, onValueChange = actions::setWordSeparators)
+    WordSeparatorsCard(value = state.wordSeparators, onValueChange = text::setWordSeparators)
 }
 
 @Composable

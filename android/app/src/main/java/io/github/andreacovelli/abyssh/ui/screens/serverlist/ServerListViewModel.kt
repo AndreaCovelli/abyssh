@@ -177,11 +177,7 @@ class ServerListViewModel(
         }
     }
 
-    val search: StateFlow<String> = searchQuery.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5_000),
-        "",
-    )
+    val search: StateFlow<String> = searchQuery.asStateFlow()
 
     companion object {
         fun factory(application: Application): ViewModelProvider.Factory =

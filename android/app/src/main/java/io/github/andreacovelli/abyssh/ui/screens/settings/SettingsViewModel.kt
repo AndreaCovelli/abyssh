@@ -7,7 +7,6 @@ import androidx.lifecycle.viewModelScope
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.model.EchoPredictionMode
 import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalTabMode
-import io.github.andreacovelli.abyssh.ui.terminal.AccessoryBarPosition
 import io.github.andreacovelli.abyssh.ui.terminal.AccessoryBarPositions
 import io.github.andreacovelli.abyssh.ui.terminal.DEFAULT_WORD_SEPARATORS
 import io.github.andreacovelli.abyssh.ui.terminal.ShortcutMenuLayout
@@ -57,7 +56,7 @@ data class TerminalSettingsState(
     val text: TerminalTextState = TerminalTextState(),
 )
 
-/** How the terminal treats its text, from [TerminalTextActions]. */
+/** How the terminal treats its text, from [io.github.andreacovelli.abyssh.data.repository.TerminalTextSettings]. */
 data class TerminalTextState(
     val wordSeparators: String = DEFAULT_WORD_SEPARATORS,
     val ligatures: Boolean = false,
@@ -69,81 +68,14 @@ data class SettingsUiState(
     val terminal: TerminalSettingsState = TerminalSettingsState(),
 )
 
-interface GeneralSettingsActions {
-    fun setDarkTheme(name: String)
-    fun setLightTheme(name: String)
-    fun setThemeMode(mode: ThemeMode)
-    fun setPureBlack(enabled: Boolean)
-    fun setFont(name: String)
-    fun setAppLockEnabled(enabled: Boolean)
-    fun setRequireAuthOnConnect(enabled: Boolean)
-    val physicalKeyboard: PhysicalKeyboardActions
-}
-
-/** How text fields and the terminal behave while a physical keyboard is connected. */
-interface PhysicalKeyboardActions {
-    fun setShowOnScreenKeyboard(enabled: Boolean)
-}
-
-interface TerminalSettingsActions {
-    fun setFontSize(sizeSp: Float)
-    fun setScrollbackMb(megabytes: Int)
-    fun setTabMode(mode: TerminalTabMode)
-    fun setAccessoryLayout(ids: List<String>)
-    fun setAccessoryBarSingleRow(enabled: Boolean)
-    fun setCustomKeyGroups(groups: List<TerminalCustomKeyGroup>)
-    fun setShowCustomActionsFab(visible: Boolean)
-    fun setBuiltinShortcuts(shortcuts: Map<String, String>)
-    fun setLocalShellEnabled(enabled: Boolean)
-    fun setRemoteClipboardWriteEnabled(enabled: Boolean)
-    fun setKeepScreenAwake(enabled: Boolean)
-    fun setMatchDisplayRefreshRate(enabled: Boolean)
-    fun setHideScreenContents(enabled: Boolean)
-    fun setDisableAutocorrect(enabled: Boolean)
-    fun setSwipeTyping(enabled: Boolean)
-    fun setEchoPrediction(mode: EchoPredictionMode)
-    val keys: TerminalKeyActions
-    val text: TerminalTextActions
-    val menu: ShortcutMenuActions
-    val connection: TerminalConnectionActions
-    val accessoryBar: AccessoryBarActions
-}
-
-/** Where the accessory bar sits in each orientation of the screen. */
-interface AccessoryBarActions {
-    fun setPortraitPosition(position: AccessoryBarPosition)
-    fun setLandscapePosition(position: AccessoryBarPosition)
-}
-
-/** How a tab's connection behaves while the tab is hidden. */
-interface TerminalConnectionActions {
-    fun setPauseHiddenOutput(enabled: Boolean)
-}
-
-/** The order of the ⚡ shortcut menu and the items it hides. */
-interface ShortcutMenuActions {
-    fun setLayout(layout: ShortcutMenuLayout)
-    fun setCustomKeyShown(key: Char, shown: Boolean)
-}
-
-/** How the terminal reads keys from a hardware keyboard. */
-interface TerminalKeyActions {
-    fun setCtrlVPastes(enabled: Boolean)
-    fun setTmuxPrefixKeys(enabled: Boolean)
-    fun setVolumeKeysAsArrows(enabled: Boolean)
-}
-
-interface TerminalTextActions {
-    fun setWordSeparators(value: String)
-    fun setLigatures(enabled: Boolean)
-    fun setCursorBlink(enabled: Boolean)
-}
-
 class SettingsViewModel(
     private val settings: SettingsRepository,
-) : ViewModel(),
-    GeneralSettingsActions,
-    TerminalSettingsActions {
+) : ViewModel() {
+    val theme = settings.theme
+    val keyboard = settings.keyboard
+    val text = settings.text
+    val shortcutMenu = settings.shortcutMenu
+    val accessoryBar = settings.accessoryBar
 
     val uiState: StateFlow<SettingsUiState> =
         // Every source is a StateFlow, so each emission rebuilds the state from their
@@ -211,60 +143,27 @@ class SettingsViewModel(
         ),
     )
 
-    override fun setDarkTheme(name: String) = settings.theme.setDarkTheme(name)
-    override fun setLightTheme(name: String) = settings.theme.setLightTheme(name)
-    override fun setThemeMode(mode: ThemeMode) = settings.theme.setMode(mode)
-    override fun setPureBlack(enabled: Boolean) = settings.theme.setPureBlack(enabled)
-    override fun setFont(name: String) = settings.setFont(name)
-    override fun setAppLockEnabled(enabled: Boolean) = settings.setAppLockEnabled(enabled)
-    override fun setRequireAuthOnConnect(enabled: Boolean) = settings.setRequireAuthOnConnect(enabled)
+    fun setFont(name: String) = settings.setFont(name)
+    fun setAppLockEnabled(enabled: Boolean) = settings.setAppLockEnabled(enabled)
+    fun setRequireAuthOnConnect(enabled: Boolean) = settings.setRequireAuthOnConnect(enabled)
 
-    override fun setFontSize(sizeSp: Float) = settings.setTerminalFontSize(sizeSp)
-    override fun setScrollbackMb(megabytes: Int) = settings.setTerminalScrollbackMb(megabytes)
-    override fun setTabMode(mode: TerminalTabMode) = settings.setTerminalTabMode(mode)
-    override fun setAccessoryLayout(ids: List<String>) = settings.setAccessoryLayoutIds(ids)
-    override fun setAccessoryBarSingleRow(enabled: Boolean) = settings.setAccessoryBarSingleRow(enabled)
-    override fun setCustomKeyGroups(groups: List<TerminalCustomKeyGroup>) = settings.setTerminalCustomKeyGroups(groups)
-    override fun setShowCustomActionsFab(visible: Boolean) = settings.setShowCustomActionsFab(visible)
-    override fun setBuiltinShortcuts(shortcuts: Map<String, String>) = settings.setBuiltinShortcuts(shortcuts)
-    override fun setLocalShellEnabled(enabled: Boolean) = settings.setLocalShellEnabled(enabled)
-    override fun setRemoteClipboardWriteEnabled(enabled: Boolean) = settings.setRemoteClipboardWriteEnabled(enabled)
-    override fun setKeepScreenAwake(enabled: Boolean) = settings.setKeepScreenAwake(enabled)
-    override fun setMatchDisplayRefreshRate(enabled: Boolean) = settings.setMatchDisplayRefreshRate(enabled)
-    override fun setHideScreenContents(enabled: Boolean) = settings.setHideScreenContents(enabled)
-    override fun setDisableAutocorrect(enabled: Boolean) = settings.keyboard.setDisableAutocorrect(enabled)
-    override fun setSwipeTyping(enabled: Boolean) = settings.keyboard.setSwipeTyping(enabled)
-    override fun setEchoPrediction(mode: EchoPredictionMode) = settings.keyboard.setEchoPrediction(mode)
-
-    override val physicalKeyboard = object : PhysicalKeyboardActions {
-        override fun setShowOnScreenKeyboard(enabled: Boolean) = settings.keyboard.setShowWithPhysicalKeyboard(enabled)
-    }
-
-    override val keys = object : TerminalKeyActions {
-        override fun setCtrlVPastes(enabled: Boolean) = settings.setCtrlVPastes(enabled)
-        override fun setTmuxPrefixKeys(enabled: Boolean) = settings.setTmuxPrefixKeys(enabled)
-        override fun setVolumeKeysAsArrows(enabled: Boolean) = settings.setVolumeKeysAsArrows(enabled)
-    }
-
-    override val connection = object : TerminalConnectionActions {
-        override fun setPauseHiddenOutput(enabled: Boolean) = settings.setPauseHiddenOutput(enabled)
-    }
-
-    override val accessoryBar = object : AccessoryBarActions {
-        override fun setPortraitPosition(position: AccessoryBarPosition) = settings.accessoryBar.setPortraitPosition(position)
-        override fun setLandscapePosition(position: AccessoryBarPosition) = settings.accessoryBar.setLandscapePosition(position)
-    }
-
-    override val text = object : TerminalTextActions {
-        override fun setWordSeparators(value: String) = settings.text.setWordSeparators(value)
-        override fun setLigatures(enabled: Boolean) = settings.text.setLigatures(enabled)
-        override fun setCursorBlink(enabled: Boolean) = settings.text.setCursorBlink(enabled)
-    }
-
-    override val menu = object : ShortcutMenuActions {
-        override fun setLayout(layout: ShortcutMenuLayout) = settings.shortcutMenu.setLayout(layout)
-        override fun setCustomKeyShown(key: Char, shown: Boolean) = settings.shortcutMenu.setCustomKeyShown(key, shown)
-    }
+    fun setFontSize(sizeSp: Float) = settings.setTerminalFontSize(sizeSp)
+    fun setScrollbackMb(megabytes: Int) = settings.setTerminalScrollbackMb(megabytes)
+    fun setTabMode(mode: TerminalTabMode) = settings.setTerminalTabMode(mode)
+    fun setAccessoryLayout(ids: List<String>) = settings.setAccessoryLayoutIds(ids)
+    fun setAccessoryBarSingleRow(enabled: Boolean) = settings.setAccessoryBarSingleRow(enabled)
+    fun setCustomKeyGroups(groups: List<TerminalCustomKeyGroup>) = settings.setTerminalCustomKeyGroups(groups)
+    fun setShowCustomActionsFab(visible: Boolean) = settings.setShowCustomActionsFab(visible)
+    fun setBuiltinShortcuts(shortcuts: Map<String, String>) = settings.setBuiltinShortcuts(shortcuts)
+    fun setLocalShellEnabled(enabled: Boolean) = settings.setLocalShellEnabled(enabled)
+    fun setRemoteClipboardWriteEnabled(enabled: Boolean) = settings.setRemoteClipboardWriteEnabled(enabled)
+    fun setKeepScreenAwake(enabled: Boolean) = settings.setKeepScreenAwake(enabled)
+    fun setMatchDisplayRefreshRate(enabled: Boolean) = settings.setMatchDisplayRefreshRate(enabled)
+    fun setHideScreenContents(enabled: Boolean) = settings.setHideScreenContents(enabled)
+    fun setCtrlVPastes(enabled: Boolean) = settings.setCtrlVPastes(enabled)
+    fun setTmuxPrefixKeys(enabled: Boolean) = settings.setTmuxPrefixKeys(enabled)
+    fun setVolumeKeysAsArrows(enabled: Boolean) = settings.setVolumeKeysAsArrows(enabled)
+    fun setPauseHiddenOutput(enabled: Boolean) = settings.setPauseHiddenOutput(enabled)
 
     companion object {
         fun factory(application: Application): ViewModelProvider.Factory =

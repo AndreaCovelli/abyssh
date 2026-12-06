@@ -301,11 +301,6 @@ object AbysshBackupCodec {
             size += value.size
         }
 
-        fun writeBytesWithLength(value: ByteArray) {
-            writeInt(value.size)
-            writeBytes(value)
-        }
-
         fun writeNullableLong(value: Long?) {
             writeBoolean(value != null)
             if (value != null) writeLong(value)
