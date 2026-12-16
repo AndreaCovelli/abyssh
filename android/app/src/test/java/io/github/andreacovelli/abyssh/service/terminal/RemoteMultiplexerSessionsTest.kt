@@ -54,8 +54,10 @@ class RemoteMultiplexerSessionsTest {
 
     @Test
     fun `without a tmux connection the sessions come from a new SSH connection`() = runTest {
-        runCatching { sessions(null).list(SPEC) }
+        // Unit tests run without the native library, so the new connection fails.
+        val result = runCatching { sessions(null).list(SPEC) }
 
+        assertTrue(result.isFailure)
         assertEquals(1, probes)
     }
 

@@ -32,9 +32,9 @@ jobs:
 
       # The JDK comes from mise.toml, so this job builds with the same JDK as CI.
       - name: Set up locked tools
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.11.15
+          version: 2026.12.6
           install_args: java
 
       - name: Generate and submit dependency graph
