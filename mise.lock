@@ -26,26 +26,26 @@ url_api = "https://api.github.com/repos/kjanat/actionlint/releases/assets/727137
 provenance = "github-attestations"
 
 [[tools."github:rvben/rumdl"]]
-version = "0.3.9"
+version = "0.4.1"
 backend = "github:rvben/rumdl"
-specifiers = ["v0.3.9"]
+specifiers = ["v0.4.1"]
 
 [tools."github:rvben/rumdl"."platforms.linux-arm64"]
-checksum = "sha256:1f09d2cc7451ca28d3562bc9caaa5873927aa3f966b6f5464c9edea58b69f320"
-url = "https://github.com/rvben/rumdl/releases/download/v0.3.9/rumdl-v0.3.9-aarch64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/806013330"
+checksum = "sha256:b73b253c8a190ad997891d5984e62723daac0f7fbf21aead6d99ee17ba239947"
+url = "https://github.com/rvben/rumdl/releases/download/v0.4.1/rumdl-v0.4.1-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/852474618"
 provenance = "github-attestations"
 
 [tools."github:rvben/rumdl"."platforms.linux-x64"]
-checksum = "sha256:a773d4045688641dd3e3d475c2a8d0ea56c5f948bb88aff7f5ef34030743f8c9"
-url = "https://github.com/rvben/rumdl/releases/download/v0.3.9/rumdl-v0.3.9-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/806013328"
+checksum = "sha256:0cdea597f8cf360dca0ff7fb63976d6d96cc4b072c732c7947cd2c5d8f631ce7"
+url = "https://github.com/rvben/rumdl/releases/download/v0.4.1/rumdl-v0.4.1-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/852474614"
 provenance = "github-attestations"
 
 [tools."github:rvben/rumdl"."platforms.macos-arm64"]
-checksum = "sha256:132659da4d95582b5748ae343eee8c3edbad3a4c8d7d739377b80e3ad319d6ee"
-url = "https://github.com/rvben/rumdl/releases/download/v0.3.9/rumdl-v0.3.9-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/806013335"
+checksum = "sha256:fde2dc181670bf091d2f197317aa8414c423fdbc93427c3add91466413472e5f"
+url = "https://github.com/rvben/rumdl/releases/download/v0.4.1/rumdl-v0.4.1-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/852474622"
 provenance = "github-attestations"
 
 [[tools.java]]
