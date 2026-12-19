@@ -40,12 +40,19 @@ if [ "$(git rev-list --count "$range")" -eq 0 ]; then
   exit 1
 fi
 
+# Whether a line of stdin matches the extended regex $1. It reads all of its input: grep
+# stops at the first match (with -q, or when its output is /dev/null), and git log then
+# dies of SIGPIPE, which pipefail reports as no match.
+matches() {
+  RE="$1" awk '$0 ~ ENVIRON["RE"] { found = 1 } END { exit !found }'
+}
+
 bump="$override"
 if [ -z "$bump" ]; then
-  if git log --format='%s' "$range" | grep -qE '^[a-z]+(\([^)]*\))?!:' ||
-    git log --format='%b' "$range" | grep -qE '^BREAKING[ -]CHANGE:'; then
+  if git log --format='%s' "$range" | matches '^[a-z]+(\([^)]*\))?!:' ||
+    git log --format='%b' "$range" | matches '^BREAKING[ -]CHANGE:'; then
     bump=$([ "$major" -eq 0 ] && echo minor || echo major)
-  elif [ "$major" -gt 0 ] && git log --format='%s' "$range" | grep -qE '^feat(\([^)]*\))?:'; then
+  elif [ "$major" -gt 0 ] && git log --format='%s' "$range" | matches '^feat(\([^)]*\))?:'; then
     bump=minor
   else
     bump=patch

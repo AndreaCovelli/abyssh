@@ -50,6 +50,8 @@ class TerminalSessionEngine internal constructor(
     // The tmux control session whose window this tab shows, or null when the tab has its own connection.
     internal val tmuxControl: TmuxControlSession? = null,
     tmuxWindowId: Int? = null,
+    // The tab's spec as last saved, which automatic reconnects read for each attempt.
+    savedSpec: () -> TabSpec? = { null },
 ) {
     private val thread = SessionThread()
     private val dispatcher: CoroutineDispatcher = thread.dispatcher
@@ -57,8 +59,7 @@ class TerminalSessionEngine internal constructor(
     @Volatile private var disposed = false
 
     private val bridge = GhosttyBridge()
-    private val nativeVersion = bridge.versionOrNull()
-    private val _state = MutableStateFlow(SessionState(nativeVersion = nativeVersion))
+    private val _state = MutableStateFlow(SessionState())
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
     private val hostKeys = tmuxControl?.hostKeys ?: HostKeyVerifier(hostKeyStore)
@@ -82,11 +83,9 @@ class TerminalSessionEngine internal constructor(
                 scope = scope,
                 dispatcher = dispatcher,
                 state = _state,
-                nativeVersion = nativeVersion,
                 newEmulator = { paneState, onPublished ->
                     TerminalEmulator(
                         bridge,
-                        nativeVersion,
                         scope,
                         dispatcher,
                         paneState,
@@ -109,7 +108,6 @@ class TerminalSessionEngine internal constructor(
         } else {
             val emulator = TerminalEmulator(
                 bridge,
-                nativeVersion,
                 scope,
                 dispatcher,
                 _state,
@@ -137,6 +135,7 @@ class TerminalSessionEngine internal constructor(
                     localNetwork = localNetwork,
                     network = network,
                     onShellExited = onShellExited,
+                    savedSpec = savedSpec,
                 )
             terminals = SingleTerminal(emulator, connection)
             sftp = SftpSession(transports.ssh, dispatcher)
@@ -337,14 +336,21 @@ class TerminalSessionEngine internal constructor(
 
     /**
      * Where [query] matches in the terminal keys go to, as the flat array the native
-     * search returns: four ints per match, rows counted from the oldest scrollback row
-     * and moved, like the columns, to where that terminal sits in the tab.
+     * search returns: a flag that is 1 when the native cap cut the matches short, then
+     * four ints per match, rows counted from the oldest scrollback row and moved, like
+     * the columns, to where that terminal sits in the tab.
      */
     suspend fun search(query: String): IntArray = withContext(dispatcher) {
         val target = terminals.focused()
         if (target == null || query.isEmpty()) return@withContext IntArray(0)
-        val matches = bridge.nativeSearch(target.emulator.handle, query)
-        IntArray(matches.size) { i -> matches[i] + if (i % 2 == 0) target.row else target.col }
+        val raw = bridge.nativeSearch(target.emulator.handle, query)
+        IntArray(raw.size) { i ->
+            when {
+                i == 0 -> raw[i]
+                i % 2 == 1 -> raw[i] + target.row
+                else -> raw[i] + target.col
+            }
+        }
     }
 
     suspend fun hyperlinkAt(col: Int, row: Int): String? = withContext(dispatcher) {
@@ -381,7 +387,6 @@ class TerminalSessionEngine internal constructor(
             _state.value =
                 SessionState(
                     status = SessionStatus.Disconnected,
-                    nativeVersion = nativeVersion,
                     sessionKey = _state.value.sessionKey,
                     error = reason,
                 )

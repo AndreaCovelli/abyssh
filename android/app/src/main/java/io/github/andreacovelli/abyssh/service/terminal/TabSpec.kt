@@ -84,29 +84,27 @@ data class TabSpec(
         "multiplexer=$multiplexer, multiplexerSessionName=$multiplexerSessionName)"
 
     companion object {
-        fun fromHostProfile(
-            host: HostProfile,
-            publicKeyOpenSsh: String = "",
-            privateKeyPem: String = "",
-            keyPassphrase: String = "",
-        ): TabSpec = TabSpec(
-            hostId = host.id,
-            displayName = host.name,
-            host = host.host,
-            port = host.port,
-            username = host.username,
-            password = host.password,
-            authMethod = host.authMethod,
-            publicKeyOpenSsh = publicKeyOpenSsh,
-            privateKeyPem = privateKeyPem,
-            keyPassphrase = keyPassphrase,
-            transport = host.transport,
-            postConnectCommand = host.postConnectCommand,
-            multiplexer = host.multiplexer?.takeIf { it.runtimeSupported && host.transport != Transport.LocalShell },
-            tmuxControlMode = host.tmuxControlMode,
-            chooseSessionOnConnect = host.chooseSessionOnConnect,
-            keepaliveIntervalSeconds = host.keepaliveIntervalSeconds,
-        )
+        fun fromHostProfile(host: HostProfile, publicKeyOpenSsh: String = "", privateKeyPem: String = ""): TabSpec =
+            TabSpec(
+                hostId = host.id,
+                displayName = host.name,
+                host = host.host,
+                port = host.port,
+                username = host.username,
+                password = host.password,
+                authMethod = host.authMethod,
+                publicKeyOpenSsh = publicKeyOpenSsh,
+                privateKeyPem = privateKeyPem,
+                keyPassphrase = host.keyPassphrase,
+                transport = host.transport,
+                postConnectCommand = host.postConnectCommand,
+                multiplexer = host.multiplexer?.takeIf {
+                    it.runtimeSupported && host.transport != Transport.LocalShell
+                },
+                tmuxControlMode = host.tmuxControlMode,
+                chooseSessionOnConnect = host.chooseSessionOnConnect,
+                keepaliveIntervalSeconds = host.keepaliveIntervalSeconds,
+            )
     }
 }
 
@@ -125,6 +123,18 @@ internal fun TabSpec.withHostUpdate(updated: TabSpec): TabSpec {
         keyPassphrase = updated.keyPassphrase.ifEmpty { if (sameKey) keyPassphrase else "" },
     )
 }
+
+/**
+ * What an automatic retry of this tab connects with after its host was edited: the
+ * [updated] connection settings, with this tab's multiplexer and session kept, since a
+ * different multiplexer changes what the tab shows and waits for an explicit reconnect.
+ */
+internal fun TabSpec.forRetry(updated: TabSpec): TabSpec = updated.copy(
+    multiplexer = multiplexer,
+    multiplexerSessionName = multiplexerSessionName,
+    multiplexerCreateIfMissing = multiplexerCreateIfMissing,
+    tmuxControlMode = tmuxControlMode,
+)
 
 /**
  * Whether a running session would connect differently with [other]. The name doesn't

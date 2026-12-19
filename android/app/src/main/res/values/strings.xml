@@ -12,6 +12,7 @@
     <string name="reconnect_keep">Keep</string>
     <string name="reconnect_sessions_note">Programs running in them stop, unless they run inside tmux. If you keep them, they switch over on their next reconnect.</string>
     <string name="server_edit_title">Edit server</string>
+    <string name="server_missing">This server no longer exists</string>
     <string name="server_copy_title">Copy server</string>
     <string name="server_add_title">Add server</string>
     <string name="server_section_connection">Connection</string>
@@ -366,6 +367,8 @@
     <string name="files_transfer_discard">Discard transfer</string>
     <string name="files_transfer_failed">%1$s failed: %2$s</string>
     <string name="files_remote_missing">The file is no longer on the server</string>
+    <string name="files_upload_target_exists">%1$s already exists on the server. Resume to replace it.</string>
+    <string name="files_download_incomplete">The download ended before the whole file arrived. Resume to try again.</string>
     <string name="files_upload_incomplete">The upload doesn\'t match the file on this phone. Resume to send it again.</string>
     <string name="terminal_link_no_app">No app can open this link</string>
     <string name="terminal_copied_link">Copied link</string>
@@ -583,6 +586,8 @@
     <string name="search_close">Close search</string>
     <string name="search_no_matches">No matches</string>
     <string name="search_counter">%1$d of %2$d</string>
+    <!-- The search stopped counting at %2$d matches; there are more. -->
+    <string name="search_counter_capped">%1$d of %2$d+</string>
     <string name="settings_section_font">Terminal font</string>
     <string name="tab_local_endpoint">This device · app sandbox</string>
     <string name="notification_channel_sessions">SSH sessions</string>

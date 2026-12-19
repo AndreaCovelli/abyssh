@@ -600,11 +600,6 @@ fn jniNewString(env: *c.JNIEnv, bytes: []const u8) c.jstring {
     return jni_util.newString(env, allocator, bytes);
 }
 
-export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeVersion(env: *c.JNIEnv, clazz: c.jclass) callconv(.c) c.jstring {
-    _ = clazz;
-    return jniNewString(env, "1");
-}
-
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeCreate(env: *c.JNIEnv, thiz: c.jobject, cols: c.jint, rows: c.jint, max_scrollback_bytes: c.jint) callconv(.c) c.jlong {
     _ = env;
     _ = thiz;
@@ -1699,14 +1694,6 @@ fn abyssh_scroll_to_active(handle: c.jlong) bool {
     return true;
 }
 
-const default_word_boundaries: [20]u21 = .{
-    0,   ' ', '\t', '\'', '"',
-    '│',
-    '`', '|', ':',  ';',  ',',
-    '(', ')', '[',  ']',  '{',
-    '}', '<', '>',  '$',
-};
-
 fn viewportCellToPin(terminal: *AbysshTerminal, vp_x: u32, vp_y: u32) ?ghostty.Pin {
     const pages = &terminal.terminal.screens.active.pages;
     const vp_top_point = pages.pointFromPin(.screen, pages.getTopLeft(.viewport)) orelse return null;
@@ -1800,82 +1787,16 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     return jniNewString(env, text);
 }
 
-export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeSelectWordAt(
-    env: *c.JNIEnv,
-    thiz: c.jobject,
-    handle: c.jlong,
-    cell_x: c.jint,
-    cell_y: c.jint,
-) callconv(.c) c.jstring {
-    _ = thiz;
-    const terminal = abysshFromHandle(handle) orelse return null;
-
-    const pin = viewportCellToPin(terminal, @intCast(@max(0, cell_x)), @intCast(@max(0, cell_y))) orelse return null;
-
-    const sel = terminal.terminal.screens.active.selectWord(pin, &default_word_boundaries) orelse return null;
-    defer sel.deinit(terminal.terminal.screens.active);
-
-    const text = terminal.terminal.screens.active.selectionString(allocator, .{
-        .sel = sel,
-        .trim = true,
-    }) catch return null;
-    defer allocator.free(text);
-    return jniNewString(env, text);
-}
-
-export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeSelectLineAt(
-    env: *c.JNIEnv,
-    thiz: c.jobject,
-    handle: c.jlong,
-    cell_x: c.jint,
-    cell_y: c.jint,
-) callconv(.c) c.jstring {
-    _ = thiz;
-    const terminal = abysshFromHandle(handle) orelse return null;
-
-    const pin = viewportCellToPin(terminal, @intCast(@max(0, cell_x)), @intCast(@max(0, cell_y))) orelse return null;
-
-    const sel = terminal.terminal.screens.active.selectLine(.{
-        .pin = pin,
-        .semantic_prompt_boundary = true,
-    }) orelse return null;
-    defer sel.deinit(terminal.terminal.screens.active);
-
-    const text = terminal.terminal.screens.active.selectionString(allocator, .{
-        .sel = sel,
-        .trim = true,
-    }) catch return null;
-    defer allocator.free(text);
-    return jniNewString(env, text);
-}
-
-export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeSelectAll(
-    env: *c.JNIEnv,
-    thiz: c.jobject,
-    handle: c.jlong,
-) callconv(.c) c.jstring {
-    _ = thiz;
-    const terminal = abysshFromHandle(handle) orelse return null;
-
-    const sel = terminal.terminal.screens.active.selectAll() orelse return null;
-    defer sel.deinit(terminal.terminal.screens.active);
-
-    const text = terminal.terminal.screens.active.selectionString(allocator, .{
-        .sel = sel,
-        .trim = true,
-    }) catch return null;
-    defer allocator.free(text);
-    return jniNewString(env, text);
-}
-
 // Cap on matches returned to the host, so a one-letter query over a long
 // scrollback stays cheap to copy and draw.
 const MAX_SEARCH_MATCHES: usize = 2000;
 
 /// Finds `query` in the active screen, scrollback included. Matching ignores
-/// ASCII case. Returns the matches newest first, four ints each: start screen
+/// ASCII case. Returns 1 when there were more than MAX_SEARCH_MATCHES matches
+/// and 0 otherwise, then the matches newest first, four ints each: start screen
 /// row, start column, end screen row, end column (end inclusive). Screen rows
-/// count from the oldest scrollback row, like viewport_scroll_y.
+/// count from the oldest scrollback row, like viewport_scroll_y. Returns an
+/// empty array when the search fails.
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeSearch(
     env: *c.JNIEnv,
     thiz: c.jobject,
@@ -1897,19 +1818,21 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     defer allocator.free(found);
 
     const count = @min(found.len, MAX_SEARCH_MATCHES);
-    const out = allocator.alloc(c.jint, count * 4) catch return jni_util.newIntArray(env, &.{});
+    const out = allocator.alloc(c.jint, 1 + count * 4) catch return jni_util.newIntArray(env, &.{});
     defer allocator.free(out);
+    out[0] = @intFromBool(found.len > MAX_SEARCH_MATCHES);
     var n: usize = 0;
     for (found[0..count]) |hl| {
         const start = screen.pages.pointFromPin(.screen, hl.startPin()) orelse continue;
         const end = screen.pages.pointFromPin(.screen, hl.endPin()) orelse continue;
-        out[n * 4 + 0] = @intCast(start.screen.y);
-        out[n * 4 + 1] = @intCast(start.screen.x);
-        out[n * 4 + 2] = @intCast(end.screen.y);
-        out[n * 4 + 3] = @intCast(end.screen.x);
+        const at = 1 + n * 4;
+        out[at + 0] = @intCast(start.screen.y);
+        out[at + 1] = @intCast(start.screen.x);
+        out[at + 2] = @intCast(end.screen.y);
+        out[at + 3] = @intCast(end.screen.x);
         n += 1;
     }
-    return jni_util.newIntArray(env, out[0 .. n * 4]);
+    return jni_util.newIntArray(env, out[0 .. 1 + n * 4]);
 }
 
 /// Scrolls the viewport so screen row `screen_y` is visible, centering it

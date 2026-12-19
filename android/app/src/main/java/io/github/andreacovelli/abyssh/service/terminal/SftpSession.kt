@@ -31,8 +31,7 @@ class SftpSession internal constructor(
     /** Moves [from] onto [to], replacing any file there. */
     override suspend fun rename(from: String, to: String) = withContext(dispatcher) { ssh.sftp.rename(from, to) }
 
-    /** Moves [from] to [to], without asking the server to replace a file there. */
-    suspend fun move(from: String, to: String) = withContext(dispatcher) { ssh.sftp.move(from, to) }
+    override suspend fun move(from: String, to: String) = withContext(dispatcher) { ssh.sftp.move(from, to) }
 
     suspend fun makeDirectory(path: String) = withContext(dispatcher) { ssh.sftp.makeDirectory(path) }
 

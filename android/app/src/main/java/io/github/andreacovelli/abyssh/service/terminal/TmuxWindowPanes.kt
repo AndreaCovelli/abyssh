@@ -23,7 +23,6 @@ internal class TmuxWindowPanes(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
     private val state: MutableStateFlow<SessionState>,
-    private val nativeVersion: String?,
     // A terminal that publishes to the given state and calls the given function after each update.
     private val newEmulator: (MutableStateFlow<SessionState>, () -> Unit) -> TerminalEmulator,
     private val sendKeys: (paneId: Int, data: ByteArray) -> Unit,
@@ -210,7 +209,7 @@ internal class TmuxWindowPanes(
     }
 
     private fun newPane(): Pane {
-        val paneState = MutableStateFlow(SessionState(nativeVersion = nativeVersion))
+        val paneState = MutableStateFlow(SessionState())
         lateinit var pane: Pane
         val emulator = newEmulator(paneState) { onPanePublished(pane) }
         pane = Pane(emulator, paneState)
@@ -263,7 +262,6 @@ internal class TmuxWindowPanes(
                 title = windowLabel ?: activeState?.title,
                 pwd = activeState?.pwd,
                 bellCount = bellCount,
-                nativeVersion = nativeVersion,
                 handle = active?.emulator?.handle ?: 0L,
             )
         }

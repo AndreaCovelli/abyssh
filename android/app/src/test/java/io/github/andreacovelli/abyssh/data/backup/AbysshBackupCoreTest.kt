@@ -52,7 +52,7 @@ class AbysshBackupCoreTest {
     @Test
     fun importPlanNeverPreservesExportedPrimaryKeys() {
         val payload = BackupPayload(
-            keys = listOf(BackupSshKey.fromEntity(sampleKey(id = 10L, name = "new"))),
+            keys = listOf(BackupSshKey.fromEntity(sampleKey(id = 10L, name = "new", privateKeyPem = "OTHER"))),
             hosts = listOf(BackupHostProfile.fromEntity(sampleHost(id = 10L, keyId = 10L))),
         )
 
@@ -144,6 +144,82 @@ class AbysshBackupCoreTest {
 
         assertEquals(0, plan.skippedHostCount)
         assertEquals(1, plan.hostActions.size)
+    }
+
+    @Test
+    fun keyWithoutPublicKeyRoundTrips() {
+        // An imported key whose public half couldn't be derived is saved with none.
+        val key = sampleKey().copy(publicKeyOpenSsh = "")
+        val payload = BackupPayload(
+            keys = listOf(BackupSshKey.fromEntity(key)),
+            hosts = listOf(BackupHostProfile.fromEntity(sampleHost(keyId = key.id))),
+        )
+
+        val restored = AbysshBackupCodec.decodePayload(AbysshBackupCodec.encodePayload(payload))
+        val plan = AbysshBackupImportPlanner.planImport(
+            restored,
+            existingKeys = emptyList(),
+            existingHosts = emptyList(),
+        )
+
+        assertEquals("", plan.keyActions.filterIsInstance<KeyImportAction.Insert>().single().key.publicKeyOpenSsh)
+        assertEquals(1, plan.hostActions.size)
+    }
+
+    @Test
+    fun importingTheSameBackupAgainAfterNameClashesAddsNothing() {
+        val payload = BackupPayload(
+            keys = listOf(BackupSshKey.fromEntity(sampleKey(id = 1L, name = "work"))),
+            hosts = listOf(
+                BackupHostProfile.fromEntity(sampleHost(id = 2L, name = "server", keyId = 1L)),
+                BackupHostProfile.fromEntity(sampleHost(id = 3L, name = "plain", keyId = null)),
+            ),
+        )
+        val clashingKey = sampleKey(id = 10L, name = "work", privateKeyPem = "OTHER")
+        val clashingHosts = listOf(
+            sampleHost(id = 20L, name = "server", keyId = 10L),
+            sampleHost(id = 21L, name = "plain", keyId = null).copy(port = 22),
+        )
+
+        val first = AbysshBackupImportPlanner.planImport(payload, listOf(clashingKey), clashingHosts)
+        val firstKey = first.keyActions.filterIsInstance<KeyImportAction.Insert>().single().key
+        assertEquals("work-2", firstKey.name)
+        assertEquals(listOf("server-2", "plain-2"), first.hostActions.map { it.host.name })
+
+        // What the first import saved, with the ids the database gave it.
+        val savedKey = firstKey.copy(id = 11L)
+        val savedHosts = first.hostActions.mapIndexed { index, action ->
+            action.host.copy(id = 30L + index, keyId = action.host.keyId ?: action.keyActionIndex?.let { savedKey.id })
+        }
+        val second = AbysshBackupImportPlanner.planImport(
+            payload,
+            existingKeys = listOf(clashingKey, savedKey),
+            existingHosts = clashingHosts + savedHosts,
+        )
+
+        assertEquals(0, second.keyInsertCount)
+        assertEquals(11L, second.keyActions.filterIsInstance<KeyImportAction.Reuse>().single().localId)
+        assertTrue(second.hostActions.isEmpty())
+        assertEquals(2, second.skippedHostCount)
+    }
+
+    @Test
+    fun importPlanDoesNotTakeAnotherNamedHostForACopy() {
+        val payload = BackupPayload(
+            keys = emptyList(),
+            hosts = listOf(BackupHostProfile.fromEntity(sampleHost(name = "server", keyId = null))),
+        )
+
+        val plan = AbysshBackupImportPlanner.planImport(
+            payload,
+            existingKeys = emptyList(),
+            existingHosts = listOf(
+                sampleHost(id = 8L, name = "server-x", keyId = null),
+                sampleHost(id = 9L, name = "server-02", keyId = null),
+            ),
+        )
+
+        assertEquals("server", plan.hostActions.single().host.name)
     }
 
     @Test

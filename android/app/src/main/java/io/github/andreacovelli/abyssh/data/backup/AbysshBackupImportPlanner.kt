@@ -84,7 +84,7 @@ object AbysshBackupImportPlanner {
             if (!keyIds.add(key.id)) throw BackupFormatException("Duplicate SSH key id")
             if (key.name.isBlank()) throw BackupFormatException("SSH key name is required")
             if (key.privateKeyPem.isBlank()) throw BackupFormatException("SSH private key is required")
-            if (key.publicKeyOpenSsh.isBlank()) throw BackupFormatException("SSH public key is required")
+            // An imported key whose public half couldn't be derived is saved without one.
         }
 
         val hostIds = mutableSetOf<Long>()
@@ -100,18 +100,33 @@ object AbysshBackupImportPlanner {
         }
     }
 
-    private fun SshKey.sameContentAs(backupKey: BackupSshKey): Boolean = name == backupKey.name &&
-        algorithm == backupKey.algorithm &&
+    /**
+     * Whether this is the key [backupKey] holds, whatever it's called now: an earlier
+     * import may have renamed it to avoid a clash, and the user may have renamed it since.
+     */
+    private fun SshKey.sameContentAs(backupKey: BackupSshKey): Boolean = algorithm == backupKey.algorithm &&
         privateKeyPem == backupKey.privateKeyPem &&
         publicKeyOpenSsh == backupKey.publicKeyOpenSsh &&
         createdAtEpochMs == backupKey.createdAtEpochMs
 
     /**
      * Whether this host connects the way [backupHost] does, with its key at [localKeyId].
-     * Where the list shows a host and when it last connected don't make it another host.
+     * Where the list shows a host and when it last connected don't make it another host,
+     * nor does the `-2` an earlier import of [backupHost] added to its name.
      */
     private fun HostProfile.sameAs(backupHost: BackupHostProfile, localKeyId: Long?): Boolean =
-        withoutOrganization() == backupHost.toEntity(idOverride = id, keyIdOverride = localKeyId).withoutOrganization()
+        isNameOrCopyOf(name, backupHost.name) &&
+            withoutOrganization() ==
+            backupHost.toEntity(idOverride = id, keyIdOverride = localKeyId).copy(name = name).withoutOrganization()
+
+    /** Whether [name] is [base] or a name [uniqueName] made from it, such as `base-2`. */
+    private fun isNameOrCopyOf(name: String, base: String): Boolean {
+        val trimmed = base.trim()
+        if (name == trimmed) return true
+        if (!name.startsWith("$trimmed-")) return false
+        val suffix = name.substring(trimmed.length + 1)
+        return suffix.toIntOrNull()?.let { it >= 2 && it.toString() == suffix } == true
+    }
 
     private fun HostProfile.withoutOrganization(): HostProfile =
         copy(groupName = "", favorite = false, lastConnectedAtEpochMs = 0L)

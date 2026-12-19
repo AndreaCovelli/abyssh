@@ -290,6 +290,7 @@ class TerminalSessionRepository private constructor(application: Application) {
                 onShellExited = { scope.launch { endTab(id) } },
                 tmuxControl = tmuxControl,
                 tmuxWindowId = tmuxWindowId,
+                savedSpec = { _tabs.value.firstOrNull { it.id == id }?.spec },
             )
         val tab = TabSession(id, spec, engine, number = nextTabNumber(_tabs.value, spec))
         _tabs.value += tab
@@ -388,6 +389,8 @@ class TerminalSessionRepository private constructor(application: Application) {
         return tabsForHost(hostId).filter { tab ->
             val next = tab.spec.withHostUpdate(updated)
             val stale = tab.spec.connectsDifferentlyThan(next) && tab.sessionState.value.status.isLive
+            // A tmux control session retries on its own, from the spec it holds.
+            tab.engine.tmuxControl?.let { control -> control.spec = control.spec.forRetry(next) }
             tab.spec = next
             stale
         }

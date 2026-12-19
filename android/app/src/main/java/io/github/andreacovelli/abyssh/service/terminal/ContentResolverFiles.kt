@@ -79,6 +79,13 @@ internal class ContentResolverFiles(context: Context) : LocalFiles {
         }
     }
 
+    override fun readRange(uri: String, offset: Long, length: Int): ByteArray? = runCatching {
+        resolver.openInputStream(uri.toUri())?.use { input ->
+            val bytes = ByteArray(length)
+            if (input.skipFully(offset) && input.readFully(bytes) == length) bytes else null
+        }
+    }.getOrNull()
+
     override fun delete(uri: String) {
         val parsed = uri.toUri()
         if (parsed.scheme == ContentResolver.SCHEME_FILE) {

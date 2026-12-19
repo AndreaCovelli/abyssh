@@ -153,28 +153,90 @@ class FileTransferQueueTest {
     }
 
     @Test
-    fun `an upload of unknown size stops when its source got shorter, then starts over`() = test { h ->
+    fun `an upload starts over when the file on the phone changed but kept its size`() = test { h ->
+        h.upload()
+        h.stopAtChunk(2)
+        runCurrent()
+        val edited = content.copyOf().also { it[10] = (it[10] + 1).toByte() }
+        local.sources[SOURCE] = edited
+
+        remote.onChunk = {}
+        h.queue.resume(h.row.id)
+        runCurrent()
+
+        assertTrue(remote.continuedWrites.isEmpty())
+        assertEquals(2, remote.freshWrites.size)
+        assertArrayEquals(edited, remote.files[TARGET])
+        assertEquals(setOf(TARGET), remote.files.keys)
+    }
+
+    @Test
+    fun `an upload of unknown size starts over when its source got shorter`() = test { h ->
         local.reportSizes = false
         h.upload()
         h.stopAtChunk(2)
         runCurrent()
-        val id = h.row.id
         val shorter = content.copyOf(10)
         local.sources[SOURCE] = shorter
 
         remote.onChunk = {}
-        h.queue.resume(id)
+        h.queue.resume(h.row.id)
+        runCurrent()
+
+        assertTrue(remote.continuedWrites.isEmpty())
+        assertArrayEquals(shorter, remote.files[TARGET])
+        assertEquals(setOf(TARGET), remote.files.keys)
+    }
+
+    @Test
+    fun `an upload stops when its source ends before its size`() = test { h ->
+        local.sources[SOURCE] = content
+        local.sizeOverride = content.size + 10L
+        h.queue.enqueueUpload(TAB, TARGET, "file.bin", SOURCE, content.size + 10L, null)
         runCurrent()
 
         assertEquals(R.string.files_upload_incomplete, (h.row.error as UiText.Resource).id)
-        assertEquals(0L, h.row.doneBytes)
         assertFalse(TARGET in remote.files)
+    }
 
-        h.queue.resume(id)
+    @Test
+    fun `an upload sends only the size it started with when its source grows`() = test { h ->
+        local.sources[SOURCE] = content
+        local.sizeOverride = CHUNK + 5L
+        h.queue.enqueueUpload(TAB, TARGET, "file.bin", SOURCE, CHUNK + 5L, null)
         runCurrent()
 
-        assertArrayEquals(shorter, remote.files[TARGET])
+        assertArrayEquals(content.copyOf(CHUNK + 5), remote.files[TARGET])
+    }
+
+    @Test
+    fun `an upload to a new name stops when a file appeared there, and replaces it on approval`() = test { h ->
+        h.upload()
+        remote.onChunk = { count -> if (count == 1) remote.files[TARGET] = byteArrayOf(1) }
+        runCurrent()
+
+        val stopped = h.row
+        assertEquals(TransferStatus.Stopped, stopped.status)
+        assertEquals(R.string.files_upload_target_exists, (stopped.error as UiText.Resource).id)
+        assertArrayEquals(byteArrayOf(1), remote.files[TARGET])
+        assertEquals(content.size, remote.files[stopped.tempPath]?.size)
+
+        remote.onChunk = {}
+        h.queue.resume(stopped.id, existingMode = 0x81A4)
+        runCurrent()
+
+        assertArrayEquals(content, remote.files[TARGET])
         assertEquals(setOf(TARGET), remote.files.keys)
+    }
+
+    @Test
+    fun `uploads to the same new name don't replace each other`() = test { h ->
+        h.upload()
+        h.upload(uri = "content://other")
+        runCurrent()
+
+        assertArrayEquals(content, remote.files[TARGET])
+        assertEquals(R.string.files_upload_target_exists, (h.row.error as UiText.Resource).id)
     }
 
     @Test
@@ -236,7 +298,7 @@ class FileTransferQueueTest {
         h.upload(path = "/home/me/c")
         runCurrent()
 
-        assertEquals(listOf("a", "b", "c"), remote.renames.map { it.substringAfterLast('/') })
+        assertEquals(listOf("a", "b", "c"), remote.moves.map { it.substringAfterLast('/') })
         assertEquals(
             listOf(TransferEvent.UploadsFinished(TAB, 3)),
             h.events.filterIsInstance<TransferEvent.UploadsFinished>(),
@@ -434,7 +496,12 @@ class FileTransferQueueTest {
         h.download(TransferKind.Open)
         runCurrent()
 
-        assertEquals(listOf(TransferEvent.ReadyToOpen("file.bin", SAVED)), h.events)
+        val open = ReadyToOpen("file.bin", SAVED)
+        assertEquals(listOf(open), h.queue.readyToOpen.value)
+        assertTrue(h.events.isEmpty())
+
+        h.queue.consumeOpen(open)
+        assertTrue(h.queue.readyToOpen.value.isEmpty())
     }
 
     @Test
@@ -450,8 +517,37 @@ class FileTransferQueueTest {
         h.queue.resume(stopped.id)
         runCurrent()
 
-        assertEquals(listOf(0L, CHUNK * 2L), remote.reads)
+        // The last chunk saved is read again to compare, then the rest follows it.
+        assertEquals(listOf(0L, CHUNK.toLong(), CHUNK * 2L), remote.reads)
         assertArrayEquals(content, local.saved.getValue(SAVED).toByteArray())
+        assertFalse(remote.reading)
+    }
+
+    @Test
+    fun `a stopped download starts over when the remote file changed but kept its size and time`() = test { h ->
+        h.download()
+        h.stopAtChunk(2)
+        runCurrent()
+        val edited = content.copyOf().also { it[CHUNK + 1] = (it[CHUNK + 1] + 1).toByte() }
+        remote.files[TARGET] = edited
+
+        remote.onChunk = {}
+        h.queue.resume(h.row.id)
+        runCurrent()
+
+        assertEquals(listOf(0L, CHUNK.toLong(), 0L), remote.reads)
+        assertArrayEquals(edited, local.saved.getValue(SAVED).toByteArray())
+    }
+
+    @Test
+    fun `a download that ends before the remote file's size stops`() = test { h ->
+        h.download()
+        remote.readLimit = CHUNK
+        runCurrent()
+
+        assertEquals(TransferStatus.Stopped, h.row.status)
+        assertEquals(R.string.files_download_incomplete, (h.row.error as UiText.Resource).id)
+        assertEquals(CHUNK.toLong(), h.row.doneBytes)
     }
 
     @Test
@@ -497,7 +593,7 @@ class FileTransferQueueTest {
         h.queue.resume(h.row.id)
         runCurrent()
 
-        assertEquals(listOf(0L, 0L), remote.reads)
+        assertEquals(listOf(0L, CHUNK.toLong(), 0L), remote.reads)
         assertArrayEquals(content, local.saved.getValue(SAVED).toByteArray())
     }
 
@@ -541,10 +637,21 @@ class FileTransferQueueTest {
         var canSeek = true
         var sinkAvailable = true
         var reportSizes = true
+        var sizeOverride: Long? = null
 
         override fun openSource(uri: String): InputStream? = sources[uri]?.inputStream()
 
-        override fun sourceSize(uri: String): Long = if (reportSizes) sources[uri]?.size?.toLong() ?: 0 else 0
+        override fun sourceSize(uri: String): Long = when {
+            !reportSizes -> 0
+            sizeOverride != null -> checkNotNull(sizeOverride)
+            else -> sources[uri]?.size?.toLong() ?: 0
+        }
+
+        override fun readRange(uri: String, offset: Long, length: Int): ByteArray? {
+            val bytes = saved[uri]?.toByteArray() ?: return null
+            val end = offset + length
+            return if (end > bytes.size) null else bytes.copyOfRange(offset.toInt(), end.toInt())
+        }
 
         override fun openSink(uri: String, offset: Long): LocalSink? {
             if (!sinkAvailable) return null
@@ -566,12 +673,14 @@ class FileTransferQueueTest {
         val freshWrites = mutableListOf<Pair<String, Int>>()
         val continuedWrites = mutableListOf<Pair<String, Long>>()
         val renames = mutableListOf<String>()
+        val moves = mutableListOf<String>()
         val reads = mutableListOf<Long>()
         var onChunk: (Int) -> Unit = {}
         var suspendOnChunk: suspend (Int) -> Unit = {}
         var onDelete: suspend () -> Unit = {}
         var loseWrites = false
         var modifiedAt = 100L
+        var readLimit = Int.MAX_VALUE
         var writing = false
         var reading = false
         private var writePath: String? = null
@@ -613,6 +722,12 @@ class FileTransferQueueTest {
             renames += to
         }
 
+        override suspend fun move(from: String, to: String) {
+            if (to in files) throw IOException("File exists")
+            files[to] = files.remove(from) ?: throw IOException("No such file")
+            moves += to
+        }
+
         override suspend fun delete(path: String, isDirectory: Boolean) {
             onDelete()
             files.remove(path)
@@ -631,7 +746,7 @@ class FileTransferQueueTest {
 
         override suspend fun readChunk(maxBytes: Int): ByteArray {
             val file = files.getValue(checkNotNull(readPath))
-            val end = minOf(readPosition + maxBytes, file.size)
+            val end = minOf(readPosition + maxBytes, file.size, readLimit)
             val chunk = file.copyOfRange(readPosition, end)
             readPosition = end
             if (chunk.isNotEmpty()) {

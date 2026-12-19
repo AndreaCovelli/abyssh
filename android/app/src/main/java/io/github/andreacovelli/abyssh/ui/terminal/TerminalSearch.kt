@@ -11,9 +11,18 @@ data class SearchMatch(val startRow: Int, val startCol: Int, val endRow: Int, va
 /** One row's worth of a match on screen: viewport row and the first and last column. */
 data class SearchSpan(val row: Int, val firstCol: Int, val lastCol: Int)
 
-/** Decodes the native search result: four ints per match. */
-fun parseSearchMatches(raw: IntArray): List<SearchMatch> =
-    List(raw.size / 4) { i -> SearchMatch(raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2], raw[i * 4 + 3]) }
+/** What a search found. [capped] is true when the native cap left matches out. */
+data class SearchResults(val matches: List<SearchMatch>, val capped: Boolean)
+
+/** Decodes the native search result: the capped flag, then four ints per match. */
+fun parseSearchMatches(raw: IntArray): SearchResults {
+    if (raw.isEmpty()) return SearchResults(emptyList(), capped = false)
+    val matches = List((raw.size - 1) / 4) { i ->
+        val at = 1 + i * 4
+        SearchMatch(raw[at], raw[at + 1], raw[at + 2], raw[at + 3])
+    }
+    return SearchResults(matches, capped = raw[0] != 0)
+}
 
 /**
  * The parts of this match inside a viewport whose top row is [viewportTop], kept inside
@@ -43,12 +52,14 @@ fun SearchMatch.viewportSpans(
 
 /**
  * The open search bar. [matches] are newest first, as the native search returns them;
- * [current] indexes into them and is -1 when nothing matched.
+ * [current] indexes into them and is -1 when nothing matched. [capped] is true when
+ * there were more matches than the native search returns.
  */
 data class TerminalSearchState(
     val query: String = "",
     val matches: List<SearchMatch> = emptyList(),
     val current: Int = -1,
+    val capped: Boolean = false,
 ) {
     val currentMatch: SearchMatch? get() = matches.getOrNull(current)
 
@@ -62,10 +73,11 @@ data class TerminalSearchState(
     fun newer(): TerminalSearchState = if (matches.isEmpty()) this else copy(current = (current - 1).mod(matches.size))
 
     /** New results for the same query: stay on the current match when it's still there. */
-    fun withMatches(found: List<SearchMatch>): TerminalSearchState {
+    fun withMatches(found: List<SearchMatch>, capped: Boolean = false): TerminalSearchState {
         val kept = currentMatch?.let(found::indexOf) ?: -1
         return copy(
             matches = found,
+            capped = capped,
             current = if (kept >= 0) {
                 kept
             } else if (found.isEmpty()) {
@@ -75,4 +87,6 @@ data class TerminalSearchState(
             },
         )
     }
+
+    fun withMatches(found: SearchResults): TerminalSearchState = withMatches(found.matches, found.capped)
 }

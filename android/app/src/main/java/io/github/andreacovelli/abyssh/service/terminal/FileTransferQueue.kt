@@ -50,8 +50,21 @@ class FileTransferQueue internal constructor(
     private val stopRequests = ConcurrentHashMap.newKeySet<Long>()
     private val nextId = AtomicLong()
 
+    private val opens = MutableStateFlow<List<ReadyToOpen>>(emptyList())
+
     val transfers: StateFlow<List<FileTransfer>> = rows.asStateFlow()
     val events: SharedFlow<TransferEvent> = eventFlow.asSharedFlow()
+
+    /**
+     * Files downloaded for another app, oldest first. Each waits here until [consumeOpen],
+     * so one that finishes while the terminal screen is away opens when it returns.
+     */
+    val readyToOpen: StateFlow<List<ReadyToOpen>> = opens.asStateFlow()
+
+    /** Takes [open] off [readyToOpen] once it has been handed to another app. */
+    fun consumeOpen(open: ReadyToOpen) {
+        opens.update { it - open }
+    }
 
     /** Uploads [localUri] to [remotePath]. [existingMode] is the mode of a file it may replace. */
     fun enqueueUpload(
@@ -256,7 +269,7 @@ class FileTransferQueue internal constructor(
 
             TransferKind.Download -> eventFlow.tryEmit(TransferEvent.Downloaded(transfer.name))
 
-            TransferKind.Open -> eventFlow.tryEmit(TransferEvent.ReadyToOpen(transfer.name, transfer.localUri))
+            TransferKind.Open -> opens.update { it + ReadyToOpen(transfer.name, transfer.localUri) }
         }
     }
 

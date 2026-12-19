@@ -255,7 +255,7 @@ pub fn build(b: *std.Build) void {
     // connection that hears nothing counts as lost, the scaling of oversized Kitty
     // images, the Kitty image cache, which runs Ghostty's terminal, and the key encoding
     // options, checked against Ghostty's encoder.
-    const test_step = b.step("test", "Run the backup, scroll, output pause, keepalive, Kitty image, and key encoding tests on the host");
+    const test_step = b.step("test", "Run the backup, scroll, output pause, keepalive, SFTP path, Kitty image, and key encoding tests on the host");
     const host = b.graph.host;
     const backup_tests = b.addTest(.{
         .name = "backup-tests",
@@ -292,6 +292,14 @@ pub fn build(b: *std.Build) void {
         }),
     });
     test_step.dependOn(&b.addRunArtifact(keepalive_tests).step);
+    const sftp_paths_tests = b.addTest(.{
+        .name = "sftp-paths-tests",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/bridge/sftp_paths.zig"),
+            .target = host,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(sftp_paths_tests).step);
     const downscale_module = b.createModule(.{
         .root_source_file = b.path("src/bridge/image_downscale.zig"),
         .target = host,

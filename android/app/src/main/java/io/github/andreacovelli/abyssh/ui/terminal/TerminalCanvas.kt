@@ -37,6 +37,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.isActive
 
+// Columns, rows, cell width and height, and canvas width and height.
+private const val RESIZE_VALUES = 6
+
 /**
  * Draws a terminal snapshot and turns touch, mouse, and pinch input into selections,
  * clicks, scrolling, and font size changes. Fonts and cell metrics live in
@@ -344,14 +347,15 @@ private fun TerminalResizeEffect(
     target: Any?,
     onResize: (cols: Int, rows: Int, cellWidth: Int, cellHeight: Int, widthPx: Int, heightPx: Int) -> Unit,
 ) {
-    val lastResizedGrid = remember(target) { IntArray(2) }
+    // The pixel sizes count too: mouse reports and images use them even when the grid stays.
+    val lastResized = remember(target) { IntArray(RESIZE_VALUES) }
     SideEffect {
         if (canvasSize.width <= 0 || canvasSize.height <= 0) return@SideEffect
         val cols = max(1, floor(canvasSize.width / cell.width).toInt())
         val rows = max(1, floor(canvasSize.height / cell.height).toInt())
-        if (cols != lastResizedGrid[0] || rows != lastResizedGrid[1]) {
-            lastResizedGrid[0] = cols
-            lastResizedGrid[1] = rows
+        val next = intArrayOf(cols, rows, cell.widthPx, cell.heightPx, canvasSize.width, canvasSize.height)
+        if (!next.contentEquals(lastResized)) {
+            next.copyInto(lastResized)
             onResize(cols, rows, cell.widthPx, cell.heightPx, canvasSize.width, canvasSize.height)
         }
     }

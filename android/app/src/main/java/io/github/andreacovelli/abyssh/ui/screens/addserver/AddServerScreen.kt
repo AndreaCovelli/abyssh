@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -81,6 +82,7 @@ fun AddServerScreen(
     val pendingReconnect by vm.pendingReconnect.collectAsStateWithLifecycle()
     val hostKeyPrompt by vm.hostKeyPrompt.collectAsStateWithLifecycle()
     val saving by vm.saving.collectAsStateWithLifecycle()
+    val load by vm.load.collectAsStateWithLifecycle()
     val colors = AbyssColors.current
     val typography = AbyssTypography.current
     val context = LocalContext.current
@@ -91,6 +93,18 @@ fun AddServerScreen(
         vm.errorMessage.collect { message ->
             Toast.makeText(context, message.resolve(resources), Toast.LENGTH_SHORT).show()
         }
+    }
+    LaunchedEffect(load) {
+        if (load == FormLoad.Missing) {
+            Toast.makeText(context, resources.getString(R.string.server_missing), Toast.LENGTH_SHORT).show()
+            onBack()
+        }
+    }
+    if (load != FormLoad.Ready) {
+        Box(modifier = modifier.fillMaxSize().background(colors.background), contentAlignment = Alignment.Center) {
+            if (load == FormLoad.Loading) CircularProgressIndicator(color = colors.accent)
+        }
+        return
     }
     hostKeyPrompt?.let { prompt -> HostKeyDialog(prompt = prompt, onDecision = vm::onHostKeyDecision) }
     pendingReconnect?.let { pending ->

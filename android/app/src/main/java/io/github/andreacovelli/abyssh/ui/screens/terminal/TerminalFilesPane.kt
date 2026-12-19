@@ -51,6 +51,7 @@ import io.github.andreacovelli.abyssh.ui.security.rememberPickerLauncher
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -165,8 +166,10 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
 
     val uploadLauncher = rememberPickerLauncher(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isEmpty()) return@rememberPickerLauncher
+        // Fixed now, so moving to another folder while the files are checked moves none of them.
+        val directory = vm.files.uploadDirectory()
         scope.launch(Dispatchers.IO) {
-            val plan = suspendRunCatching { planUploads(context, vm.files, uris) }
+            val plan = suspendRunCatching { planUploads(context, vm.files, directory, uris) }
             withContext(Dispatchers.Main) {
                 plan.fold(
                     onSuccess = { uploads ->
@@ -313,11 +316,25 @@ private fun FilePaneDialogs(
     }
 }
 
-/** Says how transfers ended, wherever in the terminal screen the user is by then. */
+/**
+ * Says how transfers ended, wherever in the terminal screen the user is by then, and
+ * hands downloaded files to another app, waiting until the screen is back if needed.
+ */
 @Composable
 internal fun FileTransferNotices(vm: TerminalViewModel) {
     val context = LocalContext.current
     val resources = LocalResources.current
+    val queue = vm.files.queue
+    val readyToOpen by queue.readyToOpen.collectAsStateWithLifecycle()
+    LaunchedEffect(readyToOpen) {
+        readyToOpen.forEach { open ->
+            queue.consumeOpen(open)
+            runCatching {
+                val view = viewCachedFile(context, open.localUri)
+                context.startActivity(Intent.createChooser(view, resources.getString(R.string.terminal_open_with)))
+            }.onFailure { error -> context.toastFailure(resources, open.name, error) }
+        }
+    }
     LaunchedEffect(vm) {
         vm.files.queue.events.collect { event ->
             when (event) {
@@ -329,14 +346,6 @@ internal fun FileTransferNotices(vm: TerminalViewModel) {
                 is TransferEvent.Downloaded -> context.toast(
                     resources.getString(R.string.terminal_downloaded, event.name),
                 )
-
-                is TransferEvent.ReadyToOpen ->
-                    runCatching {
-                        val view = viewCachedFile(context, event.localUri)
-                        context.startActivity(
-                            Intent.createChooser(view, resources.getString(R.string.terminal_open_with)),
-                        )
-                    }.onFailure { error -> context.toastFailure(resources, event.name, error) }
 
                 is TransferEvent.Failed -> context.toast(
                     resources.getString(R.string.files_transfer_failed, event.name, event.error.resolve(resources)),
@@ -425,9 +434,15 @@ private fun Context.toastFailure(resources: Resources, name: String, error: Thro
     toast(resources.getString(R.string.files_transfer_failed, name, message), Toast.LENGTH_LONG)
 }
 
-/** Where a remote file called [name] is cached while another app opens it. */
-private fun remoteFileCache(context: Context, name: String): File =
-    localFileIn(File(context.cacheDir, REMOTE_FILES_DIR).apply { mkdirs() }, name)
+/**
+ * Where a remote file called [name] is cached while another app opens it: a directory
+ * of its own, so a file with the same name from elsewhere never replaces it.
+ */
+private fun remoteFileCache(context: Context, name: String): File {
+    val dir = File(File(context.cacheDir, REMOTE_FILES_DIR), UUID.randomUUID().toString())
+    check(dir.mkdirs()) { "Cannot create $dir" }
+    return localFileIn(dir, name)
+}
 
 /** An intent that views the cached file at [localUri] through the FileProvider. */
 private fun viewCachedFile(context: Context, localUri: String): Intent {
@@ -444,12 +459,25 @@ private fun viewCachedFile(context: Context, localUri: String): Intent {
 /** A picked file and where it goes. */
 private data class PlannedUpload(val uri: Uri, val target: UploadTarget, val size: Long)
 
-/** Names each picked file and checks whether the server already has a file by that name. */
-private suspend fun planUploads(context: Context, files: TerminalFileBrowser, uris: List<Uri>): List<PlannedUpload> =
-    uris.mapIndexed { index, uri ->
+/**
+ * Names each picked file and checks whether the server already has a file by that name.
+ * Only the first of several picked files with one name may replace a file there: the
+ * others stop when they find it, rather than replace each other.
+ */
+private suspend fun planUploads(
+    context: Context,
+    files: TerminalFileBrowser,
+    directory: UploadDirectory?,
+    uris: List<Uri>,
+): List<PlannedUpload> {
+    val notConnected = { UiTextException(UiText.Resource(R.string.error_session_not_connected), "No active SFTP tab") }
+    if (directory == null) throw notConnected()
+    val planned = mutableSetOf<String>()
+    return uris.mapIndexed { index, uri ->
         val meta = context.contentResolver.queryOpenable(uri)
         val fileName = meta.name ?: uri.lastPathSegment ?: "uploaded_$index"
-        val target = files.uploadTarget(fileName)
-            ?: throw UiTextException(UiText.Resource(R.string.error_session_not_connected), "No active SFTP tab")
-        PlannedUpload(uri, target, meta.size)
+        val target = files.uploadTarget(directory, fileName) ?: throw notConnected()
+        val first = planned.add(target.path)
+        PlannedUpload(uri, if (first) target else target.copy(existingMode = null), meta.size)
     }
+}

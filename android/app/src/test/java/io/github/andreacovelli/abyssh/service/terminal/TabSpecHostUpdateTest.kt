@@ -1,6 +1,7 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
 import io.github.andreacovelli.abyssh.model.AuthMethod
+import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.MultiplexerType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,5 +66,28 @@ class TabSpecHostUpdateTest {
     fun `different key drops the typed passphrase`() {
         val next = running.withHostUpdate(saved.copy(privateKeyPem = "OTHER"))
         assertEquals("", next.keyPassphrase)
+    }
+
+    @Test
+    fun `automatic retry takes the new address but keeps the multiplexer session`() {
+        val retry = running.forRetry(running.withHostUpdate(saved.copy(port = 2222, multiplexer = null)))
+        assertEquals(2222, retry.port)
+        assertEquals(MultiplexerType.Tmux, retry.multiplexer)
+        assertEquals("abyssh-2", retry.multiplexerSessionName)
+        assertFalse(retry.multiplexerCreateIfMissing)
+    }
+
+    @Test
+    fun `spec from a profile carries its saved passphrase`() {
+        val profile = HostProfile(
+            id = 1,
+            name = "box",
+            host = "10.0.0.2",
+            username = "me",
+            keyId = 7,
+            keyPassphrase = "saved",
+            authMethod = AuthMethod.KeyWithPassphrase,
+        )
+        assertEquals("saved", TabSpec.fromHostProfile(profile, privateKeyPem = "KEY").keyPassphrase)
     }
 }
