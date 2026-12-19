@@ -40,6 +40,9 @@ class NativeSshBridge {
 
     external fun nativeGetHostKey(handle: Long): ByteArray?
 
+    /** The user the session connected as, or null before it connects. */
+    external fun nativeGetUsername(handle: Long): String?
+
     external fun nativeGetHostKeyAlgorithm(handle: Long): String?
 
     external fun nativeAuthenticateNone(handle: Long): Boolean
@@ -144,6 +147,9 @@ class NativeSshBridge {
 
     /** Creates the directory `path`, which must not exist yet. */
     external fun nativeSftpMakeDirectory(handle: Long, path: String): Boolean
+
+    /** Sets the permission bits of `path` to `mode`. */
+    external fun nativeSftpSetMode(handle: Long, path: String, mode: Int): Boolean
 
     /** Moves `from` to `to`, without asking the server to replace a file there. */
     external fun nativeSftpMove(handle: Long, from: String, to: String): Boolean

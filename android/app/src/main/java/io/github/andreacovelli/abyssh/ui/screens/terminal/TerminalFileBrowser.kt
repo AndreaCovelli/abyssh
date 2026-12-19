@@ -129,8 +129,11 @@ class TerminalFileBrowser internal constructor(
     suspend fun uploadTarget(directory: UploadDirectory, fileName: String): UploadTarget? {
         val name = uploadFileName(fileName)
         val path = directory.path.trimEnd('/') + "/" + name
-        val mode = sessionRepository.withSftp(directory.tabId) { it.stat(path) ?: MISSING_MODE } ?: return null
-        return UploadTarget(directory.tabId, path, name, existingMode = mode.takeIf { it != MISSING_MODE })
+        val (mode, server) = sessionRepository.withSftp(directory.tabId) { sftp ->
+            (sftp.stat(path) ?: MISSING_MODE) to sftp.account()
+        } ?: return null
+        val existingMode = mode.takeIf { it != MISSING_MODE }
+        return UploadTarget(directory.tabId, path, name, existingMode = existingMode, server = server)
     }
 
     /** The mode of what [path] points to, following symlinks, or null when nothing is there. */
@@ -260,8 +263,14 @@ class TerminalFileBrowser internal constructor(
 /** A directory on tab [tabId]'s server that uploads go to. */
 data class UploadDirectory(val tabId: String, val path: String)
 
-/** A file an upload writes, and the mode of the file it replaces, if there is one. */
-data class UploadTarget(val tabId: String, val path: String, val name: String, val existingMode: Int?)
+/** A file an upload writes on account [server], and the mode of the file it replaces, if there is one. */
+data class UploadTarget(
+    val tabId: String,
+    val path: String,
+    val name: String,
+    val existingMode: Int?,
+    val server: String?,
+)
 
 private const val LISTING_FIELDS = 4
 

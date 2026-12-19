@@ -99,6 +99,14 @@ class NativeSftp internal constructor(private val bridge: NativeSshBridge, priva
         }
     }
 
+    /** Sets the permission bits of [path] to [mode]. */
+    fun setMode(path: String, mode: Int) {
+        val handle = initialized()
+        if (!bridge.nativeSftpSetMode(handle, path, mode)) {
+            bridge.sftpFailure(handle, "Native SFTP chmod failed")
+        }
+    }
+
     /** Moves [from] to [to], without asking the server to replace a file there. */
     fun move(from: String, to: String) {
         val handle = initialized()

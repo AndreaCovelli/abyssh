@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
  */
 class TabSession(
     override val id: String,
-    override var spec: TabSpec,
+    // Written by a host edit on the main thread, read by a reconnect on its own.
+    @Volatile override var spec: TabSpec,
     val engine: TerminalSessionEngine,
     number: Int = 1,
 ) : OpenTab {

@@ -39,6 +39,10 @@ class SftpSession internal constructor(
 
     override suspend fun closeWrite() = withContext(dispatcher) { ssh.sftp.closeWrite() }
 
+    override suspend fun setMode(path: String, mode: Int) = withContext(dispatcher) { ssh.sftp.setMode(path, mode) }
+
+    override suspend fun account(): String? = withContext(dispatcher) { ssh.account }
+
     /** The size and modification time of [path], following links, or null when nothing is there. */
     override suspend fun fileInfo(path: String): RemoteFileInfo? = withContext(dispatcher) { ssh.sftp.fileInfo(path) }
 

@@ -972,6 +972,13 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     return jni_util.newByteArray(env, hostkey);
 }
 
+/// The user the session connected as, or null before it connects.
+export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeGetUsername(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jstring {
+    _ = thiz;
+    const session = sessionFromHandle(handle) orelse return null;
+    return jniNewStringOrNull(env, session.username orelse return null);
+}
+
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeGetHostKeyAlgorithm(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jstring {
     _ = thiz;
     const session = sessionFromHandle(handle) orelse return null;
@@ -1991,6 +1998,26 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     return out;
 }
 
+/// Sets the permission bits of `path` to `mode`.
+export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeSftpSetMode(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, path: c.jstring, mode: c.jint) callconv(.c) c.jboolean {
+    _ = thiz;
+    const session = sessionFromHandle(handle) orelse return c.JNI_FALSE;
+    const sftp = ensureSftp(session) orelse return c.JNI_FALSE;
+    const path_bytes = jniDupString(env, path) orelse return c.JNI_FALSE;
+    defer allocator.free(path_bytes);
+    const path_len = std.math.cast(c_uint, path_bytes.len) orelse {
+        setError(session, "SFTP chmod failed: path too long", .{});
+        return c.JNI_FALSE;
+    };
+    var attrs = std.mem.zeroes(c.LIBSSH2_SFTP_ATTRIBUTES);
+    attrs.flags = c.LIBSSH2_SFTP_ATTR_PERMISSIONS;
+    attrs.permissions = @as(c_ulong, @as(u32, @bitCast(mode)) & 0o7777);
+    const rc = sftpRetry(session, "SFTP chmod", c.libssh2_sftp_stat_ex, .{ sftp, path_bytes.ptr, path_len, c.LIBSSH2_SFTP_SETSTAT, &attrs });
+    if (rc == 0) return c.JNI_TRUE;
+    if (rc != c.LIBSSH2_ERROR_EAGAIN) setSftpError(session, sftp, "SFTP chmod failed", rc);
+    return c.JNI_FALSE;
+}
+
 /// The mode of `path` (following links), 0 when the server leaves it out, -1 when
 /// nothing is there, and -2 on any other failure.
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeSftpStat(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, path: c.jstring) callconv(.c) c.jint {
@@ -2049,8 +2076,16 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     const status = c.libssh2_sftp_last_error(sftp);
     const target_exists = rc == c.LIBSSH2_ERROR_SFTP_PROTOCOL and
         (status == c.LIBSSH2_FX_FAILURE or status == c.LIBSSH2_FX_FILE_ALREADY_EXISTS);
-    if (!target_exists) {
-        setSftpError(session, sftp, "SFTP rename failed", rc);
+    // Recorded now, because this is the failure to report unless a file is in the way.
+    setSftpError(session, sftp, "SFTP rename failed", rc);
+    if (!target_exists) return c.JNI_FALSE;
+    // A generic failure may not mean a file is in the way. Only a file is moved aside: a
+    // directory, or a target whose type can't be checked, keeps the rename's failure.
+    var target = std.mem.zeroes(c.LIBSSH2_SFTP_ATTRIBUTES);
+    rc = sftpRetry(session, "SFTP rename", c.libssh2_sftp_stat_ex, .{ sftp, to_bytes.ptr, to_len, c.LIBSSH2_SFTP_LSTAT, &target });
+    if (rc != 0 or target.flags & c.LIBSSH2_SFTP_ATTR_PERMISSIONS == 0 or
+        target.permissions & c.LIBSSH2_SFTP_S_IFMT == c.LIBSSH2_SFTP_S_IFDIR)
+    {
         return c.JNI_FALSE;
     }
     // SFTP v3 servers refuse to rename over an existing file and ignore the overwrite
@@ -2077,7 +2112,9 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     if (rc != 0) {
         // Record why it failed before putting the old file back changes the SFTP status.
         if (rc != c.LIBSSH2_ERROR_EAGAIN) setSftpError(session, sftp, "SFTP rename failed", rc);
-        _ = sftpRetry(session, "SFTP rename", c.libssh2_sftp_rename_ex, .{ sftp, aside.ptr, aside_len, to_bytes.ptr, to_len, @as(c_long, 0) });
+        const restored = sftpRetry(session, "SFTP rename", c.libssh2_sftp_rename_ex, .{ sftp, aside.ptr, aside_len, to_bytes.ptr, to_len, @as(c_long, 0) });
+        // Say where the old file is, so it can be recovered by hand.
+        if (restored != 0) session.last_error.print(allocator, "; the original file is now at {s}", .{aside}) catch {};
         return c.JNI_FALSE;
     }
     // The new file is in place; a hidden copy of the old one left behind does no harm.

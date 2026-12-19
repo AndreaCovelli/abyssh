@@ -17,10 +17,10 @@ class TabSpecHostUpdateTest {
         username = "me",
         authMethod = AuthMethod.KeyWithPassphrase,
         privateKeyPem = "KEY",
+        keyPassphrase = "old",
         multiplexer = MultiplexerType.Tmux,
     )
     private val running = saved.copy(
-        keyPassphrase = "typed",
         multiplexerSessionName = "abyssh-2",
         multiplexerCreateIfMissing = false,
     )
@@ -33,11 +33,10 @@ class TabSpecHostUpdateTest {
     }
 
     @Test
-    fun `tab keeps its multiplexer session and passphrase`() {
+    fun `tab keeps its multiplexer session`() {
         val next = running.withHostUpdate(saved.copy(port = 2222))
         assertEquals("abyssh-2", next.multiplexerSessionName)
         assertFalse(next.multiplexerCreateIfMissing)
-        assertEquals("typed", next.keyPassphrase)
     }
 
     @Test
@@ -63,9 +62,15 @@ class TabSpecHostUpdateTest {
     }
 
     @Test
-    fun `different key drops the typed passphrase`() {
-        val next = running.withHostUpdate(saved.copy(privateKeyPem = "OTHER"))
+    fun `clearing the saved passphrase clears it for the tab, even with the same key`() {
+        val next = running.withHostUpdate(saved.copy(keyPassphrase = ""))
         assertEquals("", next.keyPassphrase)
+    }
+
+    @Test
+    fun `a new saved passphrase replaces the old one`() {
+        val next = running.withHostUpdate(saved.copy(keyPassphrase = "new"))
+        assertEquals("new", next.keyPassphrase)
     }
 
     @Test

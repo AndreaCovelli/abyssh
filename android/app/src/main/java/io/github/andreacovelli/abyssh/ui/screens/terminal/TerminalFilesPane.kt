@@ -25,7 +25,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.model.UiTextException
@@ -53,6 +56,8 @@ import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -95,6 +100,7 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
                 localUri = upload.uri.toString(),
                 size = upload.size,
                 existingMode = upload.target.existingMode,
+                server = upload.target.server,
             )
         }
     }
@@ -318,21 +324,26 @@ private fun FilePaneDialogs(
 
 /**
  * Says how transfers ended, wherever in the terminal screen the user is by then, and
- * hands downloaded files to another app, waiting until the screen is back if needed.
+ * hands downloaded files to another app one at a time, each once the screen is in front.
  */
 @Composable
 internal fun FileTransferNotices(vm: TerminalViewModel) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val queue = vm.files.queue
-    val readyToOpen by queue.readyToOpen.collectAsStateWithLifecycle()
-    LaunchedEffect(readyToOpen) {
-        readyToOpen.forEach { open ->
-            queue.consumeOpen(open)
-            runCatching {
-                val view = viewCachedFile(context, open.localUri)
-                context.startActivity(Intent.createChooser(view, resources.getString(R.string.terminal_open_with)))
-            }.onFailure { error -> context.toastFailure(resources, open.name, error) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(queue, lifecycle) {
+        // Opening a file leaves this screen, so the next one waits until the user is back.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val open = queue.readyToOpen.first { it.isNotEmpty() }.first()
+                val launched = runCatching {
+                    val view = viewCachedFile(context, open.localUri)
+                    context.startActivity(Intent.createChooser(view, resources.getString(R.string.terminal_open_with)))
+                }.onFailure { error -> context.toastFailure(resources, open.name, error) }.isSuccess
+                queue.consumeOpen(open)
+                if (launched) awaitCancellation()
+            }
         }
     }
     LaunchedEffect(vm) {

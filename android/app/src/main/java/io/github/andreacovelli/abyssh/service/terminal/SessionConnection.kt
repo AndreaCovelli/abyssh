@@ -371,9 +371,10 @@ internal class SessionConnection(
             state.update { it.copy(status = SessionStatus.Reconnecting, reconnectAttempt = attempt, error = reason) }
             reconnectWait.awaitAttempt(attempt)
             val running = spec ?: return
-            val spec = savedSpec()?.let(running::forRetry) ?: running
             // An attempt made offline fails at once, so time without a network uses none up.
-            if (spec.transport != Transport.LocalShell) network.awaitNetwork()
+            if (running.transport != Transport.LocalShell) network.awaitNetwork()
+            // Read after the wait, so an edit made while offline applies to this attempt.
+            val spec = savedSpec()?.let(running::forRetry) ?: running
             done = reconnectOnce(spec, attempt)
         }
     }

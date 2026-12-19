@@ -75,12 +75,14 @@ private fun FileTransferRow(transfer: FileTransfer, actions: FileTransferActions
             )
         }
         if (transfer.status == TransferStatus.Stopped) {
-            AbyssIconButton(
-                icon = R.drawable.ic_refresh,
-                contentDescription = stringResource(R.string.files_transfer_resume),
-                onClick = { actions.onResume(transfer) },
-                iconSize = 18.dp,
-            )
+            if (!transfer.serverChanged) {
+                AbyssIconButton(
+                    icon = R.drawable.ic_refresh,
+                    contentDescription = stringResource(R.string.files_transfer_resume),
+                    onClick = { actions.onResume(transfer) },
+                    iconSize = 18.dp,
+                )
+            }
             AbyssIconButton(
                 icon = R.drawable.ic_close,
                 contentDescription = stringResource(R.string.files_transfer_discard),

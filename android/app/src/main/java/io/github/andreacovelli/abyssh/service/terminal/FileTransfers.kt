@@ -5,7 +5,6 @@ import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.model.UiTextException
 import io.github.andreacovelli.abyssh.service.ssh.RemoteFileInfo
 import io.github.andreacovelli.abyssh.service.suspendRunCatching
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -56,8 +55,12 @@ data class FileTransfer(
     val existingMode: Int? = null,
     /** The SHA-256 of the first [doneBytes] bytes an upload sent, to check the source before continuing. */
     val sentSha256: String? = null,
-    /** The remote file a partial download came from. */
-    val remoteVersion: RemoteFileInfo? = null,
+    /** The permission bits an upload's temporary file was created with. */
+    val tempMode: Int? = null,
+    /** The account it was meant for, as [RemoteTransferFiles.account] names it; null until that's known. */
+    val server: String? = null,
+    /** Whether its tab now reaches another account, so it can only be discarded. */
+    val serverChanged: Boolean = false,
 )
 
 /** A file downloaded for another app to open, waiting for the terminal screen to hand it over. */
@@ -88,6 +91,9 @@ interface RemoteTransferFiles {
 
     suspend fun closeWrite()
 
+    /** Sets the permission bits of [path] to [mode]. */
+    suspend fun setMode(path: String, mode: Int)
+
     /** Moves [from] to [to], replacing a file there. */
     suspend fun rename(from: String, to: String)
 
@@ -103,10 +109,10 @@ interface RemoteTransferFiles {
     suspend fun readChunk(maxBytes: Int): ByteArray
 
     suspend fun closeRead()
-}
 
-/** Where a download writes: [output] continues from [offset], which may be less than was asked for. */
-class LocalSink(val offset: Long, val output: OutputStream)
+    /** The user and host key this connection reached, or null when it isn't connected. */
+    suspend fun account(): String?
+}
 
 /** The phone's side of a transfer, whose files are named by URI strings. */
 interface LocalFiles {
@@ -115,11 +121,8 @@ interface LocalFiles {
     /** The size of the file at [uri], or 0 when it isn't known. */
     fun sourceSize(uri: String): Long
 
-    /** Opens [uri] to continue after [offset] bytes, or from the start where that's not possible. */
-    fun openSink(uri: String, offset: Long): LocalSink?
-
-    /** The [length] bytes of [uri] from [offset], or null when they can't all be read. */
-    fun readRange(uri: String, offset: Long, length: Int): ByteArray?
+    /** Opens [uri] for writing from the start, emptying it. */
+    fun openSink(uri: String): OutputStream?
 
     fun delete(uri: String)
 }
@@ -169,17 +172,6 @@ internal fun InputStream.skipFully(count: Long): Boolean {
     return true
 }
 
-/** Reads until [buffer] is full or the stream ends, and returns how many bytes it read. */
-internal fun InputStream.readFully(buffer: ByteArray, length: Int = buffer.size): Int {
-    var filled = 0
-    while (filled < length) {
-        val read = read(buffer, filled, length - filled)
-        if (read == -1) break
-        filled += read
-    }
-    return filled
-}
-
 private fun sha256(): MessageDigest = MessageDigest.getInstance("SHA-256")
 
 /** The hex digest of what [this] has hashed so far, leaving it free to hash more. */
@@ -209,8 +201,11 @@ internal class TransferCopy(
                 "Upload target is a directory",
             )
         }
-        val size = local.sourceSize(transfer.localUri)
-        val sent = continueUpload(transfer, temp, size) ?: startUpload(transfer, temp, size)
+        // A provider that stops reporting the size doesn't make a known size unknown.
+        val size = local.sourceSize(transfer.localUri).takeIf { it > 0 } ?: transfer.totalBytes
+        var tempMode = transfer.tempMode
+        val sent = continueUpload(transfer, temp, size)
+            ?: startUpload(transfer, temp, size).also { tempMode = uploadMode(transfer.existingMode) }
         if (size > 0 && sent != size) {
             throw UiTextException(UiText.Resource(R.string.files_upload_incomplete), "Source ended early")
         }
@@ -219,7 +214,7 @@ internal class TransferCopy(
             update { it.copy(doneBytes = 0, sentSha256 = null) }
             throw UiTextException(UiText.Resource(R.string.files_upload_incomplete), "Uploaded size mismatch")
         }
-        placeUpload(transfer, temp)
+        placeUpload(transfer, temp, tempMode)
     }
 
     private fun openSource(transfer: FileTransfer): InputStream = local.openSource(transfer.localUri)
@@ -227,8 +222,8 @@ internal class TransferCopy(
 
     /**
      * Continues a partial upload from what the server holds, which may be less than was
-     * sent, and returns the bytes sent in all. Returns null when the partial file is gone
-     * or the source no longer starts with what was sent.
+     * sent, and returns the bytes sent in all. Returns null when the partial file is gone,
+     * or when the source or the partial file no longer starts with what was sent.
      */
     private suspend fun continueUpload(transfer: FileTransfer, temp: String, size: Long): Long? {
         val expected = transfer.sentSha256
@@ -240,6 +235,7 @@ internal class TransferCopy(
             if (!source.digestPrefix(from, digest)) return null
             val atFrom = digest.clone() as MessageDigest
             if (!source.digestPrefix(sent - from, digest) || digest.snapshotHex() != expected) return null
+            if (remoteDigest(temp, from) != atFrom.snapshotHex()) return null
             if (from == sent) {
                 remote.openWriteAt(temp, from)
                 return sendFrom(source, from, size, digest)
@@ -251,6 +247,25 @@ internal class TransferCopy(
                 sendFrom(again, from, size, atFrom)
             }
         }
+    }
+
+    /** The SHA-256 of the first [length] bytes of the server's file [path], or null when it's shorter. */
+    private suspend fun remoteDigest(path: String, length: Long): String? {
+        val digest = sha256()
+        var left = length
+        remote.openRead(path, 0)
+        try {
+            while (left > 0) {
+                pause()
+                val chunk = remote.readChunk(minOf(left, CHUNK_BYTES.toLong()).toInt())
+                if (chunk.isEmpty()) return null
+                digest.update(chunk)
+                left -= chunk.size
+            }
+        } finally {
+            withContext(NonCancellable) { suspendRunCatching { remote.closeRead() } }
+        }
+        return digest.snapshotHex()
     }
 
     /** Hashes the next [count] bytes; returns false when the stream ends first. */
@@ -271,8 +286,9 @@ internal class TransferCopy(
     private suspend fun startUpload(transfer: FileTransfer, temp: String, size: Long): Long =
         openSource(transfer).use { source ->
             if (transfer.started && remote.fileInfo(temp) != null) remote.delete(temp, isDirectory = false)
-            update { it.copy(started = true, doneBytes = 0, totalBytes = size, sentSha256 = null) }
-            remote.openWrite(temp, uploadMode(transfer.existingMode))
+            val mode = uploadMode(transfer.existingMode)
+            update { it.copy(started = true, doneBytes = 0, totalBytes = size, sentSha256 = null, tempMode = mode) }
+            remote.openWrite(temp, mode)
             sendFrom(source, 0, size, sha256())
         }
 
@@ -301,8 +317,11 @@ internal class TransferCopy(
      * file that has appeared since it was queued stops the upload, which keeps what it
      * sent so Resume can ask about replacing.
      */
-    private suspend fun placeUpload(transfer: FileTransfer, temp: String) {
+    private suspend fun placeUpload(transfer: FileTransfer, temp: String, tempMode: Int?) {
         if (transfer.existingMode != null) {
+            // Replacing was approved after the temporary file was made, so it has a new file's mode.
+            val mode = uploadMode(transfer.existingMode)
+            if (tempMode != mode) remote.setMode(temp, mode)
             remote.rename(temp, transfer.remotePath)
             return
         }
@@ -316,63 +335,28 @@ internal class TransferCopy(
     }
 
     /**
-     * Streams the remote file to the local file, continuing when the remote file hasn't
-     * changed and the end of the partial file still matches it.
+     * Streams the remote file to the local file from the start. A stopped download starts
+     * over, because only reading the whole partial file back could show it still matches.
      */
     suspend fun download(transfer: FileTransfer) {
         val info = remote.fileInfo(transfer.remotePath)
             ?: throw UiTextException(UiText.Resource(R.string.files_remote_missing), "Remote file is gone")
-        val known = info.size >= 0 && info.modifiedAtEpochSeconds >= 0
-        val unchanged = transfer.started && known && info == transfer.remoteVersion
-        val wanted = if (unchanged && partialMatches(transfer, transfer.doneBytes)) transfer.doneBytes else 0
-        val sink = local.openSink(transfer.localUri, wanted)
+        val sink = local.openSink(transfer.localUri)
             ?: throw UiTextException(UiText.Resource(R.string.files_cannot_open_destination), "Cannot open destination")
-        val received = sink.output.use { output ->
-            update {
-                it.copy(
-                    started = true,
-                    remoteVersion = info,
-                    totalBytes = info.size.coerceAtLeast(0),
-                    doneBytes = sink.offset,
-                )
-            }
-            remote.openRead(transfer.remotePath, sink.offset)
-            receiveFrom(output, sink.offset, info.size)
+        val received = sink.use { output ->
+            update { it.copy(started = true, totalBytes = info.size.coerceAtLeast(0), doneBytes = 0) }
+            remote.openRead(transfer.remotePath, 0)
+            receiveFrom(output, info.size)
         }
         if (info.size >= 0 && received != info.size) {
             throw UiTextException(UiText.Resource(R.string.files_download_incomplete), "Remote file ended early")
         }
     }
 
-    /**
-     * Whether the last bytes of the partial download match the remote file. Size and a
-     * modification time in whole seconds can match after a quick edit; the bytes can't.
-     */
-    private suspend fun partialMatches(transfer: FileTransfer, offset: Long): Boolean {
-        if (offset <= 0) return false
-        val length = minOf(offset, RESUME_CHECK_BYTES.toLong()).toInt()
-        val start = offset - length
-        val saved = local.readRange(transfer.localUri, start, length) ?: return false
-        remote.openRead(transfer.remotePath, start)
-        val fetched = try {
-            val bytes = ByteArrayOutputStream(length)
-            while (bytes.size() < length) {
-                pause()
-                val chunk = remote.readChunk(length - bytes.size())
-                if (chunk.isEmpty()) break
-                bytes.write(chunk)
-            }
-            bytes.toByteArray()
-        } finally {
-            withContext(NonCancellable) { suspendRunCatching { remote.closeRead() } }
-        }
-        return fetched.contentEquals(saved)
-    }
-
-    /** Writes the remote file from [offset], up to [size] bytes in all when that's known, and returns the bytes received. */
-    private suspend fun receiveFrom(output: OutputStream, offset: Long, size: Long): Long {
-        var position = offset
-        return streamChunks(offset, closeRemote = remote::closeRead) {
+    /** Writes the remote file, up to [size] bytes when that's known, and returns the bytes received. */
+    private suspend fun receiveFrom(output: OutputStream, size: Long): Long {
+        var position = 0L
+        return streamChunks(0, closeRemote = remote::closeRead) {
             val wanted = if (size >= 0) minOf(CHUNK_BYTES.toLong(), size - position).toInt() else CHUNK_BYTES
             val chunk = if (wanted == 0) ByteArray(0) else remote.readChunk(wanted)
             if (chunk.isEmpty()) {
@@ -422,8 +406,5 @@ internal class TransferCopy(
 
     private companion object {
         const val UNKNOWN_SIZE = -1L
-
-        // How much of a partial download is compared with the server before continuing it.
-        const val RESUME_CHECK_BYTES = 64 * 1024
     }
 }

@@ -204,6 +204,26 @@ class AbysshBackupCoreTest {
     }
 
     @Test
+    fun importPlanKeepsHostsOnTheirOwnCopyOfARepeatedKey() {
+        // An earlier import saved one key twice, each copy with its own host.
+        val keys = listOf(sampleKey(id = 1L, name = "main"), sampleKey(id = 2L, name = "main-2"))
+        val hosts = listOf(
+            sampleHost(id = 3L, name = "server", keyId = 1L),
+            sampleHost(id = 4L, name = "server-2", keyId = 2L),
+        )
+        val payload = BackupPayload(
+            keys = keys.map(BackupSshKey::fromEntity),
+            hosts = hosts.map(BackupHostProfile::fromEntity),
+        )
+
+        val plan = AbysshBackupImportPlanner.planImport(payload, existingKeys = keys, existingHosts = hosts)
+
+        assertEquals(listOf(1L, 2L), plan.keyActions.map { (it as KeyImportAction.Reuse).localId })
+        assertTrue(plan.hostActions.isEmpty())
+        assertEquals(2, plan.skippedHostCount)
+    }
+
+    @Test
     fun importPlanDoesNotTakeAnotherNamedHostForACopy() {
         val payload = BackupPayload(
             keys = emptyList(),

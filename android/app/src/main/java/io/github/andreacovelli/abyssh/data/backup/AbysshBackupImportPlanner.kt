@@ -18,9 +18,10 @@ object AbysshBackupImportPlanner {
         val usedKeyNames = existingKeys.map { it.name }.toMutableSet()
         val keyActions = mutableListOf<KeyImportAction>()
         val keyRefs = mutableMapOf<Long, KeyReference>()
+        val savedKeys = matchSavedKeys(payload.keys, existingKeys)
 
         payload.keys.forEach { backupKey ->
-            val exactExisting = existingKeys.firstOrNull { it.sameContentAs(backupKey) }
+            val exactExisting = savedKeys[backupKey.id]
             if (exactExisting != null) {
                 keyActions += KeyImportAction.Reuse(
                     exportedId = backupKey.id,
@@ -98,6 +99,29 @@ object AbysshBackupImportPlanner {
                 throw BackupFormatException("Host references a missing SSH key")
             }
         }
+    }
+
+    /**
+     * The saved key each backup key is, by exported id. A key saved under the backup's name
+     * comes first, then one no other backup key took: an earlier import may have saved the
+     * same key under several names, each with its own hosts, and each should keep them.
+     */
+    private fun matchSavedKeys(backupKeys: List<BackupSshKey>, existingKeys: List<SshKey>): Map<Long, SshKey> {
+        val matches = mutableMapOf<Long, SshKey>()
+        val taken = mutableSetOf<Long>()
+        fun take(backupKey: BackupSshKey, key: SshKey) {
+            matches[backupKey.id] = key
+            taken += key.id
+        }
+        backupKeys.forEach { backupKey ->
+            existingKeys.firstOrNull { it.id !in taken && it.name == backupKey.name && it.sameContentAs(backupKey) }
+                ?.let { take(backupKey, it) }
+        }
+        backupKeys.filter { it.id !in matches }.forEach { backupKey ->
+            val same = existingKeys.filter { it.sameContentAs(backupKey) }
+            (same.firstOrNull { it.id !in taken } ?: same.firstOrNull())?.let { take(backupKey, it) }
+        }
+        return matches
     }
 
     /**
