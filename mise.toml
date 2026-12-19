@@ -4,6 +4,7 @@ lockfile = true
 [tools]
 java = "temurin-21.0.13+9.0.LTS"
 zig = "0.17.0"
+gitleaks = "8.30.1"
 "github:kjanat/actionlint" = "v1.17.1"
 "github:rvben/rumdl" = "v0.4.1"
 
@@ -64,12 +65,11 @@ description = "Run Detekt static analysis"
 dir = "android"
 run = "./gradlew detekt"
 
-# CI runs these on a push that a pull request already validated, only when the dependency
-# cache is missing, so main can still seed it: pull requests cannot save caches.
-[tasks."deps:android"]
-description = "Resolve and compile what the Gradle checks need, to seed the CI dependency cache"
+# Also used to seed a missing Gradle cache on an already validated push.
+[tasks."check:android"]
+description = "Check formatting and Kotlin, run lint and JVM tests, compile device tests and build debug"
 dir = "android"
-# Keep the Gradle tasks in step with mise-tasks/check/_default.
+# One invocation lets Gradle share work and report independent failures together.
 run = "./gradlew --continue spotlessCheck detekt lintDebug testDebugUnitTest compileDebugAndroidTestKotlin assembleDebug"
 
 [tasks."deps:zig"]

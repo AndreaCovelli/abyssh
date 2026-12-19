@@ -26,7 +26,8 @@ docs_only() {
   )"
   # A clean tree on main has nothing to compare, so it gets every check.
   [ -n "$changed" ] || return 1
-  ! grep -qvE '(^|/)[^/]*\.md$|^\.rumdl\.toml$' <<<"$changed"
+  # Markdown under android/ can be a packaged asset.
+  ! grep -q '^android/' <<<"$changed" && ! grep -qvE '(^|/)[^/]*\.md$|^\.rumdl\.toml$' <<<"$changed"
 }
 
 if ! "$full" && docs_only; then
@@ -36,10 +37,4 @@ fi
 
 mise run check:actions
 mise run check:docs
-
-# One Gradle call instead of one per check: with the configuration cache on, Gradle
-# runs independent tasks of the module in parallel, and --continue reports every
-# failure in one run. Keep the task list in step with the tasks in mise.toml.
-cd android
-./gradlew --continue spotlessCheck detekt lintDebug testDebugUnitTest \
-  compileDebugAndroidTestKotlin assembleDebug
+mise run check:android

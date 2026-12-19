@@ -11,15 +11,18 @@ concurrency:
   cancel-in-progress: false
 
 permissions: {}
+cache-mode: none
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
 
 jobs:
   gate:
     name: Require main CI
-    runs-on: ubuntu-slim
-    timeout-minutes: 25
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
     permissions:
       contents: read
-      checks: read
+      actions: read
     steps:
       - name: Checkout full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,28 +37,9 @@ jobs:
       - name: Wait for CI on the tagged commit
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          for _ in $(seq 40); do
-            RESULT=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=Validate" \
-              --jq '.check_runs | sort_by(.started_at) | last | "\(.status) \(.conclusion)"')
-            case "$RESULT" in
-              "completed success")
-                echo "CI passed on $GITHUB_SHA"
-                exit 0
-                ;;
-              completed*)
-                echo "::error::CI finished as '${RESULT#completed }' on $GITHUB_SHA"
-                exit 1
-                ;;
-            esac
-            sleep 30
-          done
-          echo "::error::CI did not finish on $GITHUB_SHA within 20 minutes"
-          exit 1
+        run: bash .github/ci/wait-for-ci.sh
 
-  # Builds the arm64 native library in parallel with the gate, so the wait for main CI
-  # costs no wall-clock time. It holds no secrets and publishes nothing.
+  # Overlap the gate with the unsigned build. Publishing waits for both.
   native:
     name: Build native library
     runs-on: ubuntu-26.04
@@ -77,8 +61,7 @@ jobs:
         with:
           version: 2026.12.6
           install_args: java zig
-          # A tag ref's cache is unreadable from every other ref, so don't save one.
-          cache_save: false
+          cache: false
 
       # Pin the NDK: the runner's newest NDK can change under us, and NDK 30 headers
       # reject the target triple that Zig's translate-c passes.
@@ -125,8 +108,7 @@ jobs:
         with:
           version: 2026.12.6
           install_args: java
-          # This job holds the signing secrets and runs on a tag ref: never save a cache.
-          cache_save: false
+          cache: false
 
       - name: Parse version from tag
         id: version
@@ -237,7 +219,7 @@ jobs:
           name: Abyssh ${{ steps.version.outputs.version }}
           generate_release_notes: true
           files: |
-            ./dist/abyssh-*.apk
-            ./dist/abyssh-*.aab
-            ./dist/abyssh-*-native-debug-symbols.zip
+            ./dist/abyssh-${{ steps.version.outputs.version }}-arm64-v8a.apk
+            ./dist/abyssh-${{ steps.version.outputs.version }}.aab
+            ./dist/abyssh-${{ steps.version.outputs.version }}-native-debug-symbols.zip
           fail_on_unmatched_files: true

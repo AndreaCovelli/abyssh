@@ -9,6 +9,9 @@ on:
       - "android/**/*.gradle.kts"
       - "android/gradle.properties"
       - "android/gradle/**"
+      - "android/gradlew"
+      - "mise.toml"
+      - "mise.lock"
   workflow_dispatch:
 
 concurrency:
@@ -37,10 +40,20 @@ jobs:
           version: 2026.12.6
           install_args: java
 
+      # Read Check's cache directly. The Gradle action uses a different key format.
+      - name: Restore Gradle caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: >-
+            deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('android/gradle/libs.versions.toml',
+            'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: deps-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Generate and submit dependency graph
         uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           build-root-directory: android
-          # Gradle cache restores fall back to the newest entry from any job. A dependency-only
-          # entry from this job leaves CI jobs without compiled outputs, so only read caches here.
-          cache-read-only: true
+          cache-disabled: true
