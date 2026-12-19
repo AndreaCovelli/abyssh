@@ -291,6 +291,7 @@ class TerminalInputView(context: Context) : EditText(context) {
         setSingleLine(false)
         imeOptions =
             EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
             EditorInfo.IME_ACTION_NONE
         inputType = terminalImeInputType(imeMode)
     }
@@ -480,8 +481,11 @@ class TerminalInputView(context: Context) : EditText(context) {
         if (inputMethodManager == null) {
             inputMethodManager = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         }
+        // Never let the keyboard learn from what is typed: abyssh can't tell when a remote
+        // password prompt is waiting, since echo state stays in the remote termios.
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or
+            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
             EditorInfo.IME_ACTION_NONE
         outAttrs.inputType = terminalImeInputType(imeMode)
         outAttrs.initialSelStart = selectionStart

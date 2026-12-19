@@ -293,6 +293,10 @@
     <string name="keys_file_read_failed">Couldn\'t read that file</string>
     <string name="keys_private_key">Private key</string>
     <string name="keys_choose_file">Choose file</string>
+    <plurals name="keys_private_key_loaded">
+        <item quantity="one">Key loaded (%1$d line)</item>
+        <item quantity="other">Key loaded (%1$d lines)</item>
+    </plurals>
     <string name="keys_import_hint">Paste or choose an OpenSSH private key. Add a passphrase on the server if it\'s encrypted.</string>
     <string name="keys_rename_title">Rename key</string>
     <string name="keys_delete_title">Delete key</string>
