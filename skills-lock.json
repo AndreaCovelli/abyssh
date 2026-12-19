@@ -1,8 +1,8 @@
 {
   "skills": {
     "gh-cli": {
-      "commit": "f73a11391d31fc03b5167b8125755b3713a32460",
-      "computedHash": "9b2c0a200f34adbb6fef354732611dc9d5ee4671481a900d974a2a9c2ba90d13",
+      "commit": "b19f9f6f43a7001d653a9ae58006d0b2d4bb25d1",
+      "computedHash": "26aa95f8d77921ec8b64694db614699d2c6fb25a8b59598277bb58f9aa52111d",
       "skillPath": "skills/gh-cli/SKILL.md",
       "source": "AndreaCovelli/my-skills",
       "sourceType": "github"
