@@ -6,32 +6,24 @@ import io.github.andreacovelli.abyssh.model.EchoPredictionMode
  * Guesses the echo of what the user types, as VS Code's terminal does, so text
  * appears before the round trip to the host ends. A guess is a character expected at a
  * cell, and only typing at the end of a line is guessed. The terminal's snapshots check
- * the guesses: once the real cursor has moved past a guess's cell, the guess is right if
- * the cell holds its character, and otherwise every guess is dropped.
+ * the guesses against the text added at the real cursor.
  *
  * Input whose effect can't be guessed, such as Enter, Backspace, Tab, arrows, and Ctrl
  * keys, starts a new epoch. Guesses of an epoch show only after one of them proved
- * right, so the first characters typed after Enter wait for their echo. That keeps a
- * password, which the host doesn't echo, from ever appearing.
+ * right. A new prompt can appear without a key like Enter, so confirmation lasts only
+ * while the host continues the same line. A silent change of echo mode is undetectable.
  *
  * Calls run on the session thread. Nothing here reaches the terminal or the host: the
  * guesses change only the snapshot that is published, through [overlay].
  */
 internal class EchoPredictor {
-    private sealed interface Next {
-        data class Cell(val col: Int, val screenRow: Int) : Next
+    // The real cursor and its immutable row, retained even after the last guess is
+    // confirmed. Counting from the top of history keeps the line stable across scrolls.
+    private data class InputLine(val col: Int, val screenRow: Int, val cells: TerminalRow)
 
-        /** The character can't be guessed, so it starts a new epoch. */
-        data object Unguessable : Next
+    private class Guess(val codepoint: Int, val col: Int, val epoch: Int, val sentAtMs: Long)
 
-        /** Input since the last guess couldn't be guessed. */
-        data object AfterUnguessable : Next
-    }
-
-    private class Guess(val codepoint: Int, val col: Int, val screenRow: Int, val epoch: Int, val sentAtMs: Long)
-
-    // Oldest first. Rows count from the top of the history, as viewportScrollY does, so
-    // they still name the same line after output scrolls the screen.
+    private var line: InputLine? = null
     private val pending = ArrayDeque<Guess>()
     private var epoch = 0
 
@@ -52,21 +44,35 @@ internal class EchoPredictor {
      * [screen], the terminal's latest snapshot. Returns whether a guess was added.
      */
     fun onInput(input: ByteArray, screen: TerminalSnapshot, nowMs: Long): Boolean {
+        val start = startOf(screen)
+        if (start == null) {
+            reset()
+            return false
+        }
+        if (line != null && line != start) reset()
         val text = String(input, Charsets.UTF_8)
         var added = false
         var index = 0
         while (index < text.length) {
             val codepoint = text.codePointAt(index)
             index += Character.charCount(codepoint)
-            when (val next = if (isPredictable(codepoint)) nextCell(screen) else Next.Unguessable) {
-                Next.Unguessable -> newEpoch()
+            val col = start.col + pending.size
+            when {
+                // The echo and its erasure may arrive in one snapshot, leaving no cell to confirm.
+                codepoint == '\b'.code || codepoint == '\u007f'.code -> reset()
+
+                !isPredictable(codepoint) -> newEpoch()
 
                 // Earlier input moved the cursor in a way that can't be guessed, so this
                 // waits for its echo, and a later character starts from the real cursor.
-                Next.AfterUnguessable -> Unit
+                pending.isNotEmpty() && pending.last().epoch != epoch -> Unit
 
-                is Next.Cell -> {
-                    pending.addLast(Guess(codepoint, next.col, next.screenRow, epoch, nowMs))
+                // The last column wraps, which this doesn't guess.
+                col >= screen.cols - 1 -> newEpoch()
+
+                else -> {
+                    line = start
+                    pending.addLast(Guess(codepoint, col, epoch, nowMs))
                     added = true
                 }
             }
@@ -75,60 +81,45 @@ internal class EchoPredictor {
         return added
     }
 
-    /** Where the next typed character goes. */
-    private fun nextCell(screen: TerminalSnapshot): Next {
-        val last = pending.lastOrNull()
-        val cell = when {
-            last == null -> startOf(screen) ?: return Next.Unguessable
-            last.epoch != epoch -> return Next.AfterUnguessable
-            else -> Next.Cell(last.col + 1, last.screenRow)
-        }
-        // The last column wraps, which this doesn't guess.
-        return if (cell.col >= screen.cols - 1) Next.Unguessable else cell
-    }
-
     /** Checks the guesses against [screen], a snapshot of the real terminal. */
     fun reconcile(screen: TerminalSnapshot, nowMs: Long) {
-        if (pending.isEmpty() || screen.scrolledBack) return
-        if (screen.alternateScreen) {
-            reset()
-            return
-        }
-        val cursorRow = screen.viewportScrollY + screen.cursorY
-        while (pending.isNotEmpty()) {
-            val guess = pending.first()
-            if (isExpired(guess, nowMs)) return reset()
-            val passed = cursorRow > guess.screenRow || (cursorRow == guess.screenRow && screen.cursorX > guess.col)
-            if (!passed) {
-                // The cursor went back up a line, as a cleared screen leaves it.
-                if (cursorRow < guess.screenRow) reset()
-                return
-            }
-            val row = guess.screenRow - screen.viewportScrollY
-            if (row !in 0 until screen.rows || screen.rowData[row].codepoints[guess.col] != guess.codepoint) {
+        val before = line ?: return
+        if (screen.alternateScreen || screen.cols != before.cells.codepoints.size) return reset()
+        if (screen.scrolledBack || dropExpired(nowMs)) return
+        val after = startOf(screen) ?: return reset()
+        if (after == before) return
+
+        // The last echo and a new prompt may share a frame. Only a contiguous echo
+        // ending exactly at the new cursor can confirm this line.
+        val advanced = after.col - before.col
+        if (after.screenRow != before.screenRow || advanced !in 1..pending.size) return reset()
+        for (col in 0 until before.col) {
+            if (before.cells.codepoints[col] != after.cells.codepoints[col] ||
+                !before.cells.graphemeExtras[col].contentEquals(after.cells.graphemeExtras[col])
+            ) {
                 return reset()
             }
-            pending.removeFirst()
+        }
+        repeat(advanced) {
+            val guess = pending.removeFirst()
+            if (after.cells.codepoints[guess.col] != guess.codepoint) return reset()
             if (guess.epoch > confirmedEpoch) confirmedEpoch = guess.epoch
             recordLatency((nowMs - guess.sentAtMs).toDouble())
         }
+        line = after
     }
 
     /** [screen] with the guesses that show under [mode] drawn in, dimmed, and the cursor after them. */
     fun overlay(screen: TerminalSnapshot, mode: EchoPredictionMode): TerminalSnapshot {
-        if (screen.alternateScreen || screen.scrolledBack) return screen
+        val start = line ?: return screen
+        if (screen.alternateScreen || screen.scrolledBack || screen.cols != start.cells.codepoints.size) return screen
         val shown = shown(mode)
         if (shown.isEmpty()) return screen
+        val row = start.screenRow - screen.viewportScrollY
+        if (row !in 0 until screen.rows) return screen
         val rows = screen.rowData.toMutableList()
-        var cursor: Pair<Int, Int>? = null
-        for ((screenRow, guesses) in shown.groupBy { it.screenRow }) {
-            val row = screenRow - screen.viewportScrollY
-            if (row !in 0 until screen.rows) continue
-            rows[row] = rows[row].withGuesses(guesses, screen.defaultFgArgb)
-            cursor = guesses.last().col + 1 to row
-        }
-        val (cursorX, cursorY) = cursor ?: return screen
-        return screen.copy(rowData = rows, cursorX = cursorX, cursorY = cursorY)
+        rows[row] = rows[row].withGuesses(shown, screen.defaultFgArgb)
+        return screen.copy(rowData = rows, cursorX = shown.last().col + 1, cursorY = row)
     }
 
     /** Whether [overlay] would draw anything under [mode]. */
@@ -147,6 +138,7 @@ internal class EchoPredictor {
 
     /** Forgets every guess, as when the terminal is replaced or prediction turns off. */
     fun reset() {
+        line = null
         pending.clear()
         newEpoch()
     }
@@ -173,7 +165,7 @@ internal class EchoPredictor {
     }
 
     /** Where the next character goes when no guess is pending, or null when this doesn't guess there. */
-    private fun startOf(screen: TerminalSnapshot): Next.Cell? {
+    private fun startOf(screen: TerminalSnapshot): InputLine? {
         if (screen.alternateScreen || screen.scrolledBack || !screen.cursorVisible) return null
         val row = screen.cursorY
         val col = screen.cursorX
@@ -184,7 +176,7 @@ internal class EchoPredictor {
             val codepoint = cells.codepoints[c]
             if (codepoint != 0 && codepoint != ' '.code) return null
         }
-        return Next.Cell(col, screen.viewportScrollY + row)
+        return InputLine(col, screen.viewportScrollY + row, cells)
     }
 
     companion object {
