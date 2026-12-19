@@ -35,9 +35,9 @@ jobs:
 
       # The JDK comes from mise.toml, so this job builds with the same JDK as CI.
       - name: Set up locked tools
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.7
+          version: 2026.12.14
           install_args: java
 
       # Read Check's cache directly. The Gradle action uses a different key format.
