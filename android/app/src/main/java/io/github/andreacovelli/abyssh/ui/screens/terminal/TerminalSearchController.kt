@@ -35,6 +35,11 @@ class TerminalSearchController internal constructor(
     private var searchJob: Job? = null
     private var refreshJob: Job? = null
 
+    private val _focusRequests = MutableStateFlow(0)
+
+    /** Counts the times [open] found the bar already open; the bar focuses its field on each. */
+    val focusRequests: StateFlow<Int> = _focusRequests.asStateFlow()
+
     private val _tappedLink = MutableStateFlow<String?>(null)
 
     /** The link the user tapped, shown with open and copy until dismissed. */
@@ -43,8 +48,12 @@ class TerminalSearchController internal constructor(
     private val activeEngine: TerminalSessionEngine?
         get() = sessionRepository.activeTab.value?.engine
 
+    /** Opens the bar, or focuses its field, keeping the query, when it's already open. */
     fun open() {
-        if (_state.value != null) return
+        if (_state.value != null) {
+            _focusRequests.update { it + 1 }
+            return
+        }
         _state.value = TerminalSearchState()
         refreshJob = scope.launch { refreshOnRedraw() }
     }
