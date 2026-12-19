@@ -126,7 +126,7 @@ internal class SessionConnection(
     // User input is best-effort: a dropped transport ends the read loop, which then
     // reports the error or reconnects, so a failed write needs no handling here.
     override fun writeBestEffort(data: ByteArray) {
-        runCatching { transports.write(data) }
+        val _ = runCatching { transports.write(data) }
     }
 
     // SSH stretches its keepalive interval, and pauses the shell's output when the user

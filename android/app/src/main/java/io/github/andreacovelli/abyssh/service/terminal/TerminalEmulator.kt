@@ -2,7 +2,7 @@ package io.github.andreacovelli.abyssh.service.terminal
 
 import android.graphics.Bitmap
 import android.util.Log
-import androidx.core.os.trace
+import androidx.tracing.trace
 import io.github.andreacovelli.abyssh.model.EchoPredictionMode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope

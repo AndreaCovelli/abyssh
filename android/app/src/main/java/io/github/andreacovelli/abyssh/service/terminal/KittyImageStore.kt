@@ -88,7 +88,10 @@ internal class KittyImageStore(
         }
         // One terminal's sealed records are bounded by terminalLimit. Decoding images
         // belongs on the terminal thread and must not hold up the disk worker.
-        for ((key, bytes) in records) load(key, bytes)
+        // A record that fails to import is dropped; the rest still restore.
+        for ((key, bytes) in records) {
+            val _ = load(key, bytes)
+        }
     }
 
     private fun read(file: File, prefix: String, box: SecretBox): Pair<Long, ByteArray>? {

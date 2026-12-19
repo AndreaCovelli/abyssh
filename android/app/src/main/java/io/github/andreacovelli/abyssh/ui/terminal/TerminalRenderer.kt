@@ -8,7 +8,7 @@ import android.graphics.RectF
 import androidx.compose.ui.geometry.Offset
 import androidx.core.graphics.withSave
 import androidx.core.graphics.withTranslation
-import androidx.core.os.trace
+import androidx.tracing.trace
 import io.github.andreacovelli.abyssh.service.terminal.TerminalRow
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
 import java.util.IdentityHashMap

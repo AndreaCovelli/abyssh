@@ -41,7 +41,7 @@ class SessionForegroundService : Service() {
         when (intent?.action) {
             ACTION_DISCONNECT -> {
                 val app = applicationContext as Application
-                runCatching {
+                val _ = runCatching {
                     TerminalSessionRepository.getInstance(app).disconnect()
                 }
                 stopForeground(STOP_FOREGROUND_REMOVE)

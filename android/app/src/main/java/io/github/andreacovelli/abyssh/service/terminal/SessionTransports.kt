@@ -180,7 +180,8 @@ internal class SessionTransports(
             }
             true
         }
-        if (reused) ssh.openAdopted(connect = { ssh.connect(spec) }, open) else open()
+        // open() returns true or throws, so openAdopted() does too.
+        val _ = if (reused) ssh.openAdopted(connect = { ssh.connect(spec) }, open) else open()
         ssh.setKeepalive(spec.keepaliveIntervalSeconds)
         outputPause.onShellOpened()
         return size
