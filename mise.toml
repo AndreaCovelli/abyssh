@@ -6,7 +6,7 @@ java = "temurin-21.0.13+9.0.LTS"
 zig = "0.17.0"
 gitleaks = "8.30.1"
 "github:kjanat/actionlint" = "v1.17.1"
-"github:rvben/rumdl" = "v0.4.1"
+"github:rvben/rumdl" = "v0.4.2"
 
 # The native build needs ANDROID_NDK_HOME (or ANDROID_NDK_ROOT) set to one
 # installed NDK version, such as $ANDROID_HOME/ndk/28.2.13676358.
