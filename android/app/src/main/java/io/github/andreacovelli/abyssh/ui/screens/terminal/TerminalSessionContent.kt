@@ -680,7 +680,7 @@ private fun TerminalAccessoryBar(
             input.requestFocus()
         },
         abysshKeyActive = host.abysshKeys.isPrefixActive,
-        onOpenFiles = { files.open() },
+        onOpenFiles = { val _ = files.open() },
         onEndSession = host.onEndSession,
         endSessionLabel = activeTab?.let { stringResource(endTabLabel(it)) },
         useSingleRow = host.settings.singleRowAccessoryBar,

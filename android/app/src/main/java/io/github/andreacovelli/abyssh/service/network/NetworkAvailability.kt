@@ -52,7 +52,9 @@ class NetworkAvailability(context: Context) : NetworkWaiter {
             val registered = runCatching { connectivity.registerDefaultNetworkCallback(callback) }.isSuccess
             if (!registered) trySend(true)
             awaitClose {
-                if (registered) runCatching { connectivity.unregisterNetworkCallback(callback) }
+                if (registered) {
+                    val _ = runCatching { connectivity.unregisterNetworkCallback(callback) }
+                }
             }
         }.first { it }
     }
@@ -96,7 +98,9 @@ fun defaultNetworkChanges(context: Context): Flow<Unit> {
         }
         val registered = runCatching { connectivity.registerDefaultNetworkCallback(callback) }.isSuccess
         awaitClose {
-            if (registered) runCatching { connectivity.unregisterNetworkCallback(callback) }
+            if (registered) {
+                val _ = runCatching { connectivity.unregisterNetworkCallback(callback) }
+            }
         }
     }
 }

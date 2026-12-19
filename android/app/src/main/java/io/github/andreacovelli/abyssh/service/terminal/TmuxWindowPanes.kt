@@ -71,7 +71,7 @@ internal class TmuxWindowPanes(
         this.activePane = activePane
         val paneIds = layout.panes.map { it.paneId }.toSet()
         panes.keys.filter { it !in paneIds }.forEach { paneId -> panes.remove(paneId)?.emulator?.destroy() }
-        paneIds.forEach { paneId -> panes.getOrPut(paneId) { newPane() } }
+        paneIds.filter { it !in panes }.forEach { paneId -> panes[paneId] = newPane() }
         compose()
     }
 

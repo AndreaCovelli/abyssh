@@ -95,7 +95,7 @@ internal class TmuxControlLink(
 
     /** Asks tmux to detach this client and gives it a moment to go before closing, so the session keeps running cleanly. */
     fun detachAndClose() {
-        runCatching {
+        val _ = runCatching {
             ssh.write((TmuxControlCommands.DETACH + "\n").toByteArray(Charsets.UTF_8))
             val deadline = monotonicMillis() + DETACH_TIMEOUT_MS
             while (true) {

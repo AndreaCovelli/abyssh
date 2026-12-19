@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
@@ -176,9 +177,9 @@ private fun AccessoryPreviewCard(selectedIds: List<String>, onMove: (id: String,
                 selectedEntries.forEachIndexed { index, item ->
                     key(item.id) {
                         val accessibilityActions = buildList {
-                            if (index > 0) add(accessibilityAction(moveLeftLabel) { currentOnMove(item.id, -1) })
+                            if (index > 0) add(CustomAccessibilityAction(moveLeftLabel) { currentOnMove(item.id, -1) })
                             if (index < selectedEntries.lastIndex) {
-                                add(accessibilityAction(moveRightLabel) { currentOnMove(item.id, 1) })
+                                add(CustomAccessibilityAction(moveRightLabel) { currentOnMove(item.id, 1) })
                             }
                         }
                         PreviewKeyChip(

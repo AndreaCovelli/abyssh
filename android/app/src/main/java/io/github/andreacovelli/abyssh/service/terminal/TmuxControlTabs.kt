@@ -141,7 +141,7 @@ internal class TmuxControlTabs(
     override fun openWindowTab(control: TmuxControlSession, windowId: Int, select: Boolean) {
         if (control !in sessions) return
         val spec = control.spec.copy(multiplexerSessionName = control.sessionName, multiplexerCreateIfMissing = false)
-        addTab(spec, control, windowId, select)
+        val _ = addTab(spec, control, windowId, select)
     }
 
     // The session may get windows again, as after switching sessions, so it stays open
