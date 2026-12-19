@@ -17,6 +17,7 @@ class SelectionTest(unittest.TestCase):
             ".github/workflows/release.yml": {"actions"},
             ".github/workflows/dependency-submission.yml": {"actions"},
             ".github/workflows/ci.yml": suites.ALL,
+            ".github/ci/device-results.py": suites.DEVICES | {"actions"},
             ".editorconfig": {"android"},
             "android/app/src/test/java/UnitTest.kt": {"android"},
             "android/app/src/sharedTest/java/Fixtures.kt": {"android", "debug"},

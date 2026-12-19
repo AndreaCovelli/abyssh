@@ -51,7 +51,8 @@ def affected(path, base):
     if path in {".github/workflows/ci.yml", ".github/ci/suites.py", ".gitattributes"}:
         return ALL
     if path == ".github/ci/device-results.py":
-        return DEVICES
+        # The Actions job runs test_ci.py, which covers its failure cases.
+        return DEVICES | {"actions"}
     if path.startswith((".github/workflows/", ".github/actionlint.", ".github/ci/")):
         return {"actions"}
     if path.startswith("zig-src/"):

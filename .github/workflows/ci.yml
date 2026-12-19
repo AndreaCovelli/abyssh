@@ -51,7 +51,7 @@ jobs:
 
       - name: Look for an earlier validation
         id: earlier
-        uses: AndreaCovelli/repo-baseline/.github/actions/tree-validated@86ef6019f5df7497f2bce92b5e2b38e64b01b246 # v2 candidate
+        uses: AndreaCovelli/repo-baseline/.github/actions/tree-validated@8668652532597ea02bb999052c6409050bec3679 # v2 candidate
 
   docs:
     name: Docs
@@ -61,7 +61,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check Markdown
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@86ef6019f5df7497f2bce92b5e2b38e64b01b246 # v2 candidate
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@8668652532597ea02bb999052c6409050bec3679 # v2 candidate
         with:
           task: check:docs
           install-args: github:rvben/rumdl
@@ -74,7 +74,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check workflows
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@86ef6019f5df7497f2bce92b5e2b38e64b01b246 # v2 candidate
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@8668652532597ea02bb999052c6409050bec3679 # v2 candidate
         with:
           task: check:actions
           install-args: github:kjanat/actionlint
@@ -90,7 +90,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check Android
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@86ef6019f5df7497f2bce92b5e2b38e64b01b246 # v2 candidate
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@8668652532597ea02bb999052c6409050bec3679 # v2 candidate
         with:
           validated: ${{ needs.changes.outputs.validated }}
           install-args: java
@@ -113,7 +113,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Test Zig and check arm64 JNI exports
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@86ef6019f5df7497f2bce92b5e2b38e64b01b246 # v2 candidate
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@8668652532597ea02bb999052c6409050bec3679 # v2 candidate
         with:
           validated: ${{ needs.changes.outputs.validated }}
           task: check:native
