@@ -22,9 +22,17 @@ class GhosttyBridge {
     // Moves the Kitty images of terminal [from] into the new terminal [to]; see TerminalEmulator.open.
     external fun nativeCarryImages(from: Long, to: Long)
 
+    // Big-endian triples of image key, transmission and revision. Null means nothing changed.
+    external fun nativeImageIndex(handle: Long, force: Boolean): ByteArray?
+    external fun nativeExportImage(handle: Long, key: Long): ByteArray?
+    external fun nativeImportImage(handle: Long, key: Long, data: ByteArray): Boolean
+
     // The longest side of the largest display, which caps the size of stored Kitty images.
     external fun nativeSetDisplaySide(side: Int)
-    external fun nativeWriteRemote(handle: Long, data: ByteArray)
+    external fun nativeClearImages(handle: Long)
+
+    /** True when the stream contained a Kitty delete or full terminal reset. */
+    external fun nativeWriteRemote(handle: Long, data: ByteArray): Boolean
     external fun nativeResize(handle: Long, cols: Int, rows: Int, cellW: Int, cellH: Int)
 
     /**

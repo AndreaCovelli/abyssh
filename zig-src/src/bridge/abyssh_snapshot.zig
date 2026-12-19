@@ -3,6 +3,7 @@ const time = @import("time.zig");
 const scroll_momentum = @import("scroll_momentum.zig");
 const key_encode_options = @import("key_encode_options.zig");
 const ghostty = @import("ghostty-vt");
+const image_record = @import("kitty_image_record.zig");
 const kitty_image_cache = @import("kitty_image_cache.zig");
 const zignal_png = @import("zignal_png.zig");
 const image_downscale = @import("image_downscale.zig");
@@ -158,6 +159,7 @@ const AbysshTerminal = struct {
     stream_handler: AbysshStreamHandler = undefined,
     stream: AbysshTerminalStream,
     image_cache: kitty_image_cache.ImageCache,
+    image_changes: image_record.Changes = .{},
     cols: u16,
     rows: u16,
     cell_width: u32,
@@ -630,16 +632,57 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     kitty_image_cache.carryOver(&source.terminal, &source.image_cache, &target.terminal, &target.image_cache);
 }
 
-export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeWriteRemote(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, data: c.jbyteArray) callconv(.c) void {
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeImageIndex(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, force: c.jboolean) callconv(.c) c.jbyteArray {
     _ = thiz;
-    if (data == null) return;
+    const t = abysshFromHandle(handle) orelse return null;
+    if (!t.image_changes.changed(&t.terminal, &t.image_cache) and force == c.JNI_FALSE) return null;
+    var buf: [kitty_image_cache.max_entries * 24]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buf);
+    image_record.index(&t.terminal, &t.image_cache, &writer) catch return null;
+    return jni_util.newByteArray(env, writer.buffered());
+}
+
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeExportImage(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, key: c.jlong) callconv(.c) c.jbyteArray {
+    _ = thiz;
+    const t = abysshFromHandle(handle) orelse return null;
+    var bytes: std.Io.Writer.Allocating = .init(allocator);
+    defer bytes.deinit();
+    image_record.encode(&t.terminal, &t.image_cache, @bitCast(key), &bytes.writer) catch return null;
+    return jni_util.newByteArray(env, bytes.written());
+}
+
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeImportImage(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, key: c.jlong, data: c.jbyteArray) callconv(.c) c.jboolean {
+    _ = thiz;
+    const t = abysshFromHandle(handle) orelse return c.JNI_FALSE;
+    if (data == null) return c.JNI_FALSE;
     const len = env.*.*.GetArrayLength.?(env, data);
-    if (len <= 0) return;
+    if (len <= 0 or len > image_record.max_bytes) return c.JNI_FALSE;
+    const bytes = env.*.*.GetByteArrayElements.?(env, data, null) orelse return c.JNI_FALSE;
+    defer env.*.*.ReleaseByteArrayElements.?(env, data, bytes, c.JNI_ABORT);
+    image_record.decode(&t.terminal, &t.image_cache, @bitCast(key), @as([*]const u8, @ptrCast(bytes))[0..@intCast(len)]) catch return c.JNI_FALSE;
+    return c.JNI_TRUE;
+}
+
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeClearImages(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) void {
+    _ = env;
+    _ = thiz;
+    const t = abysshFromHandle(handle) orelse return;
+    t.image_cache.clearImages(&t.terminal);
+}
+
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeWriteRemote(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, data: c.jbyteArray) callconv(.c) c.jboolean {
+    _ = thiz;
+    const t = abysshFromHandle(handle) orelse return c.JNI_FALSE;
+    if (data == null) return c.JNI_FALSE;
+    const len = env.*.*.GetArrayLength.?(env, data);
+    if (len <= 0) return c.JNI_FALSE;
     var is_copy: c.jboolean = c.JNI_FALSE;
     const bytes = env.*.*.GetByteArrayElements.?(env, data, &is_copy);
-    if (bytes == null) return;
+    if (bytes == null) return c.JNI_FALSE;
+    t.image_cache.invalidated = false;
     abyssh_write_remote(handle, @ptrCast(bytes), @intCast(len));
     env.*.*.ReleaseByteArrayElements.?(env, data, bytes, c.JNI_ABORT);
+    return if (t.image_cache.invalidated) c.JNI_TRUE else c.JNI_FALSE;
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeResize(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, cols: c.jint, rows: c.jint, cell_width: c.jint, cell_height: c.jint) callconv(.c) void {

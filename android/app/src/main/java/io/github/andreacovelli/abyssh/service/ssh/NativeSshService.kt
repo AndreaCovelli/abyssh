@@ -52,6 +52,10 @@ class NativeSshService(
 
     fun isAvailable(): Boolean = bridge.isLoaded()
 
+    // Read from the live session so a login adopted from the preflight probe works too.
+    internal val serverKey: ByteArray?
+        get() = if (handle == 0L) null else bridge.nativeGetHostKey(handle)
+
     fun connect(
         host: String,
         port: Int,

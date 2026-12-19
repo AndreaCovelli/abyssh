@@ -122,6 +122,7 @@ internal class TmuxControlSession(
     // The size of the terminal view on screen, which the client gives tmux when it attaches.
     private val viewSize: TerminalViewSize,
     private val network: NetworkWaiter = NetworkWaiter.None,
+    private val kittyImages: KittyImageStore,
 ) : TmuxSessionLister {
     private val thread = SessionThread(name = "tmux-control")
     private val dispatcher: CoroutineDispatcher = thread.dispatcher
@@ -153,6 +154,10 @@ internal class TmuxControlSession(
     @Volatile private var disposed = false
     private var exited = false
     private var attached = false
+    var imageAuthority: String? = null
+        private set
+    var imageSession: TmuxImageSession? = null
+        private set
     private var readJob: Job? = null
     private var reconnectJob: Job? = null
     private var resizeJob: Job? = null
@@ -433,7 +438,10 @@ internal class TmuxControlSession(
 
             is TmuxControlEvent.Pause -> windows.paused(event.paneId)
 
-            TmuxControlEvent.SessionsChanged -> post { sessionsChanged(this@TmuxControlSession) }
+            TmuxControlEvent.SessionsChanged -> {
+                if (attached) TmuxImageInventory.check(spec, link, kittyImages)
+                post { sessionsChanged(this@TmuxControlSession) }
+            }
 
             is TmuxControlEvent.Exit -> onExit()
 
@@ -451,6 +459,7 @@ internal class TmuxControlSession(
     private fun onExit() {
         exited = true
         if (disposed) return
+        TmuxImageInventory.check(spec, link.ssh, kittyImages)
         if (!attached) {
             _status.value = TmuxControlStatus(SessionStatus.Error, startFailure())
             return
@@ -476,6 +485,16 @@ internal class TmuxControlSession(
 
     private fun onSessionChanged(id: Int, name: String) {
         val firstAttach = !attached
+        imageAuthority = TmuxImageSession.authority(spec, link.ssh.serverKey)
+        imageSession = null
+        if (!firstAttach) windows.forgetPanes()
+        // tmux answers in order, before list-windows and any pane captures it starts.
+        link.send("display-message -p '${TmuxImageSession.FORMAT}'") { reply ->
+            if (!reply.failed) {
+                imageSession = TmuxImageSession.parse(spec, link.ssh.serverKey, reply.lines.singleOrNull(), id)
+            }
+        }
+        TmuxImageInventory.check(spec, link, kittyImages)
         attached = true
         identity.attached(id, name)?.let { post { sessionRenamed(this@TmuxControlSession, it) } }
         if (firstAttach) {

@@ -21,11 +21,17 @@ Everything Abyssh stores stays on your device:
   Android Keystore protects.
 - The host keys you've trusted, and your settings.
 - Files you open from a server, which are cached until Android clears the app's cache.
+- Static terminal images from verified tmux sessions, encrypted with a key protected
+  by Android Keystore so images can reappear after an app restart. Closing a tab
+  keeps its images. Abyssh removes inactive images after seven days, or sooner
+  when you delete the host, tmux confirms a session has ended, or the cache fills up.
+  If Abyssh cannot verify which session deleted an image, it may clear cached
+  images for other windows on the same host.
 
 Android's own backup and device transfer leave all of this out. Your hosts and keys leave
 the device only when you export an encrypted backup yourself, and that file goes wherever
-you save it. The backup leaves out the host keys you've trusted and when you last
-connected.
+you save it. The backup leaves out terminal images, the host keys you've trusted,
+and when you last connected.
 
 Uninstalling Abyssh or clearing its storage deletes all of this.
 

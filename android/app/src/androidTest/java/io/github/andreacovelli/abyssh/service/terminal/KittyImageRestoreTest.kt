@@ -4,12 +4,20 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.andreacovelli.abyssh.data.secure.SecretBox
+import io.github.andreacovelli.abyssh.service.terminal.PlainTmuxImages.State
 import java.io.ByteArrayOutputStream
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
 /**
@@ -20,6 +28,7 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class KittyImageRestoreTest {
+    @get:Rule val folder = TemporaryFolder()
     private val bridge = GhosttyBridge()
     private var handle = 0L
 
@@ -82,6 +91,144 @@ class KittyImageRestoreTest {
             assertEquals(Color.RED, carried.firstPixel())
         } finally {
             bridge.nativeDestroy(next)
+        }
+    }
+
+    @Test
+    fun onlyPlaceholderCellsAreNeededAfterReopeningTheEncryptedCache() {
+        val prefix = "1-session-plain-"
+        fun attach(): KittyImagePersistence {
+            val store = KittyImageStore(folder.root) { SecretBox(SecretKeySpec(ByteArray(32), "AES")) }
+            return KittyImagePersistence(store, bridge).also { it.attach(handle, prefix, carried = false) }
+        }
+        val first = attach()
+        bridge.nativeWriteRemote(handle, "\u001b[?1049h".toByteArray())
+        transmit(FIRST, Color.RED)
+        first.saveChanges(handle)
+        sendCommand("a=p,U=1,i=$FIRST,p=1,c=10,r=5,q=2")
+        first.saveChanges(handle)
+
+        // Destroy the entire terminal and reopen the directory with no shared memory.
+        destroyTerminal()
+        createTerminal()
+        val second = attach()
+        val repaint = "\u001b[?1049h\u001b[2J$PLACEHOLDER_CELL".toByteArray()
+        bridge.nativeWriteRemote(handle, repaint)
+        second.saveChanges(handle)
+        assertEquals(Color.RED, shownImage().firstPixel())
+
+        sendCommand("a=d,d=I,i=$FIRST,q=2")
+        second.saveChanges(handle)
+        destroyTerminal()
+        createTerminal()
+        attach()
+        bridge.nativeWriteRemote(handle, repaint)
+        assertEquals(0, ImageSnapshotReader(bridge).read(handle, emptyMap()).size)
+    }
+
+    @Test
+    fun unverifiedDeleteAndResetInvalidateEvenWhenThereIsNothingInMemory() {
+        val store = KittyImageStore(folder.root) { SecretBox(SecretKeySpec(ByteArray(32), "AES")) }
+        val persistence = KittyImagePersistence(store, bridge)
+        val window = "1-session-plain-w1-"
+        persistence.attach(handle, null, carried = false, unverified = ImageScope("1-", "-plain-"))
+        for (command in listOf("\u001b_Ga=d,d=I,i=1,q=2\u001b\\", "\u001bc")) {
+            store.update(window, emptySet(), setOf(1L)) { byteArrayOf(1) }
+            store.flush()
+            assertEquals(1, folder.root.listFiles()?.size)
+            for (byte in command.toByteArray()) {
+                val deleted = bridge.nativeWriteRemote(handle, byteArrayOf(byte))
+                persistence.saveChanges(handle, deleted)
+            }
+            store.flush()
+            assertEquals(0, folder.root.listFiles()?.size)
+        }
+    }
+
+    @Test
+    fun aSlowCheckHidesOverlaysAndKeepsNewTransmissionsOnlyForTheSameOwner() = runBlocking {
+        val store = KittyImageStore(folder.root) { SecretBox(SecretKeySpec(ByteArray(32), "AES")) }
+        val state = MutableStateFlow(SessionState())
+        val terminal = TerminalEmulator(
+            bridge, null, this, Dispatchers.Unconfined, state, {}, { SCROLLBACK_BYTES },
+            snapshotIntervalMs = { 0 }, kittyImages = store,
+        )
+        terminal.geometry = TerminalGeometry(COLUMNS, ROWS, CELL_WIDTH, CELL_HEIGHT)
+        val waiting = State.Checking(ImageScope("1-", "-plain-"))
+        val notes = State.Verified("1-notes-plain-w1-", mixed = false)
+        val other = State.Verified("1-other-plain-w1-", mixed = false)
+        fun snapshot() = requireNotNull(state.value.snapshot)
+        fun send(data: String) {
+            terminal.writeRemote(data.toByteArray())
+            terminal.requestSnapshot(force = true)
+        }
+        fun transmit(pixel: String) = send(
+            "\u001b_Ga=t,f=32,s=1,v=1,i=1,q=2;$pixel\u001b\\" +
+                "\u001b_Ga=p,U=1,i=1,p=1,c=1,r=1,q=2\u001b\\\u001b[H$PLACEHOLDER_CELL",
+        )
+        try {
+            terminal.open()
+            terminal.addViewer()
+            terminal.identifyTmux(waiting)
+            transmit("/wAA/w==")
+            assertEquals(0, snapshot().images.size)
+            terminal.identifyTmux(notes)
+            val red = snapshot().images.single()
+            assertEquals(Color.RED, red.firstPixel())
+            terminal.identifyTmux(waiting)
+            send("\u001b[H$PLACEHOLDER_CELL")
+            assertEquals(0, snapshot().images.size)
+            terminal.identifyTmux(notes)
+            assertEquals(red.generation, snapshot().images.single().generation)
+
+            // After a miss, new images stay in memory and text still advances.
+            terminal.identifyTmux(waiting)
+            terminal.identifyTmux(State.Uncertain)
+            transmit("AAD//w==")
+            send("\u001b[2;1HX")
+            assertEquals('X'.code, snapshot().rowData[1].codepoints[0])
+            assertEquals(0, snapshot().images.size)
+            terminal.identifyTmux(notes)
+            assertEquals(Color.BLUE, snapshot().images.single().firstPixel())
+
+            // An unverified replacement cannot leak into either session.
+            terminal.identifyTmux(waiting)
+            transmit("AP8A/w==")
+            terminal.identifyTmux(other)
+            assertEquals(0, snapshot().images.size)
+            terminal.identifyTmux(waiting)
+            terminal.identifyTmux(notes)
+            assertEquals(Color.BLUE, snapshot().images.single().firstPixel())
+            terminal.identifyTmux(State.Shell(null))
+            send("\u001b[H$PLACEHOLDER_CELL")
+            assertEquals(0, snapshot().images.size)
+        } finally {
+            terminal.destroy()
+            store.flush()
+        }
+    }
+
+    @Test
+    fun aPendingDeleteIsAppliedToTheOwnerOrInvalidatedIfVerificationFailsOrTheTabCloses() {
+        val store = KittyImageStore(folder.root) { SecretBox(SecretKeySpec(ByteArray(32), "AES")) }
+        val persistence = KittyImagePersistence(store, bridge)
+        val window = "1-session-plain-w1-"
+        val sibling = "1-session-plain-w2-"
+        val pending = State.Checking(ImageScope("1-", "-plain-"))
+        for (result in listOf(State.Verified(window, mixed = false), State.Uncertain, null)) {
+            persistence.attach(handle, window, carried = false)
+            store.update(sibling, emptySet(), setOf(1L)) { byteArrayOf(1) }
+            sendCommand("a=t,f=32,s=1,v=1,i=1,q=2;/wAA/w==")
+            persistence.saveChanges(handle)
+            persistence.identify(handle, pending)
+            val deleted = sendCommand("a=d,d=I,i=1,q=2")
+            persistence.saveChanges(handle, deleted)
+            store.flush()
+            assertEquals(2, folder.root.listFiles()?.size)
+            if (result != null) persistence.identify(handle, result)
+            persistence.detach()
+            store.flush()
+            assertEquals(if (result is State.Verified) 1 else 0, folder.root.listFiles()?.size)
         }
     }
 

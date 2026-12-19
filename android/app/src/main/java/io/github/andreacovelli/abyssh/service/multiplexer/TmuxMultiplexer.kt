@@ -3,6 +3,10 @@ package io.github.andreacovelli.abyssh.service.multiplexer
 import io.github.andreacovelli.abyssh.model.MultiplexerType
 
 object TmuxMultiplexer : Multiplexer {
+    // Only an actual tmux launch may retain a reconnect's in-memory images.
+    // exec makes this shell's PID the ID reported by tmux list-clients.
+    private const val REPORT_PID = "printf '\\033]99997;abyssh=%s\\007' \"\$\$\"; "
+    private const val FALLBACK = "printf '\\033]99997;abyssh=0\\007'; "
     private val abysshSessionRegex = Regex("^abyssh-[1-9][0-9]*$")
 
     override val type: MultiplexerType = MultiplexerType.Tmux
@@ -42,6 +46,12 @@ object TmuxMultiplexer : Multiplexer {
             interactiveAttachExistingCommand(sessionName, trustedRemoteName)
         }
 
+    internal fun launchPlain(name: String, create: Boolean): String = if (create) {
+        interactiveAttachOrSwitchCommand(name, true, REPORT_PID)
+    } else {
+        interactiveAttachExistingCommand(name, true, REPORT_PID)
+    }
+
     override fun killSessionCommand(sessionName: String): String = "tmux kill-session -t ${shellQuote("=$sessionName")}"
 
     override fun defaultSessionName(
@@ -59,20 +69,31 @@ object TmuxMultiplexer : Multiplexer {
         return name
     }
 
-    private fun interactiveAttachOrSwitchCommand(sessionName: String, trustedRemoteName: Boolean = false): String {
+    private fun interactiveAttachOrSwitchCommand(
+        sessionName: String,
+        trustedRemoteName: Boolean,
+        before: String = "",
+    ): String {
         if (!trustedRemoteName) requireGeneratedSessionName(sessionName)
         val target = shellQuote(sessionName)
         val exactTarget = shellQuote("=$sessionName")
         return "if [ -n \"\$TMUX\" ]; then tmux switch-client -t $exactTarget; " +
-            "else exec tmux new-session -A -s $target; fi"
+            "else ${before}exec tmux new-session -A -s $target; fi"
     }
 
-    private fun interactiveAttachExistingCommand(sessionName: String, trustedRemoteName: Boolean = false): String {
+    private fun interactiveAttachExistingCommand(
+        sessionName: String,
+        trustedRemoteName: Boolean,
+        before: String = "",
+    ): String {
         if (!trustedRemoteName) requireGeneratedSessionName(sessionName)
         val target = shellQuote(sessionName)
         val exactTarget = shellQuote("=$sessionName")
+        val fallback = if (before.isEmpty()) "" else FALLBACK
         return "if [ -n \"\$TMUX\" ]; then tmux switch-client -t $exactTarget; " +
-            "elif tmux has-session -t $exactTarget 2>/dev/null; then exec tmux attach-session -t $exactTarget; " +
-            "else printf 'tmux session %s is no longer available\\n' $target; exec \"\${SHELL:-/bin/sh}\" -l; fi"
+            "elif tmux has-session -t $exactTarget 2>/dev/null; " +
+            "then ${before}exec tmux attach-session -t $exactTarget; " +
+            "else ${fallback}printf 'tmux session %s is no longer available\\n' $target; " +
+            "exec \"\${SHELL:-/bin/sh}\" -l; fi"
     }
 }

@@ -28,7 +28,7 @@ const default_max_bytes = 32 * 1024 * 1024;
 
 /// The most images one terminal keeps PNGs for. Each command that changes the images
 /// walks the entries, and small images could otherwise add up to many thousands.
-const max_entries = 256;
+pub const max_entries = 256;
 
 /// The longest control data read from a command, which real commands stay far below.
 /// A longer one still reaches Ghostty, but restores and forgets nothing.
@@ -50,6 +50,10 @@ pub const ImageCache = struct {
     max_bytes: usize = default_max_bytes,
     entries: std.AutoHashMapUnmanaged(Key, Entry) = .empty,
     total_bytes: usize = 0,
+    // A delete of an already evicted image doesn't change Ghostty's generation.
+    disk_dirty: bool = false,
+    // A delete or RIS matters even when verification failed and nothing was imported.
+    invalidated: bool = false,
     // Ordered stamps for finding the entry used longest ago.
     last_use: u64 = 0,
     header: [max_header_bytes]u8 = undefined,
@@ -106,7 +110,11 @@ pub const ImageCache = struct {
             else => {},
         }
         inner.vt(action, value);
-        if (action == .full_reset) self.clear();
+        if (action == .full_reset) {
+            self.clear();
+            self.disk_dirty = true;
+            self.invalidated = true;
+        }
     }
 
     fn runCommand(self: *ImageCache, terminal: *Terminal, inner: *Handler, value: Action.Value(.apc_end)) void {
@@ -154,6 +162,7 @@ pub const ImageCache = struct {
             .transmit => |transmission| self.forgetReplaced(terminal, transmission.image_id),
             .transmit_and_display => |both| self.forgetReplaced(terminal, both.transmission.image_id),
             .delete => {
+                self.invalidated = true;
                 const storage = &terminal.screens.active.kitty_images;
                 var it = self.activeEntries(terminal);
                 while (it.next()) |kv| kv.value_ptr.present = storage.images.contains(kv.key_ptr.image_id);
@@ -332,6 +341,23 @@ pub const ImageCache = struct {
         }
     }
 
+    /// Change the owner of the image IDs without disturbing the live PTY parser,
+    /// grid, active screen or cursor (a switch can arrive halfway through a read).
+    pub fn clearImages(self: *ImageCache, terminal: *Terminal) void {
+        self.clear();
+        for (std.enums.values(ghostty.ScreenSet.Key)) |key| {
+            const screen = terminal.screens.get(key) orelse continue;
+            const storage = &screen.kitty_images;
+            const empty: @TypeOf(storage.*) = .{
+                .total_limit = storage.total_limit,
+                .image_limits = storage.image_limits,
+            };
+            storage.deinit(self.alloc, screen);
+            storage.* = empty;
+            storage.markMutated(terminal.io());
+        }
+    }
+
     fn clear(self: *ImageCache) void {
         self.freePending();
         var it = self.entries.valueIterator();
@@ -342,6 +368,7 @@ pub const ImageCache = struct {
 
     fn remove(self: *ImageCache, key: Key) void {
         const removed = self.entries.fetchRemove(key) orelse return;
+        self.disk_dirty = true;
         self.total_bytes -= removed.value.png.len;
         self.alloc.free(removed.value.png);
     }
@@ -367,7 +394,7 @@ pub const ImageCache = struct {
         screen: ghostty.ScreenSet.Key,
         screen_generation: usize,
 
-        fn next(self: *ScreenEntries) ?std.AutoHashMapUnmanaged(Key, Entry).Entry {
+        pub fn next(self: *ScreenEntries) ?std.AutoHashMapUnmanaged(Key, Entry).Entry {
             while (self.inner.next()) |kv| {
                 if (kv.key_ptr.screen == self.screen and kv.key_ptr.screen_generation == self.screen_generation) return kv;
             }
@@ -375,12 +402,24 @@ pub const ImageCache = struct {
         }
     };
 
-    fn screenEntries(self: *ImageCache, terminal: *const Terminal, screen: ghostty.ScreenSet.Key) ScreenEntries {
+    pub fn screenEntries(self: *ImageCache, terminal: *const Terminal, screen: ghostty.ScreenSet.Key) ScreenEntries {
         return .{
             .inner = self.entries.iterator(),
             .screen = screen,
             .screen_generation = terminal.screens.generation(screen),
         };
+    }
+
+    pub fn pngFor(self: *ImageCache, terminal: *const Terminal, screen: ghostty.ScreenSet.Key, id: u32) ?[]const u8 {
+        const entry = self.entries.get(.{ .screen = screen, .screen_generation = terminal.screens.generation(screen), .image_id = id }) orelse return null;
+        return entry.png;
+    }
+
+    pub fn keepPng(self: *ImageCache, terminal: *const Terminal, screen: ghostty.ScreenSet.Key, image: Image, png: []const u8) void {
+        if (png.len > self.max_bytes) return;
+        const key: Key = .{ .screen = screen, .screen_generation = terminal.screens.generation(screen), .image_id = image.id };
+        self.remove(key);
+        self.insert(key, .{ .image = image.withoutData(), .png = self.alloc.dupe(u8, png) catch return, .used = self.nextUse() });
     }
 
     fn activeEntries(self: *ImageCache, terminal: *const Terminal) ScreenEntries {
@@ -409,7 +448,7 @@ pub fn carryOver(from: *Terminal, from_cache: *ImageCache, to: *Terminal, to_cac
 
 /// The screen of `to` that takes the images of screen `key`, created as switching to it
 /// would create it, or null when there is nothing to carry or it can't be created.
-fn carryScreen(to: *Terminal, key: ghostty.ScreenSet.Key) ?*ghostty.Screen {
+pub fn carryScreen(to: *Terminal, key: ghostty.ScreenSet.Key) ?*ghostty.Screen {
     const primary = to.screens.get(.primary).?;
     if (key == .primary) return primary;
     return to.screens.getInit(primary.io, primary.alloc, key, .{
@@ -1096,4 +1135,106 @@ test "a carried image keeps its PNG when the program sends nothing new" {
     new.stream.nextSlice("\x1b[2J");
     try new.send("a=p,i=1,p=1", "");
     try testing.expectEqual(65, new.pixel(1));
+}
+
+const record = @import("kitty_image_record.zig");
+
+test "disk records rebuild static pixels and virtual placements on a fresh terminal" {
+    const old = try TestTerminal.create(test_alloc, 100_000, true);
+    defer old.destroy();
+    var changes: record.Changes = .{};
+    try testing.expect(!changes.changed(&old.terminal, &old.cache));
+    try old.sendPng("t=d,i=3,f=100", 65);
+    try old.send("a=p,i=3,p=5", "");
+    try old.send("a=p,i=3,p=6,U=1,c=4,r=2,x=1,y=2,w=8,h=6,z=-2", "");
+    old.stream.nextSlice("\x1b[?1049h");
+    try old.send("a=T,t=d,i=3,p=2,U=1,f=24,s=1,v=1,c=1,r=1", &.{ 12, 13, 14 });
+    try old.send("a=T,t=d,i=4,p=7,U=1,f=32,s=1,v=1,c=1,r=1", &.{ 22, 23, 24, 25 });
+    try testing.expect(changes.changed(&old.terminal, &old.cache));
+    try testing.expect(!changes.changed(&old.terminal, &old.cache));
+    var listing: std.Io.Writer.Allocating = .init(test_alloc);
+    defer listing.deinit();
+    try record.index(&old.terminal, &old.cache, &listing.writer);
+    try testing.expectEqual(72, listing.written().len);
+    const fresh = try TestTerminal.create(test_alloc, 100_000, true);
+    defer fresh.destroy();
+    var reader = std.Io.Reader.fixed(listing.written());
+    while (reader.bufferedLen() != 0) {
+        const key = try reader.takeInt(u64, .big);
+        _ = try reader.takeInt(u64, .big);
+        _ = try reader.takeInt(u64, .big);
+        var data: std.Io.Writer.Allocating = .init(test_alloc);
+        defer data.deinit();
+        try record.encode(&old.terminal, &old.cache, key, &data.writer);
+        try testing.expectError(error.InvalidRecord, record.decode(&fresh.terminal, &fresh.cache, key + 1, data.written()));
+        try testing.expectError(error.EndOfStream, record.decode(&fresh.terminal, &fresh.cache, key, data.written()[0..10]));
+        try record.decode(&fresh.terminal, &fresh.cache, key, data.written());
+    }
+    try testing.expectEqual(65, fresh.pixel(3));
+    try testing.expectEqual(1, fresh.storage().placements.count());
+    const p = fresh.storage().placeholderTarget(3, 6).?.placement;
+    try testing.expectEqual(8, p.source_width);
+    try testing.expectEqual(4, p.columns);
+    try testing.expectEqual(-2, p.z);
+    try testing.expectEqual(1, fresh.cache.entries.count());
+    fresh.stream.nextSlice("\x1b[?1049h\x1b[2J");
+    try testing.expectEqual(12, fresh.pixel(3));
+    try testing.expectEqual(22, fresh.pixel(4));
+    try testing.expectEqual(2, fresh.storage().placements.count());
+    old.stream.nextSlice("\x1bc");
+    try testing.expect(changes.changed(&old.terminal, &old.cache));
+    var after_reset: [48]u8 = undefined;
+    var reset = std.Io.Writer.fixed(&after_reset);
+    try record.index(&old.terminal, &old.cache, &reset);
+    try testing.expectEqual(0, reset.buffered().len);
+}
+
+test "disk revisions follow unplacement, replacement, deletion and animation" {
+    const t = try TestTerminal.create(test_alloc, 100_000, true);
+    defer t.destroy();
+    try t.sendPng("t=d,i=1,f=100", 66);
+    try t.send("a=p,i=1,U=1,p=2,c=1,r=1", "");
+    var bytes: [128]u8 = undefined;
+    var w = std.Io.Writer.fixed(&bytes);
+    try record.index(&t.terminal, &t.cache, &w);
+    const first = bytes[0..24].*;
+    try t.send("a=d,d=i,i=1,p=2", "");
+    w = .fixed(&bytes);
+    try record.index(&t.terminal, &t.cache, &w);
+    try testing.expectEqual(24, w.buffered().len);
+    try testing.expect(!std.mem.eql(u8, &first, w.buffered()));
+    const second = bytes[0..24].*;
+    try t.sendPng("t=d,i=1,f=100", 67);
+    w = .fixed(&bytes);
+    try record.index(&t.terminal, &t.cache, &w);
+    try testing.expect(!std.mem.eql(u8, &second, w.buffered()));
+    try t.send("a=d,d=I,i=1", "");
+    try t.sendPng("t=d,i=2,f=100", 66);
+    try t.sendPng("a=f,i=2,f=100,s=20,v=10", 9);
+    w = .fixed(&bytes);
+    try record.index(&t.terminal, &t.cache, &w);
+    try testing.expectEqual(0, w.buffered().len);
+}
+
+test "switching image owners clears both screens without resetting the terminal" {
+    const t = try TestTerminal.create(test_alloc, 100_000, true);
+    defer t.destroy();
+    try t.sendPng("t=d,i=1,f=100", 42);
+    t.stream.nextSlice("\x1b[?1049h");
+    try t.sendPng("t=d,i=1,f=100", 43);
+    try t.send("a=p,i=1,U=1,p=2,c=1,r=1", "");
+    t.stream.nextSlice("\x1b[4;5H");
+    t.cache.clearImages(&t.terminal);
+    try testing.expectEqual(.alternate, t.terminal.screens.active_key);
+    try testing.expectEqual(4, t.terminal.screens.active.cursor.x);
+    try testing.expectEqual(0, t.storage().images.count());
+    try testing.expectEqual(0, t.storage().placements.count());
+    try testing.expectEqual(0, t.cache.entries.count());
+    t.stream.nextSlice("\x1b[?1049l");
+    try testing.expectEqual(0, t.storage().images.count());
+    try t.send("a=d,d=I,i=1", "");
+    try testing.expect(t.cache.invalidated);
+    t.cache.invalidated = false;
+    t.stream.nextSlice("\x1bc");
+    try testing.expect(t.cache.invalidated);
 }

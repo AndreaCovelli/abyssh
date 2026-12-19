@@ -14,6 +14,7 @@ class RemoteMultiplexerSessions internal constructor(
     private val preflight: MultiplexerPreflight,
     private val tmuxControl: (TabSpec) -> TmuxSessionLister?,
     private val tabs: () -> List<TabSession>,
+    private val kittyImages: KittyImageStore? = null,
 ) {
     suspend fun resolveName(spec: TabSpec, reuseDetachedAbysshSession: Boolean = false): String {
         val localNames = openSessionNames(spec)
@@ -31,7 +32,9 @@ class RemoteMultiplexerSessions internal constructor(
 
     /** Ends session [name] on [spec]'s host; its tabs stay open until closed. */
     suspend fun kill(spec: TabSpec, name: String) {
-        preflight.run { probe -> probe.killSession(spec, name) }
+        preflight.run { probe ->
+            probe.killSession(spec, name)?.let { kittyImages?.forget(it.prefix) }
+        }
     }
 
     /** The open tabs that show session [name] on [spec]'s host. */
