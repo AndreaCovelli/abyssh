@@ -267,6 +267,27 @@ jobs:
         timeout-minutes: 5
         run: ./gradlew dev34Setup --console=plain
 
+      # SshConnectionTest logs in to this server. It runs as the runner user with keys made
+      # for this job, and listens on loopback only, which the emulator reaches as 10.0.2.2.
+      - name: Start an SSH server
+        run: |
+          dir="$RUNNER_TEMP/sshd"
+          mkdir -m 700 "$dir"
+          ssh-keygen -q -t ed25519 -N '' -f "$dir/host_key"
+          ssh-keygen -q -t ed25519 -N '' -f "$dir/client_key"
+          cp "$dir/client_key.pub" "$dir/authorized_keys"
+          cat >"$dir/sshd_config" <<EOF
+          ListenAddress 127.0.0.1
+          Port 2222
+          HostKey $dir/host_key
+          AuthorizedKeysFile $dir/authorized_keys
+          PidFile $dir/sshd.pid
+          AuthenticationMethods publickey
+          UsePAM no
+          StrictModes no
+          EOF
+          /usr/sbin/sshd -f "$dir/sshd_config" -E "$dir/sshd.log"
+
       # A test APK that crashes at start leaves Gradle waiting, so fail well before the job
       # timeout.
       - name: Run instrumented tests
@@ -281,6 +302,15 @@ jobs:
           else
             args=(dev34DebugAndroidTest)
           fi
+          ssh="$RUNNER_TEMP/sshd"
+          arg=-Pandroid.testInstrumentationRunnerArguments
+          args+=(
+            "$arg.sshHost=10.0.2.2"
+            "$arg.sshPort=2222"
+            "$arg.sshUser=$(id -un)"
+            "$arg.sshKey=$(base64 -w0 "$ssh/client_key")"
+            "$arg.sshHostKey=$(cut -d' ' -f2 "$ssh/host_key.pub")"
+          )
           ./gradlew "${args[@]}" --console=plain \
             -Pkotlin.daemon.jvmargs="-Xmx1g -XX:ReservedCodeCacheSize=320m" \
             -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
@@ -293,6 +323,15 @@ jobs:
             echo "::error::The instrumented tests wrote no results"
             exit 1
           fi
+          # SshConnectionTest skips itself without its arguments; a passed test has no body.
+          if ! grep -q '<testcase [^>]*SshConnectionTest"[^>]*/>' "${results[@]}"; then
+            echo "::error::SshConnectionTest was skipped"
+            exit 1
+          fi
+
+      - name: Show the SSH server log
+        if: failure()
+        run: cat "$RUNNER_TEMP/sshd/sshd.log"
 
       - name: Upload test reports
         if: failure() || cancelled()

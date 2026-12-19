@@ -14,9 +14,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The only tests that run against the R8-minified build (-PtestBuildType=minified). They
- * check that the app starts and that the native library still reaches the bridges R8
- * processed. They call only the bridge methods the app itself uses: R8 removes or
+ * With SshConnectionTest, the tests that run against the R8-minified build
+ * (-PtestBuildType=minified). They check that the app starts and that the native library
+ * still reaches the bridges R8 processed. They call only the bridge methods the app itself uses: R8 removes or
  * renames anything else, so other app code isn't reachable from here.
  */
 @RunWith(AndroidJUnit4::class)
