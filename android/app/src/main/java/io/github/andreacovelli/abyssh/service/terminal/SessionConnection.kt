@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAG = "TerminalSession"
 private const val MAX_PTY_DRAINS = 8
@@ -44,11 +45,12 @@ internal class SessionConnection(
     private val emulator: TerminalEmulator,
     private val transports: SessionTransports,
     private val multiplexers: RemoteMultiplexerProbe,
+    private val kittyImages: KittyImageStore,
     // Checks the SSH connection when it may have died unnoticed.
     private val keepaliveProbe: KeepaliveProbe,
     viewSize: TerminalViewSize,
     private val localNetwork: LocalNetworkAccess?,
-    private val network: NetworkWaiter,
+    private val network: NetworkWaiter = NetworkWaiter.None,
     private val onShellExited: () -> Unit,
 ) : TabConnection {
     @Volatile private var spec: TabSpec? = null
@@ -63,6 +65,7 @@ internal class SessionConnection(
 
     // The spec the terminal was last opened for, on the session thread.
     private var openedSpec: TabSpec? = null
+    private var plainImages: PlainTmuxImages? = null
 
     private val reconnectWait = ReconnectWait()
 
@@ -206,10 +209,31 @@ internal class SessionConnection(
         transports.closeAll()
         // A multiplexer session outlives the connection, and its programs still count on
         // the images they sent, so attaching to it again keeps them.
-        emulator.open(carryImages = spec == openedSpec && spec.attachesNamedSession)
+        val carry = emulator.isOpen && spec == openedSpec && spec.attachesNamedSession &&
+            (spec.plainTmuxSessionName == null || plainImages?.launched == true)
+        emulator.open(carryImages = carry, imagePrefix = emulator.imagePrefix.takeIf { carry })
         openedSpec = spec
         emulator.echoPredictions.enabled = spec.transport == Transport.SSH || spec.transport == Transport.TailscaleSSH
         resizer.opened(transports.open(spec, resizer::awaitOpeningSize))
+    }
+
+    private fun CoroutineScope.plainTmux(spec: TabSpec): PlainTmuxImages? {
+        if (spec.plainTmuxSessionName == null) return null
+        val key = transports.ssh.serverKey
+        suspend fun query(command: String): String? = key?.let {
+            withContext(Dispatchers.IO) { runCatching { multiplexers.imageQuery(spec, it, command) }.getOrNull() }
+        }
+        return PlainTmuxImages(spec, key, this, update = { result ->
+            val changed = result is PlainTmuxImages.State.Verified && result.prefix != emulator.imagePrefix
+            emulator.identifyTmux(result)
+            if (key != null && (changed || result is PlainTmuxImages.State.Shell)) {
+                launch {
+                    val output = query(TmuxImageInventory.COMMAND) ?: return@launch
+                    val (socket, live) = TmuxImageInventory.parse(spec, key, output) ?: return@launch
+                    kittyImages.retainSessions(socket, live)
+                }
+            }
+        }, query = ::query)
     }
 
     private fun onOpened(spec: TabSpec) {
@@ -218,7 +242,7 @@ internal class SessionConnection(
         emulator.requestSnapshot(force = true)
         // The view may have changed size while the transport was opening.
         resizer.sync()
-        startReadLoop(spec.transport)
+        startReadLoop(spec)
         sendPostConnectCommand(spec.postConnectCommand)
     }
 
@@ -236,14 +260,17 @@ internal class SessionConnection(
         }
     }
 
-    private fun startReadLoop(transport: Transport) {
+    private fun startReadLoop(spec: TabSpec) {
         stopReadLoop()
         readJob = scope.launch(dispatcher) {
-            val outcome = read(transport)
+            val plain = plainTmux(spec)
+            plainImages = plain
+            val outcome = read(spec.transport)
+            plain?.stop()
             // A cancelled SSH or local shell loop returns instead of throwing; whoever
             // cancelled it decides what happens next.
             currentCoroutineContext().ensureActive()
-            onReadLoopEnded(transport, outcome)
+            onReadLoopEnded(spec.transport, outcome)
         }
     }
 
@@ -286,6 +313,9 @@ internal class SessionConnection(
 
     private fun onReadLoopEnded(transport: Transport, outcome: ReadOutcome) {
         resizer.remoteClosed()
+        if (plainImages != null && outcome.shellExited && !disconnectRequested) {
+            openedSpec?.let { TmuxImageInventory.check(it, transports.ssh, kittyImages) }
+        }
         when (readLoopExitAction(transport, outcome.shellExited && !outcome.failed)) {
             ReadLoopExitAction.Disconnect -> {
                 if (transport == Transport.LocalShell) transports.localShell.close() else transports.ssh.close()
@@ -377,9 +407,15 @@ internal class SessionConnection(
 
     private fun feed(chunk: ByteArray) {
         if (!emulator.isOpen) return
+        val plain = plainImages
+        val data = if (plain == null) {
+            chunk
+        } else {
+            plain.read(chunk) ?: return
+        }
         val wasImageLoading = emulator.isImageLoading()
         flushPtyWrites()
-        emulator.writeRemote(chunk)
+        emulator.writeRemote(data)
         flushPtyWrites()
         val isImageLoading = emulator.isImageLoading()
         when {

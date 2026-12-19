@@ -28,12 +28,16 @@ class SecretBox(private val key: SecretKey) {
 
     fun seal(plain: String, slot: Slot): String {
         if (plain.isEmpty()) return ""
+        val sealed = sealBytes(plain.toByteArray(Charsets.UTF_8), slot.associatedData())
+        return PREFIX + Base64.encodeToString(sealed, Base64.NO_WRAP)
+    }
+
+    internal fun sealBytes(plain: ByteArray, aad: ByteArray): ByteArray {
         val iv = ByteArray(IV_BYTES).also(random::nextBytes)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
-        cipher.updateAAD(slot.associatedData())
-        val sealed = iv + cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-        return PREFIX + Base64.encodeToString(sealed, Base64.NO_WRAP)
+        cipher.updateAAD(aad)
+        return iv + cipher.doFinal(plain)
     }
 
     /**
@@ -62,11 +66,15 @@ class SecretBox(private val key: SecretKey) {
             } catch (e: IllegalArgumentException) {
                 throw GeneralSecurityException("not a sealed value", e)
             }
+        return String(openBytes(bytes, aad), Charsets.UTF_8)
+    }
+
+    internal fun openBytes(bytes: ByteArray, aad: ByteArray?): ByteArray {
         if (bytes.size <= IV_BYTES) throw GeneralSecurityException("sealed value too short")
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES))
         aad?.let(cipher::updateAAD)
-        return String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
+        return cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES)
     }
 
     companion object {

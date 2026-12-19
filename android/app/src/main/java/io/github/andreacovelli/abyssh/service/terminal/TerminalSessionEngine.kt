@@ -28,6 +28,7 @@ private const val TMUX_EDGE_SCROLL_MS = 40L
  */
 class TerminalSessionEngine internal constructor(
     publishClipboardText: (String) -> Unit,
+    kittyImages: KittyImageStore,
     // The scrollback budget in bytes, read each time the terminal is created.
     scrollbackLimitBytes: () -> Int,
     // The shortest time between two snapshots, read each time one is due.
@@ -94,6 +95,7 @@ class TerminalSessionEngine internal constructor(
                         onPublished,
                         snapshotIntervalMs,
                         echoPredictionMode,
+                        kittyImages,
                     ).apply { echoPredictions.enabled = true }
                 },
                 control = tmuxControl,
@@ -115,6 +117,7 @@ class TerminalSessionEngine internal constructor(
                 scrollbackLimitBytes,
                 snapshotIntervalMs = snapshotIntervalMs,
                 echoPredictionMode = echoPredictionMode,
+                kittyImages = kittyImages,
             )
             val transports = SessionTransports(hostKeys, localShellService, thread)
             val probe = KeepaliveProbe(scope, dispatcher, transports.ssh) {
@@ -128,6 +131,7 @@ class TerminalSessionEngine internal constructor(
                     emulator = emulator,
                     transports = transports,
                     multiplexers = RemoteMultiplexerProbe(hostKeys),
+                    kittyImages = kittyImages,
                     keepaliveProbe = probe,
                     viewSize = viewSize,
                     localNetwork = localNetwork,

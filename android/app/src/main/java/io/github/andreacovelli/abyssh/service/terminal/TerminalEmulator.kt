@@ -57,6 +57,7 @@ internal class TerminalEmulator(
     private val onPublished: () -> Unit = {},
     private val snapshotIntervalMs: () -> Long = { DEFAULT_SNAPSHOT_INTERVAL_MS },
     private val echoPredictionMode: () -> EchoPredictionMode = { EchoPredictionMode.Off },
+    kittyImages: KittyImageStore? = null,
 ) {
     var handle: Long = 0L
         private set
@@ -108,6 +109,7 @@ internal class TerminalEmulator(
     /** Bitmaps of the images on screen by generation, so their pixels cross JNI only once. */
     private var imageBitmaps: Map<Long, Bitmap> = emptyMap()
     private val imageReader = ImageSnapshotReader(bridge)
+    private val persistence = kittyImages?.let { KittyImagePersistence(it, bridge) }
 
     val isOpen: Boolean get() = handle != 0L
 
@@ -117,19 +119,37 @@ internal class TerminalEmulator(
      * session that outlived the old terminal, as tmux does: its programs believe the
      * terminal still has their images, so they never send them again.
      */
-    fun open(carryImages: Boolean = false) {
+    fun open(carryImages: Boolean = false, imagePrefix: String? = null, uncertain: ImageScope? = null) {
+        val pending = persistence?.checking == true
+        val carried = carryImages && isOpen && !pending && imagePrefix == persistence?.prefix
         val created = bridge.nativeCreate(geometry.cols, geometry.rows, scrollbackLimitBytes())
-        if (carryImages) bridge.nativeCarryImages(handle, created)
-        destroy()
+        if (carried) bridge.nativeCarryImages(handle, created)
+        destroy(keepImages = carried)
         check(created != 0L) { "Native terminal creation failed" }
         handle = created
         // A new terminal knows only its grid. Without the cell size its pixel size is 0,
         // so wheel events land on the first cell and Kitty images get 1-pixel cells.
         applyGeometry()
         applyOptions()
+        // A reconnect during a check must verify the new client before any restore.
+        persistence?.attach(handle, imagePrefix.takeUnless { pending }, carried, uncertain)
     }
 
-    fun destroy() {
+    fun identifyTmux(result: PlainTmuxImages.State) {
+        if (!isOpen) return
+        if (result is PlainTmuxImages.State.Shell ||
+            (result is PlainTmuxImages.State.Verified && (result.mixed || imagePrefix != result.prefix))
+        ) {
+            imageBitmaps = emptyMap()
+        }
+        persistence?.identify(handle, result)
+        if (result is PlainTmuxImages.State.Verified) requestSnapshot(force = true)
+    }
+
+    val imagePrefix: String? get() = persistence?.prefix
+
+    fun destroy(keepImages: Boolean = false) {
+        if (!keepImages) persistence?.detach()
         echoPredictions.forget(publish = false)
         animationFrames.cancel()
         viewers.cancel()
@@ -206,7 +226,9 @@ internal class TerminalEmulator(
     fun removeViewer() = viewers.remove()
 
     fun writeRemote(chunk: ByteArray) {
-        if (isOpen) bridge.nativeWriteRemote(handle, chunk)
+        if (!isOpen) return
+        val invalidated = bridge.nativeWriteRemote(handle, chunk)
+        persistence?.saveChanges(handle, invalidated)
     }
 
     /** Bytes the terminal wants to send back to the pty, such as replies to queries. */
@@ -273,10 +295,14 @@ internal class TerminalEmulator(
             // Advance animations first, so the image snapshot below shows the frame due now.
             animationFrames.advance()
             val raw = trace("Terminal.nativeSnapshot") { bridge.nativeSnapshot(handle, previous == null) }
-            val images = trace("Terminal.snapshotImages") {
-                imageReader.read(handle, imageBitmaps)
+            // The grid keeps moving during a plain tmux check. No overlay can be
+            // matched to the new cells until the reply covers their redraw.
+            val images = if (persistence?.checking == true) {
+                emptyList()
+            } else {
+                trace("Terminal.snapshotImages") { imageReader.read(handle, imageBitmaps) }
+                    .also { placements -> imageBitmaps = placements.associate { it.generation to it.bitmap } }
             }
-            imageBitmaps = images.associate { it.generation to it.bitmap }
             val snapshot = trace("Terminal.parseSnapshot") {
                 TerminalSnapshot.fromByteBuffer(raw, images, previous)
                     .copy(scrolledBack = rowsAboveBottom() > 0, alternateScreen = isAlternateScreen())

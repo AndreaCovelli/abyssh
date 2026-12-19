@@ -14,8 +14,9 @@ import kotlinx.coroutines.CoroutineScope
 internal class TmuxControlTabs(
     private val scope: CoroutineScope,
     private val hostKeyStore: HostKeyStore,
+    private val kittyImages: KittyImageStore,
     private val localNetwork: LocalNetworkAccess,
-    private val network: NetworkWaiter,
+    private val network: NetworkWaiter = NetworkWaiter.None,
     private val viewSize: TerminalViewSize,
     private val tabs: () -> List<TabSession>,
     private val addTab: (spec: TabSpec, control: TmuxControlSession, windowId: Int?, select: Boolean) -> TabSession,
@@ -41,7 +42,7 @@ internal class TmuxControlTabs(
                 return tab
             }
         }
-        val control = TmuxControlSession(spec, scope, this, hostKeyStore, localNetwork, viewSize, network)
+        val control = TmuxControlSession(spec, scope, this, hostKeyStore, localNetwork, viewSize, network, kittyImages)
         sessions += control
         val tab = addTab(spec, control, null, true)
         control.start()

@@ -14,6 +14,8 @@ import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerCommandResu
 import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerRegistry
 import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerSessionAllocator
 import io.github.andreacovelli.abyssh.service.multiplexer.RemoteMultiplexerSession
+import io.github.andreacovelli.abyssh.service.multiplexer.TmuxMultiplexer
+import io.github.andreacovelli.abyssh.service.multiplexer.shellQuote
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxControlCommands
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyPolicy
 import io.github.andreacovelli.abyssh.service.ssh.NativeSshService
@@ -23,6 +25,7 @@ import java.util.concurrent.CopyOnWriteArraySet
 
 private const val COMMAND_TIMEOUT_MS = 20_000L
 private const val EXEC_READ_BYTES = 4096
+private const val IMAGE_QUERY_LIMIT = 64 * 1024
 private const val EXEC_FALLBACK_POLL_MS = 25L
 private const val EXIT_NO_CHANNEL = 1
 private const val EXIT_TIMED_OUT = 124
@@ -48,6 +51,25 @@ internal class RemoteMultiplexerProbe(
      * commands run as usual. Safe to call from any thread.
      */
     fun cancel() = running.forEach(RunningCommand::cancel)
+
+    /**
+     * An image check cannot borrow the interactive handle: libssh2 requires all its
+     * operations to run on the session thread. Use the probe's idle login pool and
+     * pin both fresh and reused connections to the key the shell actually verified.
+     * Never open a host-key prompt from a background check.
+     */
+    fun imageQuery(spec: TabSpec, key: ByteArray, command: String): String? {
+        val pinned = object : HostKeyPolicy {
+            override fun trustedAlgorithms(host: String, port: Int) = hostKeyPolicy.trustedAlgorithms(host, port)
+
+            override fun verify(host: String, port: Int, algorithm: String, keyBytes: ByteArray) =
+                key.contentEquals(keyBytes)
+        }
+        val result = runCommand(spec, command, policy = pinned, timeoutMs = 1_500L, maxBytes = IMAGE_QUERY_LIMIT) {
+            check(key.contentEquals(it.serverKey))
+        }
+        return result.stdout.takeIf { result.isSuccess }
+    }
 
     fun availability(spec: TabSpec): MultiplexerAvailability {
         val type = spec.multiplexer ?: return MultiplexerAvailability.Available
@@ -98,16 +120,25 @@ internal class RemoteMultiplexerProbe(
     }
 
     /** Ends session [name] on [spec]'s host and the programs running in it. */
-    fun killSession(spec: TabSpec, name: String) {
+    fun killSession(spec: TabSpec, name: String): TmuxImageSession? {
         val type = spec.multiplexer ?: error("No multiplexer selected")
         val multiplexer = supportedMultiplexer(type, spec.transport)
         // The exec channel only carries stdout, so the error message is sent there too.
-        val result = runCommand(spec, "${multiplexer.killSessionCommand(name)} 2>&1")
+        val identify = if (type == MultiplexerType.Tmux) {
+            "tmux display-message -p -t ${shellQuote("=$name:")} '${TmuxImageSession.FORMAT}' 2>/dev/null; "
+        } else {
+            ""
+        }
+        var key: ByteArray? = null
+        val result = runCommand(spec, "$identify${multiplexer.killSessionCommand(name)} 2>&1") { key = it.serverKey }
+        val firstLine = result.stdout.substringBefore('\n')
+        val session = TmuxImageSession.parse(spec, key, firstLine)
         if (!result.isSuccess) {
-            val reason = result.output.trim()
+            val reason = if (session == null) result.output.trim() else result.output.removePrefix(firstLine).trim()
             val text = if (reason.isEmpty()) UiText.Resource(R.string.multiplexer_end_failed) else UiText.Raw(reason)
             throw UiTextException(text, "Failed to end ${type.label} session")
         }
+        return session
     }
 
     /**
@@ -144,38 +175,48 @@ internal class RemoteMultiplexerProbe(
      * Runs [command] over an idle login to [spec]'s host, or a new one, and keeps the login
      * in [idleLogins] once the command has finished, for the tab or the command after it.
      */
-    private fun runCommand(spec: TabSpec, command: String): MultiplexerCommandResult =
-        NativeSshService(hostKeyPolicy = hostKeyPolicy).use { ssh ->
-            val running = RunningCommand(ssh)
-            this.running += running
-            try {
-                val opened = ssh.openReusing(idleLogins.take(spec), connect = {
-                    ssh.connect(spec)
-                    running.throwIfCancelled()
-                }) { ssh.openExec(withExitEnvelope(command)) }
+    private fun runCommand(
+        spec: TabSpec,
+        command: String,
+        policy: HostKeyPolicy = hostKeyPolicy,
+        timeoutMs: Long = COMMAND_TIMEOUT_MS,
+        maxBytes: Int = Int.MAX_VALUE,
+        onOpened: (NativeSshService) -> Unit = {},
+    ): MultiplexerCommandResult = NativeSshService(hostKeyPolicy = policy).use { ssh ->
+        val running = RunningCommand(ssh)
+        this.running += running
+        try {
+            val opened = ssh.openReusing(idleLogins.take(spec), connect = {
+                ssh.connect(spec)
                 running.throwIfCancelled()
-                if (opened) {
-                    readExecOutput(running).also { result ->
-                        if (result.exitCode != EXIT_TIMED_OUT) ssh.release()?.let { idleLogins.park(spec, it) }
-                    }
-                } else {
-                    MultiplexerCommandResult(EXIT_NO_CHANNEL, "", "Remote server did not open an exec channel")
+            }) { ssh.openExec(withExitEnvelope(command)) }
+            running.throwIfCancelled()
+            if (opened) {
+                onOpened(ssh)
+                readExecOutput(running, timeoutMs, maxBytes).also { result ->
+                    if (result.exitCode != EXIT_TIMED_OUT) ssh.release()?.let { idleLogins.park(spec, it) }
                 }
-            } finally {
-                this.running -= running
+            } else {
+                MultiplexerCommandResult(EXIT_NO_CHANNEL, "", "Remote server did not open an exec channel")
             }
+        } finally {
+            this.running -= running
         }
+    }
 
-    private fun readExecOutput(running: RunningCommand): MultiplexerCommandResult {
+    private fun readExecOutput(running: RunningCommand, timeoutMs: Long, maxBytes: Int): MultiplexerCommandResult {
         val ssh = running.ssh
         // Decoded once at the end: a read can end inside a multi-byte character.
         val output = ByteArrayOutputStream()
-        val deadline = monotonicMillis() + COMMAND_TIMEOUT_MS
+        val deadline = monotonicMillis() + timeoutMs
         while (monotonicMillis() < deadline) {
             running.throwIfCancelled()
             val chunk = ssh.read(EXEC_READ_BYTES)
             when {
-                chunk != null && chunk.isNotEmpty() -> output.write(chunk)
+                chunk != null && chunk.isNotEmpty() -> {
+                    check(chunk.size <= maxBytes - output.size()) { "Remote command returned too much data" }
+                    output.write(chunk)
+                }
 
                 chunk == null || ssh.isChannelEof() ->
                     return parseCommandEnvelope(output.toString(Charsets.UTF_8.name()))
@@ -268,6 +309,7 @@ internal fun TabSpec.multiplexerStartupCommand(): String? {
     val type = multiplexer ?: return null
     if (!type.runtimeSupported || !transport.runsRemoteCommands) return null
     val sessionName = multiplexerSessionName?.takeIf { it.isNotBlank() } ?: return null
+    if (plainTmuxSessionName != null) return TmuxMultiplexer.launchPlain(sessionName, multiplexerCreateIfMissing)
     val runtime = MultiplexerRegistry.forType(type) ?: return null
     return runtime.launchCommand(
         sessionName = sessionName,

@@ -26,6 +26,7 @@ import io.github.andreacovelli.abyssh.service.terminal.sessionLabel
 import io.github.andreacovelli.abyssh.ui.components.readTextFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -172,7 +173,10 @@ class ServerListViewModel(application: Application) : AndroidViewModel(applicati
     fun deleteServer(id: Long) {
         viewModelScope.launch {
             val host = hostRepository.getById(id) ?: return@launch
-            hostRepository.delete(host)
+            withContext(NonCancellable + Dispatchers.IO) {
+                hostRepository.delete(host)
+                sessionRepository.kittyImages.forget("$id-")
+            }
         }
     }
 

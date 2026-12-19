@@ -55,9 +55,13 @@ class TerminalSessionRepository private constructor(application: Application) {
     private val network = NetworkAvailability(appContext)
     private val clipboard = appContext.getSystemService(ClipboardManager::class.java)
     private val settingsRepository = SettingsRepository.getInstance(appContext)
+    internal val kittyImages = KittyImageStore(java.io.File(appContext.noBackupFilesDir, "kitty")) {
+        AppDatabase.getInstance(appContext).secretBox
+    }
     private val preflight = MultiplexerPreflight(hostKeyStore)
     val multiplexerSessions = RemoteMultiplexerSessions(
         preflight = preflight,
+        kittyImages = kittyImages,
         tmuxControl = { tmuxTabs.connectedTo(it) },
         tabs = { _tabs.value },
     )
@@ -78,6 +82,15 @@ class TerminalSessionRepository private constructor(application: Application) {
     init {
         // Kitty images are stored no larger than the largest display can show them.
         followLongestDisplaySide(appContext, GhosttyBridge())
+        scope.launch(Dispatchers.IO) {
+            kittyImages.trim()
+            val cached = kittyImages.cachedHosts()
+            if (cached.isNotEmpty()) {
+                val hosts = runCatching { AppDatabase.getInstance(appContext).hostOrganizationDao().ids() }
+                    .getOrNull() ?: return@launch
+                (cached - hosts.toSet()).forEach { kittyImages.forget("$it-") }
+            }
+        }
     }
 
     private var attachedClients = 0
@@ -169,6 +182,7 @@ class TerminalSessionRepository private constructor(application: Application) {
 
     private val tmuxTabs =
         TmuxControlTabs(
+            kittyImages = kittyImages,
             scope = scope,
             hostKeyStore = hostKeyStore,
             localNetwork = localNetwork,
@@ -260,6 +274,7 @@ class TerminalSessionRepository private constructor(application: Application) {
         val engine =
             TerminalSessionEngine(
                 publishClipboardText = { text -> publishTerminalClipboard(id, text) },
+                kittyImages = kittyImages,
                 scrollbackLimitBytes = {
                     settingsRepository.terminalScrollbackMb.value * SettingsRepository.BYTES_PER_MB
                 },
