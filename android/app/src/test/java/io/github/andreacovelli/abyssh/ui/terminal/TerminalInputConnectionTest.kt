@@ -221,6 +221,21 @@ class TerminalInputConnectionTest {
     }
 
     @Test
+    fun `no keyboard mode lets the keyboard learn from terminal input`() {
+        for (mode in TerminalImeMode.entries) {
+            view.imeMode = mode
+            val attrs = EditorInfo()
+            view.onCreateInputConnection(attrs)
+
+            assertEquals(
+                mode.name,
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING,
+                attrs.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING,
+            )
+        }
+    }
+
+    @Test
     fun `picking a suggestion for a swiped word replaces it`() {
         swipeTyping()
         connection.commitText("hello", 1)

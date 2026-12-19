@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,8 +27,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
@@ -266,7 +271,7 @@ private fun GenerateKeyDialog(onConfirm: (String) -> Unit, onDismiss: () -> Unit
 }
 
 @Composable
-private fun ImportKeyDialog(onConfirm: (String, String) -> Unit, onDismiss: () -> Unit) {
+internal fun ImportKeyDialog(onConfirm: (String, String) -> Unit, onDismiss: () -> Unit) {
     val typography = AbyssTypography.current
     val colors = AbyssColors.current
     val context = LocalContext.current
@@ -275,6 +280,9 @@ private fun ImportKeyDialog(onConfirm: (String, String) -> Unit, onDismiss: () -
 
     // Not saveable: saved state is written to disk, and this holds a private key.
     var privateKey by remember { mutableStateOf("") }
+
+    // A pasted or chosen key is summarized rather than shown. Typing keeps the field.
+    var keyLoaded by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val fileLauncher =
@@ -290,6 +298,7 @@ private fun ImportKeyDialog(onConfirm: (String, String) -> Unit, onDismiss: () -
                     ).show()
                 } else {
                     privateKey = content
+                    keyLoaded = true
                 }
             }
         }
@@ -299,6 +308,8 @@ private fun ImportKeyDialog(onConfirm: (String, String) -> Unit, onDismiss: () -
         confirmLabel = stringResource(R.string.backup_import),
         onConfirm = { onConfirm(name, privateKey) },
         onDismiss = onDismiss,
+        // Dialogs are windows of their own, so the activity's FLAG_SECURE doesn't cover this one.
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
     ) {
         Column {
             AbyssTextField(
@@ -332,23 +343,70 @@ private fun ImportKeyDialog(onConfirm: (String, String) -> Unit, onDismiss: () -
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
-            AbyssTextField(
-                value = privateKey,
-                onValueChange = { privateKey = it },
-                label = stringResource(R.string.keys_private_key),
-                monospace = true,
-                placeholder = "-----BEGIN OPENSSH PRIVATE KEY-----",
-                singleLine = false,
-                maxLines = 8,
-                showLabel = false,
-                autoFocus = false,
-            )
+            if (keyLoaded) {
+                LoadedKeySummary(
+                    lineCount = privateKey.trim().lines().size,
+                    onClear = {
+                        privateKey = ""
+                        keyLoaded = false
+                    },
+                )
+            } else {
+                AbyssTextField(
+                    value = privateKey,
+                    onValueChange = { new ->
+                        // More than one character at once is a paste.
+                        if (new.length > privateKey.length + 1) keyLoaded = true
+                        privateKey = new
+                    },
+                    label = stringResource(R.string.keys_private_key),
+                    monospace = true,
+                    placeholder = "-----BEGIN OPENSSH PRIVATE KEY-----",
+                    singleLine = false,
+                    maxLines = 8,
+                    showLabel = false,
+                    // A password field keeps the keyboard from suggesting or learning the key.
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Password,
+                    ),
+                    autoFocus = false,
+                )
+            }
             Spacer(modifier = Modifier.height(6.dp))
             AbyssText(
                 text =
                     stringResource(R.string.keys_import_hint),
                 style = typography.bodySmall,
                 color = colors.textMuted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoadedKeySummary(lineCount: Int, onClear: () -> Unit) {
+    val typography = AbyssTypography.current
+    val colors = AbyssColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AbyssText(
+            pluralStringResource(R.plurals.keys_private_key_loaded, lineCount, lineCount),
+            style = typography.body,
+        )
+        AbyssButton(
+            onClick = onClear,
+            variant = AbyssButtonVariant.Ghost,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            AbyssText(
+                stringResource(R.string.action_clear),
+                style = typography.labelSmall,
+                color = colors.accent,
             )
         }
     }
