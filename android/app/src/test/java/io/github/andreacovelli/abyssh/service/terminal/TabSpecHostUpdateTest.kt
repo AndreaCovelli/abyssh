@@ -73,6 +73,31 @@ class TabSpecHostUpdateTest {
         assertEquals("new", next.keyPassphrase)
     }
 
+    private val unsaved = saved.copy(keyPassphrase = "")
+    private val typed = running.copy(keyPassphrase = "typed", keyPassphraseTyped = true)
+
+    @Test
+    fun `renaming the host keeps a passphrase typed for the tab, with no reconnect`() {
+        val next = typed.withHostUpdate(unsaved.copy(displayName = "renamed"))
+        assertEquals("typed", next.keyPassphrase)
+        assertTrue(next.keyPassphraseTyped)
+        assertFalse(typed.connectsDifferentlyThan(next))
+    }
+
+    @Test
+    fun `a typed passphrase stays only with its key`() {
+        val next = typed.withHostUpdate(unsaved.copy(privateKeyPem = "OTHER KEY"))
+        assertEquals("", next.keyPassphrase)
+        assertFalse(next.keyPassphraseTyped)
+    }
+
+    @Test
+    fun `a passphrase saved later replaces a typed one`() {
+        val next = typed.withHostUpdate(unsaved.copy(keyPassphrase = "saved"))
+        assertEquals("saved", next.keyPassphrase)
+        assertFalse(next.keyPassphraseTyped)
+    }
+
     @Test
     fun `automatic retry takes the new address but keeps the multiplexer session`() {
         val retry = running.forRetry(running.withHostUpdate(saved.copy(port = 2222, multiplexer = null)))

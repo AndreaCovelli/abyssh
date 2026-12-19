@@ -19,6 +19,8 @@ data class TabSpec(
     val publicKeyOpenSsh: String = "",
     val privateKeyPem: String = "",
     val keyPassphrase: String = "",
+    /** Whether [keyPassphrase] was typed when the tab opened, rather than saved with the host. */
+    val keyPassphraseTyped: Boolean = false,
     val transport: Transport = Transport.SSH,
     val postConnectCommand: String? = null,
     val multiplexer: MultiplexerType? = null,
@@ -111,12 +113,17 @@ data class TabSpec(
 /**
  * This tab's spec after its host was edited. [updated] comes from the saved host,
  * so it lacks the multiplexer session the tab attached to at connect time; keep that
- * while the multiplexer is the same. The key passphrase is the saved one, because a
- * tab has no other: clearing it on the host clears it for the tab too.
+ * while the multiplexer is the same. A saved key passphrase wins. Without one, a passphrase
+ * typed when the tab opened stays while the key does, but a saved one that was cleared
+ * is cleared for the tab too.
  */
 internal fun TabSpec.withHostUpdate(updated: TabSpec): TabSpec {
     val sameMultiplexer = updated.multiplexer != null && updated.multiplexer == multiplexer
+    val keepTyped = updated.keyPassphrase.isEmpty() && keyPassphraseTyped &&
+        updated.privateKeyPem == privateKeyPem && updated.authMethod == authMethod
     return updated.copy(
+        keyPassphrase = if (keepTyped) keyPassphrase else updated.keyPassphrase,
+        keyPassphraseTyped = keepTyped,
         multiplexerSessionName = if (sameMultiplexer) multiplexerSessionName else null,
         multiplexerCreateIfMissing = if (sameMultiplexer) multiplexerCreateIfMissing else true,
     )

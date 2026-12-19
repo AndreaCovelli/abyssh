@@ -130,7 +130,8 @@ class TerminalFileBrowser internal constructor(
         val name = uploadFileName(fileName)
         val path = directory.path.trimEnd('/') + "/" + name
         val (mode, server) = sessionRepository.withSftp(directory.tabId) { sftp ->
-            (sftp.stat(path) ?: MISSING_MODE) to sftp.account()
+            val server = sftp.account() ?: throw notConnected()
+            (sftp.boundTo(server).stat(path) ?: MISSING_MODE) to server
         } ?: return null
         val existingMode = mode.takeIf { it != MISSING_MODE }
         return UploadTarget(directory.tabId, path, name, existingMode = existingMode, server = server)
@@ -164,6 +165,9 @@ class TerminalFileBrowser internal constructor(
         }
         withContext(Dispatchers.Main) { refresh(tabId) }
     }
+
+    private fun notConnected() =
+        UiTextException(UiText.Resource(R.string.error_session_not_connected), "Session closed")
 
     private fun nameTaken(name: String) =
         UiTextException(UiText.Resource(R.string.files_name_taken, name), "Name already exists")
@@ -231,11 +235,14 @@ class TerminalFileBrowser internal constructor(
         updateState(tabId) { it.copy(currentPath = targetPath, isLoading = true, error = null) }
         val job = scope.launch(Dispatchers.IO) {
             try {
-                val rows = sessionRepository.withSftp(tabId) { it.listDirectory(targetPath) }.orEmpty()
+                val (rows, server) = sessionRepository.withSftp(tabId) { sftp ->
+                    val server = sftp.account() ?: throw notConnected()
+                    sftp.boundTo(server).listDirectory(targetPath) to server
+                } ?: (emptyList<String>() to null)
                 val sort = stateByTab.value[tabId]?.sort ?: FileSort.Name
                 val entries = parseDirectoryListing(rows, targetPath, ::formatMtime).sortedFor(sort)
                 if (isActive && stateByTab.value[tabId]?.currentPath == targetPath) {
-                    updateState(tabId) { it.copy(entries = entries, isLoading = false, error = null) }
+                    updateState(tabId) { it.copy(entries = entries, isLoading = false, error = null, server = server) }
                 }
             } catch (err: CancellationException) {
                 throw err
@@ -269,7 +276,7 @@ data class UploadTarget(
     val path: String,
     val name: String,
     val existingMode: Int?,
-    val server: String?,
+    val server: String,
 )
 
 private const val LISTING_FIELDS = 4

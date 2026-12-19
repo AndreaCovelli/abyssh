@@ -3,7 +3,6 @@ package io.github.andreacovelli.abyssh.service.terminal
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.service.ssh.RemoteFileInfo
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -47,12 +46,12 @@ class FileTransferQueueTest {
         fun upload(existingMode: Int? = null, path: String = TARGET, uri: String = SOURCE) {
             local.sources.putIfAbsent(uri, content)
             val name = path.substringAfterLast('/')
-            queue.enqueueUpload(TAB, path, name, uri, local.sourceSize(uri), existingMode, remote.account)
+            queue.enqueueUpload(TAB, path, name, uri, local.sourceSize(uri), existingMode, SERVER)
         }
 
         fun download(kind: TransferKind = TransferKind.Download) {
             remote.files[TARGET] = content
-            queue.enqueueDownload(TAB, kind, TARGET, "file.bin", SAVED)
+            queue.enqueueDownload(TAB, kind, TARGET, "file.bin", SAVED, SERVER)
         }
 
         /** Presses Stop while chunk [chunk] of the only transfer is on its way. */
@@ -114,6 +113,28 @@ class FileTransferQueueTest {
         runCurrent()
         val temp = checkNotNull(h.row.tempPath)
         remote.files[temp] = remote.files.getValue(temp).copyOf(CHUNK)
+
+        remote.onChunk = {}
+        h.queue.resume(h.row.id)
+        runCurrent()
+
+        assertEquals(listOf(CHUNK.toLong()), remote.continuedWrites.map { it.second })
+        assertArrayEquals(content, remote.files[TARGET])
+    }
+
+    @Test
+    fun `a continued upload sends the rest from the stream it checked`() = test { h ->
+        h.upload()
+        h.stopAtChunk(2)
+        runCurrent()
+        val temp = checkNotNull(h.row.tempPath)
+        remote.files[temp] = remote.files.getValue(temp).copyOf(CHUNK)
+        // The file on the phone changes, at its start and past what was sent, once it's opened.
+        val edited = content.copyOf().also {
+            it[10] = (it[10] + 1).toByte()
+            it[CHUNK * 2 + 10] = (it[CHUNK * 2 + 10] + 1).toByte()
+        }
+        local.onOpenSource = { local.sources[SOURCE] = edited }
 
         remote.onChunk = {}
         h.queue.resume(h.row.id)
@@ -395,7 +416,7 @@ class FileTransferQueueTest {
         h.stopAtChunk(1)
         runCurrent()
         val temp = checkNotNull(h.row.tempPath)
-        remote.account = "me@OTHER"
+        remote.account = OTHER
 
         remote.onChunk = {}
         h.queue.resume(h.row.id)
@@ -421,7 +442,7 @@ class FileTransferQueueTest {
     fun `an approval to replace a file doesn't follow the tab to another server`() = test { h ->
         h.upload(existingMode = 0x81A4)
         remote.files[TARGET] = byteArrayOf(1)
-        remote.account = "me@OTHER"
+        remote.account = OTHER
         runCurrent()
 
         assertTrue(h.row.serverChanged)
@@ -434,7 +455,7 @@ class FileTransferQueueTest {
         h.download()
         h.stopAtChunk(1)
         runCurrent()
-        remote.account = "me@OTHER"
+        remote.account = OTHER
 
         remote.onChunk = {}
         h.queue.resume(h.row.id)
@@ -442,6 +463,45 @@ class FileTransferQueueTest {
 
         assertTrue(h.row.serverChanged)
         assertEquals(listOf(0L), remote.reads)
+    }
+
+    @Test
+    fun `an upload stops when the tab reaches another server while the phone's file opens`() = test { h ->
+        h.upload(existingMode = 0x81A4)
+        remote.files[TARGET] = byteArrayOf(1)
+        local.onOpenSource = { remote.account = OTHER }
+        runCurrent()
+
+        assertTrue(h.row.serverChanged)
+        assertTrue(remote.freshWrites.isEmpty())
+        assertArrayEquals(byteArrayOf(1), remote.files[TARGET])
+    }
+
+    @Test
+    fun `a queued download doesn't follow the tab to another server`() = test { h ->
+        h.download()
+        remote.account = OTHER
+        runCurrent()
+
+        assertTrue(h.row.serverChanged)
+        assertTrue(remote.reads.isEmpty())
+        assertFalse(h.row.started)
+    }
+
+    @Test
+    fun `a transfer waits out a connection whose account isn't known yet`() = test { h ->
+        h.upload()
+        remote.account = null
+        runCurrent()
+
+        assertEquals(R.string.error_session_not_connected, (h.row.error as UiText.Resource).id)
+        assertFalse(h.row.serverChanged)
+        assertTrue(remote.freshWrites.isEmpty())
+
+        remote.account = SERVER
+        h.queue.resume(h.row.id)
+        runCurrent()
+        assertArrayEquals(content, remote.files[TARGET])
     }
 
     @Test
@@ -631,7 +691,7 @@ class FileTransferQueueTest {
 
     @Test
     fun `a download of a missing file explains itself`() = test { h ->
-        h.queue.enqueueDownload(TAB, TransferKind.Download, "/gone", "gone", SAVED)
+        h.queue.enqueueDownload(TAB, TransferKind.Download, "/gone", "gone", SAVED, SERVER)
         runCurrent()
 
         assertEquals(R.string.files_remote_missing, (h.row.error as UiText.Resource).id)
@@ -647,21 +707,6 @@ class FileTransferQueueTest {
         assertEquals(R.string.files_cannot_open_destination, (h.row.error as UiText.Resource).id)
     }
 
-    @Test
-    fun `skipping works on streams that won't skip, and reports a stream that ends early`() {
-        val noSkip = object : ByteArrayInputStream(ByteArray(10) { it.toByte() }) {
-            override fun skip(n: Long): Long = 0
-        }
-        assertTrue(noSkip.skipFully(4))
-        assertEquals(4, noSkip.read())
-
-        assertFalse(ByteArrayInputStream(ByteArray(3)).skipFully(4))
-        val failingSkip = object : ByteArrayInputStream(ByteArray(2)) {
-            override fun skip(n: Long): Long = throw IOException("no skipping")
-        }
-        assertTrue(failingSkip.skipFully(2))
-    }
-
     private class FakeLocal : LocalFiles {
         val sources = mutableMapOf<String, ByteArray>()
         val saved = mutableMapOf<String, ByteArrayOutputStream>()
@@ -669,8 +714,9 @@ class FileTransferQueueTest {
         var sinkAvailable = true
         var reportSizes = true
         var sizeOverride: Long? = null
+        var onOpenSource: () -> Unit = {}
 
-        override fun openSource(uri: String): InputStream? = sources[uri]?.inputStream()
+        override fun openSource(uri: String): InputStream? = sources[uri]?.inputStream().also { onOpenSource() }
 
         override fun sourceSize(uri: String): Long = when {
             !reportSizes -> 0
@@ -710,13 +756,23 @@ class FileTransferQueueTest {
         private var readPath: String? = null
         private var readPosition = 0
         private var chunks = 0
+        private var bound: String? = null
+
+        override fun boundTo(account: String): RemoteTransferFiles = apply { bound = account }
+
+        // Like SftpSession: a bound call first checks the account the connection reaches.
+        private fun checkBound() {
+            bound?.let { checkAccount(it, account) }
+        }
 
         override suspend fun openWrite(path: String, mode: Int) {
+            checkBound()
             freshWrites += path to mode
             openForWrite(path, ByteArray(0))
         }
 
         override suspend fun openWriteAt(path: String, offset: Long) {
+            checkBound()
             continuedWrites += path to offset
             openForWrite(path, files.getValue(path).copyOf(offset.toInt()))
         }
@@ -729,6 +785,7 @@ class FileTransferQueueTest {
         }
 
         override suspend fun writeChunk(data: ByteArray): Int {
+            checkBound()
             chunks++
             onChunk(chunks)
             if (!loseWrites) files[checkNotNull(writePath)] = files.getValue(checkNotNull(writePath)) + data
@@ -737,35 +794,41 @@ class FileTransferQueueTest {
         }
 
         override suspend fun closeWrite() {
+            checkBound()
             writing = false
         }
 
         override suspend fun setMode(path: String, mode: Int) {
+            checkBound()
             modes += path to mode
         }
 
-        override suspend fun account(): String? = account
-
         override suspend fun rename(from: String, to: String) {
+            checkBound()
             files[to] = files.remove(from) ?: throw IOException("No such file")
             renames += to
         }
 
         override suspend fun move(from: String, to: String) {
+            checkBound()
             if (to in files) throw IOException("File exists")
             files[to] = files.remove(from) ?: throw IOException("No such file")
             moves += to
         }
 
         override suspend fun delete(path: String, isDirectory: Boolean) {
+            checkBound()
             onDelete()
             files.remove(path)
         }
 
-        override suspend fun fileInfo(path: String): RemoteFileInfo? =
-            files[path]?.let { RemoteFileInfo(it.size.toLong(), modifiedAt) }
+        override suspend fun fileInfo(path: String): RemoteFileInfo? {
+            checkBound()
+            return files[path]?.let { RemoteFileInfo(it.size.toLong(), modifiedAt) }
+        }
 
         override suspend fun openRead(path: String, offset: Long) {
+            checkBound()
             reads += offset
             readPath = path
             readPosition = offset.toInt()
@@ -774,6 +837,7 @@ class FileTransferQueueTest {
         }
 
         override suspend fun readChunk(maxBytes: Int): ByteArray {
+            checkBound()
             val file = files.getValue(checkNotNull(readPath))
             val end = minOf(readPosition + maxBytes, file.size, readLimit)
             val chunk = file.copyOfRange(readPosition, end)
@@ -786,6 +850,7 @@ class FileTransferQueueTest {
         }
 
         override suspend fun closeRead() {
+            checkBound()
             reading = false
         }
     }
@@ -798,5 +863,6 @@ class FileTransferQueueTest {
         const val SAVED = "content://saved"
         const val OWNER_ONLY = 0x180
         const val SERVER = "me@KEY"
+        const val OTHER = "me@OTHER"
     }
 }

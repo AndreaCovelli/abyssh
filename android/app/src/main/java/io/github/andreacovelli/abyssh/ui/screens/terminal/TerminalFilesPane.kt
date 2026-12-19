@@ -88,6 +88,7 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
     // Saved, because the system's save dialog may take this activity out of memory.
     var pendingDownloadTab by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDownloadPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDownloadServer by rememberSaveable { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<FilePaneDialog?>(null) }
     val queue = vm.files.queue
 
@@ -105,26 +106,29 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
         }
     }
 
-    fun openFile(entry: FileBrowserEntry) {
+    // The file on [server], the account the listing it was picked from came from.
+    fun openFile(entry: FileBrowserEntry, server: String?) {
         val tabId = activeTabId ?: return
+        if (server == null) return
         val local = runCatching { Uri.fromFile(remoteFileCache(context, entry.name)) }
             .getOrElse { error ->
                 context.toastFailure(resources, entry.name, error)
                 return
             }
-        queue.enqueueDownload(tabId, TransferKind.Open, entry.path, entry.name, local.toString())
+        queue.enqueueDownload(tabId, TransferKind.Open, entry.path, entry.name, local.toString(), server)
     }
 
     // Opens the folder or file a symlink points to.
     fun openLink(entry: FileBrowserEntry) {
         val tabId = activeTabId ?: return
+        val server = state.server
         scope.launch {
             val mode = suspendRunCatching { vm.files.targetMode(tabId, entry.path) }.getOrNull()
             when {
                 vm.activeTabId.value != tabId -> Unit
                 mode == null -> context.toast(resources.getString(R.string.files_link_broken, entry.name))
                 isDirectoryMode(mode) -> vm.files.openPath(entry.path)
-                else -> openFile(entry)
+                else -> openFile(entry, server)
             }
         }
     }
@@ -200,10 +204,13 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
         rememberPickerLauncher(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
             val tabId = pendingDownloadTab
             val path = pendingDownloadPath
+            val server = pendingDownloadServer
             pendingDownloadTab = null
             pendingDownloadPath = null
-            if (uri != null && tabId != null && path != null) {
-                queue.enqueueDownload(tabId, TransferKind.Download, path, path.substringAfterLast('/'), uri.toString())
+            pendingDownloadServer = null
+            if (uri != null && tabId != null && path != null && server != null) {
+                val name = path.substringAfterLast('/')
+                queue.enqueueDownload(tabId, TransferKind.Download, path, name, uri.toString(), server)
             }
         }
 
@@ -221,10 +228,13 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
         ),
         entryActions = FileEntryActions(
             onCopyPath = { entry -> copyToClipboard(context, "path", entry.path, R.string.terminal_copied_path) },
-            onOpen = { entry -> if (entry.type == FileEntryType.Symlink) openLink(entry) else openFile(entry) },
+            onOpen = { entry ->
+                if (entry.type == FileEntryType.Symlink) openLink(entry) else openFile(entry, state.server)
+            },
             onDownload = { entry ->
                 pendingDownloadTab = activeTabId
                 pendingDownloadPath = entry.path
+                pendingDownloadServer = state.server
                 downloadLauncher.launch(entry.name)
             },
             onRename = { entry -> dialog = FilePaneDialog.Rename(entry) },
@@ -333,17 +343,19 @@ internal fun FileTransferNotices(vm: TerminalViewModel) {
     val queue = vm.files.queue
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(queue, lifecycle) {
-        // Opening a file leaves this screen, so the next one waits until the user is back.
+        // One file each time the screen resumes: opening one leaves this screen, so the next
+        // waits until the user is back. A file whose viewer didn't launch stays first in line,
+        // and is tried again then.
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                val open = queue.readyToOpen.first { it.isNotEmpty() }.first()
-                val launched = runCatching {
-                    val view = viewCachedFile(context, open.localUri)
-                    context.startActivity(Intent.createChooser(view, resources.getString(R.string.terminal_open_with)))
-                }.onFailure { error -> context.toastFailure(resources, open.name, error) }.isSuccess
-                queue.consumeOpen(open)
-                if (launched) awaitCancellation()
-            }
+            val open = queue.readyToOpen.first { it.isNotEmpty() }.first()
+            runCatching {
+                val view = viewCachedFile(context, open.localUri)
+                context.startActivity(Intent.createChooser(view, resources.getString(R.string.terminal_open_with)))
+            }.fold(
+                onSuccess = { queue.consumeOpen(open) },
+                onFailure = { error -> context.toastFailure(resources, open.name, error) },
+            )
+            awaitCancellation()
         }
     }
     LaunchedEffect(vm) {

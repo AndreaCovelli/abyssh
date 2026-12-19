@@ -224,6 +224,33 @@ class AbysshBackupCoreTest {
     }
 
     @Test
+    fun importingTwiceKeepsEachHostOnItsCopyOfARepeatedKey() {
+        // The backup holds one key under two names, and an unrelated key here has the first.
+        val payload = BackupPayload(
+            keys = listOf(sampleKey(id = 1L, name = "work"), sampleKey(id = 2L, name = "work-2"))
+                .map(BackupSshKey::fromEntity),
+            hosts = listOf(sampleHost(id = 3L, name = "a", keyId = 1L), sampleHost(id = 4L, name = "b", keyId = 2L))
+                .map(BackupHostProfile::fromEntity),
+        )
+        val unrelated = sampleKey(id = 10L, name = "work", privateKeyPem = "OTHER")
+
+        val first = AbysshBackupImportPlanner.planImport(payload, listOf(unrelated), emptyList())
+        val inserted = first.keyActions.map { (it as KeyImportAction.Insert).key }
+        assertEquals(listOf("work-2", "work-2-2"), inserted.map { it.name })
+
+        // What the first import saved, with the ids the database gave it.
+        val savedKeys = inserted.mapIndexed { index, key -> key.copy(id = 11L + index) }
+        val savedHosts = first.hostActions.mapIndexed { index, action ->
+            action.host.copy(id = 30L + index, keyId = savedKeys[checkNotNull(action.keyActionIndex)].id)
+        }
+        val second = AbysshBackupImportPlanner.planImport(payload, listOf(unrelated) + savedKeys, savedHosts)
+
+        assertEquals(listOf(11L, 12L), second.keyActions.map { (it as KeyImportAction.Reuse).localId })
+        assertTrue(second.hostActions.isEmpty())
+        assertEquals(2, second.skippedHostCount)
+    }
+
+    @Test
     fun importPlanDoesNotTakeAnotherNamedHostForACopy() {
         val payload = BackupPayload(
             keys = emptyList(),

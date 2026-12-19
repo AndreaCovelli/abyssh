@@ -77,7 +77,7 @@ class FileTransferQueue internal constructor(
         localUri: String,
         size: Long,
         existingMode: Int?,
-        server: String?,
+        server: String,
     ) {
         enqueue(
             FileTransfer(
@@ -95,8 +95,18 @@ class FileTransferQueue internal constructor(
         )
     }
 
-    /** Downloads [remotePath] to [localUri], for saving or, as [TransferKind.Open], for another app. */
-    fun enqueueDownload(tabId: String, kind: TransferKind, remotePath: String, name: String, localUri: String) {
+    /**
+     * Downloads [remotePath] on [server], the account it was listed from, to [localUri], for
+     * saving or, as [TransferKind.Open], for another app.
+     */
+    fun enqueueDownload(
+        tabId: String,
+        kind: TransferKind,
+        remotePath: String,
+        name: String,
+        localUri: String,
+        server: String,
+    ) {
         enqueue(
             FileTransfer(
                 id = nextId.incrementAndGet(),
@@ -105,6 +115,7 @@ class FileTransferQueue internal constructor(
                 name = name,
                 remotePath = remotePath,
                 localUri = localUri,
+                server = server,
             ),
         )
     }
@@ -185,11 +196,7 @@ class FileTransferQueue internal constructor(
     private suspend fun cleanUp(row: FileTransfer, remote: RemoteTransferFiles?) {
         if (!row.started) return
         if (row.kind == TransferKind.Upload) {
-            suspendRunCatching {
-                if (remote != null && remote.account() == row.server) {
-                    remote.delete(checkNotNull(row.tempPath), isDirectory = false)
-                }
-            }
+            suspendRunCatching { remote?.boundTo(row.server)?.delete(checkNotNull(row.tempPath), isDirectory = false) }
         } else {
             suspendRunCatching { local.delete(row.localUri) }
         }
@@ -232,12 +239,14 @@ class FileTransferQueue internal constructor(
     private suspend fun run(transfer: FileTransfer) {
         val id = transfer.id
         try {
-            val remote = remoteFor(transfer.tabId)
+            // Bound to its account, so a tab whose server was edited and that reconnected to
+            // the new one, where an approval to replace a file or a partial file's name means
+            // nothing, fails at its next call instead.
+            val remote = remoteFor(transfer.tabId)?.boundTo(transfer.server)
                 ?: throw UiTextException(UiText.Resource(R.string.error_session_not_connected), "Session closed")
             remote.transferLock.withLock {
                 // It may have been stopped while it waited for another tab on this connection.
                 val current = markRunning(id) ?: return
-                checkServer(current, remote)
                 val copy = TransferCopy(remote, local, { updateRow(id, it) }, { checkStop(id) })
                 if (current.kind == TransferKind.Upload) copy.upload(current) else copy.download(current)
             }
@@ -273,23 +282,6 @@ class FileTransferQueue internal constructor(
         }
         return claimed
     }
-
-    /**
-     * Binds [transfer] to the account [remote] reaches on its first run, and refuses to run
-     * it anywhere else: a tab whose server was edited reconnects to the new one, where an
-     * approval to replace a file, or a partial file's name, means nothing.
-     */
-    private suspend fun checkServer(transfer: FileTransfer, remote: RemoteTransferFiles) {
-        val current = remote.account()
-            ?: throw UiTextException(UiText.Resource(R.string.error_session_not_connected), "Session closed")
-        when (transfer.server) {
-            null -> updateRow(transfer.id) { it.copy(server = current) }
-            current -> Unit
-            else -> throw ServerChangedException()
-        }
-    }
-
-    private class ServerChangedException : Exception("Server changed")
 
     private fun checkStop(id: Long) {
         if (id in stopRequests) throw TransferStoppedException()

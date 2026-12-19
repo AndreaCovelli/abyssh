@@ -18,7 +18,7 @@ object AbysshBackupImportPlanner {
         val usedKeyNames = existingKeys.map { it.name }.toMutableSet()
         val keyActions = mutableListOf<KeyImportAction>()
         val keyRefs = mutableMapOf<Long, KeyReference>()
-        val savedKeys = matchSavedKeys(payload.keys, existingKeys)
+        val savedKeys = matchSavedKeys(payload.keys, existingKeys, importableHosts, existingHosts)
 
         payload.keys.forEach { backupKey ->
             val exactExisting = savedKeys[backupKey.id]
@@ -102,25 +102,38 @@ object AbysshBackupImportPlanner {
     }
 
     /**
-     * The saved key each backup key is, by exported id. A key saved under the backup's name
-     * comes first, then one no other backup key took: an earlier import may have saved the
-     * same key under several names, each with its own hosts, and each should keep them.
+     * The saved key each backup key is, by exported id. An earlier import may have saved the
+     * same key under several names, each with its own hosts, and each should keep them: a
+     * backup key takes the copy its hosts are saved with, then the one with its name, then
+     * any copy no other backup key took.
      */
-    private fun matchSavedKeys(backupKeys: List<BackupSshKey>, existingKeys: List<SshKey>): Map<Long, SshKey> {
+    private fun matchSavedKeys(
+        backupKeys: List<BackupSshKey>,
+        existingKeys: List<SshKey>,
+        backupHosts: List<BackupHostProfile>,
+        existingHosts: List<HostProfile>,
+    ): Map<Long, SshKey> {
+        val pairs = backupKeys.flatMap { backupKey ->
+            existingKeys.filter { it.sameContentAs(backupKey) }.map { backupKey to it }
+        }
+        fun hostsSavedWith(backupKey: BackupSshKey, key: SshKey) = backupHosts.count { backupHost ->
+            backupHost.keyId == backupKey.id && existingHosts.any { it.sameAs(backupHost, key.id) }
+        }
+        // Stable, so the backup's order settles what's left.
+        val ranked = pairs.sortedWith(
+            compareByDescending<Pair<BackupSshKey, SshKey>> { (backupKey, key) -> hostsSavedWith(backupKey, key) }
+                .thenByDescending { (backupKey, key) -> key.name == backupKey.name },
+        )
         val matches = mutableMapOf<Long, SshKey>()
         val taken = mutableSetOf<Long>()
-        fun take(backupKey: BackupSshKey, key: SshKey) {
-            matches[backupKey.id] = key
-            taken += key.id
+        ranked.forEach { (backupKey, key) ->
+            if (backupKey.id !in matches && key.id !in taken) {
+                matches[backupKey.id] = key
+                taken += key.id
+            }
         }
-        backupKeys.forEach { backupKey ->
-            existingKeys.firstOrNull { it.id !in taken && it.name == backupKey.name && it.sameContentAs(backupKey) }
-                ?.let { take(backupKey, it) }
-        }
-        backupKeys.filter { it.id !in matches }.forEach { backupKey ->
-            val same = existingKeys.filter { it.sameContentAs(backupKey) }
-            (same.firstOrNull { it.id !in taken } ?: same.firstOrNull())?.let { take(backupKey, it) }
-        }
+        // More backup keys than saved copies: the rest share one rather than save it again.
+        pairs.forEach { (backupKey, key) -> matches.putIfAbsent(backupKey.id, key) }
         return matches
     }
 

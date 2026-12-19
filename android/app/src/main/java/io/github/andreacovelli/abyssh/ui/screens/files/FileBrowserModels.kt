@@ -39,6 +39,8 @@ data class FileBrowserUiState(
     val isLoading: Boolean = false,
     val error: UiText? = null,
     val resolvedHomePath: String? = null,
+    /** The account, a user and host key, that [entries] were listed from. */
+    val server: String? = null,
 )
 
 /** [bytes] in the device's language and units, such as "1.5 MB". */
