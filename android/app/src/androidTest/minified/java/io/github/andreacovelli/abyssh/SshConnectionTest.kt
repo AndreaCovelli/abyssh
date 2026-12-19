@@ -10,84 +10,133 @@ import io.github.andreacovelli.abyssh.service.ssh.RemoteTerm
 import io.github.andreacovelli.abyssh.service.terminal.NativeWait
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-private const val TIMEOUT_MS = 20_000L
+private const val TIMEOUT_MS = 20_000
 private const val READ_BYTES = 8192
+private const val PASSPHRASE = "correct horse"
 
 // The shell echoes the typed command back, so look for what only running it prints.
 private const val COMMAND = "echo abyssh-$((6*7))\n"
 private const val MARKER = "abyssh-42"
 
 /**
- * Logs in with an Ed25519 key to the SSH server named by the instrumentation arguments and
- * runs a command in a shell. CI's device job starts the server on the runner; without the
- * arguments, the test is skipped. It runs in the minified build too, where it catches R8
- * breaking what the connection reaches over JNI.
+ * Logs in to the SSH server named by the instrumentation arguments and runs a command in
+ * a shell. CI's device job starts the server on the runner; without the arguments, the
+ * tests are skipped. They run in the minified build too, where they catch R8 breaking what
+ * the connection reaches over JNI.
  *
  * - `sshHost`, `sshPort`, `sshUser`: where to log in.
- * - `sshKey`: the private key file, base64-encoded.
+ * - `sshKey`: a private key the server accepts, its file base64-encoded.
  * - `sshHostKey`: the server's Ed25519 key, the base64 field of its `.pub` file.
+ * - `sshAuthorizedKeys`: the server's authorized keys file, where a test adds a key.
  *
  * On a phone, start an sshd on the computer as the CI job does, forward the port with
  * `adb reverse tcp:2222 tcp:2222`, and pass `sshHost=127.0.0.1`.
  *
- * It calls [NativeSshBridge] rather than the app's SSH service: R8 inlines and removes
- * service methods that have one caller, but keeps every native method. Neither the key
- * nor the session output goes into a failure message.
+ * They call [NativeSshBridge] rather than the app's SSH service: R8 inlines and removes
+ * service methods that have one caller, but keeps every native method. Neither keys nor
+ * session output go into a failure message.
  */
 @RunWith(AndroidJUnit4::class)
 class SshConnectionTest {
-    @Test
-    fun aKeyLoginRunsACommandInAShell() {
-        val args = InstrumentationRegistry.getArguments()
-        val host = args.getString("sshHost")
-        assumeTrue("No sshHost argument, so no SSH server to connect to", host != null)
-        val port = args.required("sshPort").toInt()
-        val user = args.required("sshUser")
-        val privateKey = String(Base64.decode(args.required("sshKey"), Base64.DEFAULT))
-        val hostKey = Base64.decode(args.required("sshHostKey"), Base64.DEFAULT)
+    private val bridge = NativeSshBridge()
+    private lateinit var args: Bundle
 
-        val bridge = NativeSshBridge()
+    @Before
+    fun readArguments() {
+        args = InstrumentationRegistry.getArguments()
+        assumeTrue("No sshHost argument, so no SSH server to connect to", args.getString("sshHost") != null)
+    }
+
+    @Test
+    fun aKeyLoginRunsACommandInAShell() = session { handle ->
+        connect(handle)
+        logIn(handle, String(Base64.decode(args.required("sshKey"), Base64.DEFAULT)))
+        runCommandInShell(handle)
+    }
+
+    // The app encrypts the keys it makes, and libssh2 decrypts them at login.
+    @Test
+    fun aKeyEncryptedOnThePhoneLogsIn() {
+        val (privateKey, publicKey) = checkNotNull(bridge.nativeGenerateEd25519Key("test@abyssh", PASSPHRASE))
+        session { handle ->
+            connect(handle)
+            logIn(handle, String(Base64.decode(args.required("sshKey"), Base64.DEFAULT)))
+            // Side commands run beside a shell, as in the app: until a channel opens, the
+            // socket blocks, and a side command would wait on it forever.
+            assertTrue(failure(handle), bridge.nativeOpenShell(handle, 80, 24, 0, 0, RemoteTerm.SSH))
+            val authorizedKeys = args.required("sshAuthorizedKeys")
+            val added = bridge.nativeRunSideCommand(handle, "echo '$publicKey' >> '$authorizedKeys'", TIMEOUT_MS)
+            checkNotNull(added) { failure(handle) }
+        }
+        session { handle ->
+            connect(handle)
+            assertFalse(
+                "A wrong passphrase logged in",
+                bridge.nativeAuthenticatePublicKeyMemory(handle, publicKey, privateKey, "wrong"),
+            )
+            logIn(handle, privateKey, publicKey, PASSPHRASE)
+            runCommandInShell(handle)
+        }
+    }
+
+    private fun session(block: (handle: Long) -> Unit) {
         val handle = bridge.nativeCreateSession()
         assertNotEquals(0L, handle)
         try {
-            assertTrue(bridge.failure(handle), bridge.nativeConnect(handle, host!!, port, user, "ED25519"))
-            assertEquals("ED25519", bridge.nativeGetHostKeyAlgorithm(handle))
-            assertArrayEquals("The server sent another host key", hostKey, bridge.nativeGetHostKey(handle))
-            assertTrue(bridge.failure(handle), bridge.nativeAuthenticatePublicKeyMemory(handle, null, privateKey, null))
-            assertTrue(bridge.failure(handle), bridge.nativeOpenShell(handle, 80, 24, 0, 0, RemoteTerm.SSH))
-
-            val command = COMMAND.toByteArray()
-            assertEquals(bridge.failure(handle), command.size, bridge.nativeWrite(handle, command, 0, command.size))
-            assertTrue("The command's output didn't arrive within $TIMEOUT_MS ms", bridge.awaitOutput(handle))
+            block(handle)
         } finally {
             bridge.nativeClose(handle)
             bridge.nativeDestroySession(handle)
         }
     }
+
+    private fun connect(handle: Long) {
+        val host = args.required("sshHost")
+        val port = args.required("sshPort").toInt()
+        assertTrue(failure(handle), bridge.nativeConnect(handle, host, port, args.required("sshUser"), "ED25519"))
+        assertEquals("ED25519", bridge.nativeGetHostKeyAlgorithm(handle))
+        val hostKey = Base64.decode(args.required("sshHostKey"), Base64.DEFAULT)
+        assertArrayEquals("The server sent another host key", hostKey, bridge.nativeGetHostKey(handle))
+    }
+
+    private fun logIn(handle: Long, privateKey: String, publicKey: String? = null, passphrase: String? = null) {
+        assertTrue(failure(handle), bridge.nativeAuthenticatePublicKeyMemory(handle, publicKey, privateKey, passphrase))
+    }
+
+    private fun runCommandInShell(handle: Long) {
+        assertTrue(failure(handle), bridge.nativeOpenShell(handle, 80, 24, 0, 0, RemoteTerm.SSH))
+        val command = COMMAND.toByteArray()
+        assertEquals(failure(handle), command.size, bridge.nativeWrite(handle, command, 0, command.size))
+        assertTrue("The command's output didn't arrive within $TIMEOUT_MS ms", awaitOutput(handle))
+    }
+
+    /** Reads the shell until [MARKER] arrives; keeps the output to itself. */
+    private fun awaitOutput(handle: Long): Boolean {
+        // ISO-8859-1 maps each byte to one char, so a chunk boundary can't split the marker.
+        val output = StringBuilder()
+        val deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS
+        while (MARKER !in output) {
+            val remaining = deadline - SystemClock.elapsedRealtime()
+            if (remaining <= 0) return false
+            check(bridge.nativeWaitReadable(handle, -1, remaining.toInt()) != NativeWait.CANNOT_WAIT) {
+                failure(handle)
+            }
+            val chunk = checkNotNull(bridge.nativeRead(handle, READ_BYTES)) { failure(handle) }
+            output.append(String(chunk, Charsets.ISO_8859_1))
+        }
+        return true
+    }
+
+    private fun failure(handle: Long): String = bridge.nativeGetLastError(handle) ?: "No native error"
 }
 
 private fun Bundle.required(name: String): String =
     requireNotNull(getString(name)) { "The $name instrumentation argument is missing" }
-
-private fun NativeSshBridge.failure(handle: Long): String = nativeGetLastError(handle) ?: "No native error"
-
-/** Reads the shell until [MARKER] arrives; keeps the output to itself. */
-private fun NativeSshBridge.awaitOutput(handle: Long): Boolean {
-    // ISO-8859-1 maps each byte to one char, so a chunk boundary can't split the marker.
-    val output = StringBuilder()
-    val deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS
-    while (MARKER !in output) {
-        val remaining = deadline - SystemClock.elapsedRealtime()
-        if (remaining <= 0) return false
-        check(nativeWaitReadable(handle, -1, remaining.toInt()) != NativeWait.CANNOT_WAIT) { failure(handle) }
-        val chunk = checkNotNull(nativeRead(handle, READ_BYTES)) { failure(handle) }
-        output.append(String(chunk, Charsets.ISO_8859_1))
-    }
-    return true
-}

@@ -267,8 +267,9 @@ jobs:
         timeout-minutes: 5
         run: ./gradlew dev34Setup --console=plain
 
-      # SshConnectionTest logs in to this server. It runs as the runner user with keys made
-      # for this job, and listens on loopback only, which the emulator reaches as 10.0.2.2.
+      # SshConnectionTest logs in to this server and adds a key it makes to authorized_keys.
+      # The server runs as the runner user with keys made for this job, and listens on
+      # loopback only, which the emulator reaches as 10.0.2.2.
       - name: Start an SSH server
         run: |
           dir="$RUNNER_TEMP/sshd"
@@ -310,6 +311,7 @@ jobs:
             "$arg.sshUser=$(id -un)"
             "$arg.sshKey=$(base64 -w0 "$ssh/client_key")"
             "$arg.sshHostKey=$(cut -d' ' -f2 "$ssh/host_key.pub")"
+            "$arg.sshAuthorizedKeys=$ssh/authorized_keys"
           )
           ./gradlew "${args[@]}" --console=plain \
             -Pkotlin.daemon.jvmargs="-Xmx1g -XX:ReservedCodeCacheSize=320m" \
@@ -324,7 +326,7 @@ jobs:
             exit 1
           fi
           # SshConnectionTest skips itself without its arguments; a passed test has no body.
-          if ! grep -q '<testcase [^>]*SshConnectionTest"[^>]*/>' "${results[@]}"; then
+          if (($(grep -ho '<testcase [^>]*SshConnectionTest"[^>]*/>' "${results[@]}" | wc -l) < 2)); then
             echo "::error::SshConnectionTest was skipped"
             exit 1
           fi
