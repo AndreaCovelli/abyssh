@@ -10,16 +10,17 @@ import org.junit.Test
 class EchoPredictorTest {
     private val predictor = EchoPredictor()
 
-    /** A terminal showing [lines], padded to [COLS] columns, with the cursor at ([cursorX], [cursorY]). */
+    /** A terminal showing [lines], padded to [cols] columns, with the cursor at ([cursorX], [cursorY]). */
     private fun screen(
         vararg lines: String,
         cursorX: Int,
         cursorY: Int = 0,
         scrollY: Int = 0,
         alternateScreen: Boolean = false,
+        cols: Int = COLS,
     ): TerminalSnapshot = textSnapshot(
         *lines,
-        cols = COLS,
+        cols = cols,
         cursorX = cursorX,
         cursorY = cursorY,
         cursorVisible = true,
@@ -95,6 +96,101 @@ class EchoPredictorTest {
     }
 
     @Test
+    fun `a prompt without Enter needs its own echo even when it arrives with the last echo`() {
+        val answer = screen("Continue? y", cursorX = 11)
+        val prompt = screen("Continue? y", "Password: ", cursorX = 10, cursorY = 1)
+        for (separateEcho in listOf(true, false)) {
+            predictor.reset()
+            type("y", screen("Continue? ", cursorX = 10))
+            if (separateEcho) predictor.reconcile(answer, nowMs = 100L)
+            predictor.reconcile(prompt, nowMs = 150L)
+
+            type("abc", prompt, atMs = 200L)
+
+            assertSame(prompt, predictor.overlay(prompt, EchoPredictionMode.Always))
+        }
+    }
+
+    @Test
+    fun `replacing the prompt at the same cursor position invalidates confirmation`() {
+        confirmFirst()
+        val prompt = screen("P: ", cursorX = 3)
+        predictor.reconcile(prompt, nowMs = 150L)
+
+        type("b", prompt, atMs = 200L)
+
+        assertSame(prompt, predictor.overlay(prompt, EchoPredictionMode.Auto))
+    }
+
+    @Test
+    fun `a matching character on a replacement line cannot confirm the rest of the input`() {
+        type("ab", screen("$ ", cursorX = 2))
+        val replaced = screen("# a", cursorX = 3)
+
+        predictor.reconcile(replaced, nowMs = 100L)
+
+        assertFalse(predictor.hasPending)
+        assertSame(replaced, predictor.overlay(replaced, EchoPredictionMode.Always))
+    }
+
+    @Test
+    fun `a prompt that follows the echo on the same row needs its own confirmation`() {
+        type("a", screen("$ ", cursorX = 2))
+        val prompt = screen("$ a Password: ", cursorX = 14)
+        predictor.reconcile(prompt, nowMs = 100L)
+
+        type("b", prompt, atMs = 200L)
+
+        assertSame(prompt, predictor.overlay(prompt, EchoPredictionMode.Always))
+    }
+
+    @Test
+    fun `Backspace clears the overlay even when the echo and erasure arrive together`() {
+        for (key in listOf("\u007f", "\b")) {
+            predictor.reset()
+            val echoed = confirmFirst()
+            type("bc", echoed, atMs = 200L)
+            type(key, echoed, atMs = 210L)
+            assertFalse(predictor.hasPending)
+
+            val erased = screen("$ ab", cursorX = 4)
+            predictor.reconcile(erased, nowMs = 300L)
+            assertSame(erased, predictor.overlay(erased, EchoPredictionMode.Always))
+            type("d", erased, atMs = 400L)
+            assertSame(erased, predictor.overlay(erased, EchoPredictionMode.Always))
+            val fresh = screen("$ abd", cursorX = 5)
+            predictor.reconcile(fresh, nowMs = 500L)
+            type("e", fresh, atMs = 600L)
+            assertEquals("$ abde", predictor.overlay(fresh, EchoPredictionMode.Always).line(0))
+        }
+    }
+
+    @Test
+    fun `shrinking past a pending column and reflowing the line drops the guess`() {
+        val original = screen("123456", cursorX = 6)
+        type("a", original)
+        val narrower = screen("1234", "56", cols = 4, cursorX = 2, cursorY = 1)
+
+        predictor.reconcile(narrower, nowMs = 100L)
+
+        assertFalse(predictor.hasPending)
+        assertSame(narrower, predictor.overlay(narrower, EchoPredictionMode.Always))
+    }
+
+    @Test
+    fun `changing width invalidates guesses even when they still fit`() {
+        val echoed = confirmFirst()
+        type("b", echoed, atMs = 200L)
+        val wider = screen("$ a", cols = COLS + 1, cursorX = 3)
+
+        predictor.reconcile(wider, nowMs = 300L)
+
+        assertFalse(predictor.hasPending)
+        type("c", wider, atMs = 400L)
+        assertSame(wider, predictor.overlay(wider, EchoPredictionMode.Always))
+    }
+
+    @Test
     fun `guesses time out from the oldest one the host hasn't answered`() {
         assertEquals(null, predictor.nextTimeoutMs)
         val echoed = confirmFirst()
@@ -162,10 +258,10 @@ class EchoPredictorTest {
     fun `characters typed before an unguessable key's effect arrives wait for it`() {
         val echoed = confirmFirst()
         type("b", echoed, atMs = 200L)
-        type("\u007f", echoed, atMs = 210L)
+        type("\t", echoed, atMs = 210L)
         assertFalse(type("c", echoed, atMs = 220L))
 
-        // The echo of "b" arrives, then Backspace erases it; nothing is left to check.
+        // The echo of "b" arrives before the effect of Tab. Nothing is left to check.
         predictor.reconcile(screen("$ ab", cursorX = 4), nowMs = 300L)
         assertFalse(predictor.hasPending)
     }

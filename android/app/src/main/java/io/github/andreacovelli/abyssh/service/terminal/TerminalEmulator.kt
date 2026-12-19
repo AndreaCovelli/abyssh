@@ -80,10 +80,8 @@ internal class TerminalEmulator(
             if (snapshotScheduled) requestSnapshot(force = true)
             lastSnapshot.takeIf { isOpen }
         },
-        publish = { snapshot ->
-            state.update { it.copy(snapshot = snapshot) }
-            onPublished()
-        },
+        state = state,
+        onPublished = onPublished,
     )
 
     private val animationFrames = AnimationFrames(

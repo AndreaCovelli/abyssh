@@ -5,6 +5,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -21,7 +23,8 @@ internal class EchoPredictions(
     // The terminal's latest snapshot, built first when output since would change it, which
     // checks the guesses against it.
     private val currentScreen: () -> TerminalSnapshot?,
-    private val publish: (TerminalSnapshot) -> Unit,
+    private val state: MutableStateFlow<SessionState>,
+    private val onPublished: () -> Unit,
 ) {
     private val predictor = EchoPredictor()
     private var check: Job? = null
@@ -48,7 +51,7 @@ internal class EchoPredictions(
         val shownBefore = predictor.showsAny(mode)
         val added = predictor.onInput(input, screen, monotonicMillis())
         if (added || shownBefore != predictor.showsAny(mode)) publish(predictor.overlay(screen, mode))
-        scheduleCheck()
+        if (predictor.hasPending) scheduleCheck() else cancelCheck()
     }
 
     /**
@@ -69,7 +72,13 @@ internal class EchoPredictions(
         val shown = predictor.showsAny(mode())
         predictor.reset()
         if (!publish || !shown) return
-        currentScreen()?.let(this.publish)
+        currentScreen()?.let(::publish)
+    }
+
+    private fun publish(snapshot: TerminalSnapshot) {
+        // A tmux window counts bells on each publication. Only host output can ring a new one.
+        state.update { it.copy(snapshot = snapshot, bellCount = 0) }
+        onPublished()
     }
 
     // Output checks the guesses when it builds a snapshot; this drops those the host never
