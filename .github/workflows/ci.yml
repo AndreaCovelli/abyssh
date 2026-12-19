@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -11,189 +10,181 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # Only pull requests cancel superseded runs: a cancelled main run leaves no Validate
-  # result for its commit and skips its cache saves, and the release gate needs both.
+  # Only PRs share a group. Even pending main runs must survive later pushes.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
 jobs:
-  # Markdown-only changes, including pushes to main, run just the Markdown lint here
-  # and skip the Gradle checks below. A push to main skips the work whenever a pull
-  # request already validated the same tree.
-  docs:
-    name: Docs
+  changes:
+    name: Select checks
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      checks: read
-      contents: read
-      pull-requests: read
-    steps:
-      - name: Check
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@c795e2929a251b4c7ebcc8fbb6a6d71c2c05691c # v1.1.3
-        with:
-          task: check:docs
-          install-args: github:rvben/rumdl
-          paths: |
-            **/*.md
-            .rumdl.toml
-
-  check:
-    name: Check
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    permissions:
-      checks: read
-      contents: read
-      pull-requests: read
-    steps:
-      - name: Check
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@c795e2929a251b4c7ebcc8fbb6a6d71c2c05691c # v1.1.3
-        with:
-          # The checks build the APK without the native library, so skip Zig.
-          install-args: java github:kjanat/actionlint github:rvben/rumdl
-          # A push that a pull request already validated runs this on a missing cache
-          # only, to seed it: pull requests cannot save caches.
-          setup-task: deps:android
-          cache-path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          # Build scripts are left out so that editing one does not create another
-          # 1+ GB entry; restore-keys fall back to the newest cache instead.
-          cache-key-files: |
-            android/gradle/libs.versions.toml
-            android/gradle/wrapper/gradle-wrapper.properties
-          paths: |
-            android/**
-            .editorconfig
-            mise.toml
-            mise.lock
-            mise-tasks/check/_default
-            .github/workflows/**
-
-  # Builds the arm64 native library with the pinned NDK and checks that every Kotlin
-  # external fun has a JNI export, which nothing else catches before runtime.
-  native:
-    name: Native
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    permissions:
-      checks: read
-      contents: read
-      pull-requests: read
-    steps:
-      - name: Check
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@c795e2929a251b4c7ebcc8fbb6a6d71c2c05691c # v1.1.3
-        with:
-          task: check:native
-          # Fetch the Zig packages when a push reuses a pull request's result but the
-          # cache is missing, to seed it.
-          setup-task: deps:zig
-          # sdkmanager, which installs the NDK, needs Java.
-          install-args: java zig
-          cache-path: zig-src/zig-pkg
-          cache-key-files: zig-src/build.zig.zon
-          paths: |
-            zig-src/**
-            android/app/src/main/java/**/*Bridge.kt
-            mise.toml
-            mise.lock
-            mise-tasks/check/native
-            .github/workflows/ci.yml
-
-  # Builds the x86_64 native library once for the emulator jobs below. Its path filter
-  # also decides whether they run: Check's paths plus the Zig sources, since a native
-  # change can break the app on a device too. A push to main that a pull request already
-  # validated skips it and the device jobs.
-  native-x86_64:
-    name: Native x86_64
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    permissions:
-      checks: read
+      actions: read
       contents: read
       pull-requests: read
     outputs:
-      relevant: ${{ steps.relevant.outputs.relevant }}
+      validated: ${{ steps.earlier.outputs.validated }}
+      docs: ${{ steps.select.outputs.docs }}
+      actions: ${{ steps.select.outputs.actions }}
+      android: ${{ steps.select.outputs.android }}
+      native: ${{ steps.select.outputs.native }}
+      devices: ${{ steps.select.outputs.devices }}
+      zig_tree: ${{ steps.select.outputs.zig_tree }}
+    steps:
+      # Compare the actual checkout with its base. This avoids API file limits.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select suites
+        id: select
+        env:
+          # Manual runs and force pushes have no base and run every suite.
+          BASE: ${{ github.event.pull_request.base.sha || (!github.event.forced && github.event.before) || '' }}
+        run: python3 .github/ci/suites.py
+
+      - name: Look for an earlier validation
+        id: earlier
+        uses: AndreaCovelli/repo-baseline/.github/actions/tree-validated@2ee0066260661abdbe4f361fc384bc57be3c1337 # v2.0.0
+
+  docs:
+    name: Docs
+    needs: changes
+    if: needs.changes.outputs.docs == 'true' && needs.changes.outputs.validated != 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Check Markdown
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@2ee0066260661abdbe4f361fc384bc57be3c1337 # v2.0.0
+        with:
+          task: check:docs
+          install-args: github:rvben/rumdl
+
+  actions:
+    name: Actions
+    needs: changes
+    if: needs.changes.outputs.actions == 'true' && needs.changes.outputs.validated != 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Check workflows
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@2ee0066260661abdbe4f361fc384bc57be3c1337 # v2.0.0
+        with:
+          task: check:actions
+          install-args: github:kjanat/actionlint
+
+      - name: Test CI decisions
+        run: python3 -B .github/ci/test_ci.py
+
+  check:
+    name: Check
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Check Android
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@2ee0066260661abdbe4f361fc384bc57be3c1337 # v2.0.0
+        with:
+          validated: ${{ needs.changes.outputs.validated }}
+          install-args: java
+          task: check:android
+          # A merged PR cannot seed main's cache. On a reused push only a
+          # missing key needs a build. On other runs Gradle runs once.
+          seed-task: check:android
+          cache-path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          cache-key-files: |
+            android/gradle/libs.versions.toml
+            android/gradle/wrapper/gradle-wrapper.properties
+
+  native:
+    name: Native
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Test Zig and check arm64 JNI exports
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@2ee0066260661abdbe4f361fc384bc57be3c1337 # v2.0.0
+        with:
+          validated: ${{ needs.changes.outputs.validated }}
+          task: check:native
+          seed-task: deps:zig
+          install-args: java zig
+          cache-path: zig-src/zig-pkg
+          cache-key-files: zig-src/**/build.zig.zon
+
+  native-x86_64:
+    name: Native x86_64
+    needs: changes
+    if: needs.changes.outputs.devices != '[]'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
     env:
-      # Keep in step with ndk_version in mise-tasks/check/native.
       NDK_VERSION: 28.2.13676358
+      LIBRARY: android/app/src/main/jniLibs/x86_64/libabyssh_jni.so
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Push comparisons need the previous commit.
-          fetch-depth: 0
           persist-credentials: false
 
-      # Manual runs and force pushes have nothing to compare against, so they run.
-      - name: Detect relevant changes
-        id: changes
-        if: >-
-          !github.event.forced &&
-          (github.event_name == 'pull_request' || github.event_name == 'push')
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+      # The Git tree includes file names and nested manifests. There is no
+      # fallback for a compiled library. Reused pushes only need to seed it.
+      - name: Restore emulator library
+        id: library
+        if: github.event_name != 'workflow_dispatch' && !github.event.forced
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          base: ${{ github.event_name == 'push' && github.ref || '' }}
-          filters: |
-            relevant:
-              - 'android/**'
-              - '.editorconfig'
-              - 'mise.toml'
-              - 'mise.lock'
-              - 'mise-tasks/check/_default'
-              - '.github/workflows/**'
-              - 'zig-src/**'
-
-      - name: Look for an earlier validation
-        id: earlier
-        if: steps.changes.outcome == 'skipped' || steps.changes.outputs.relevant == 'true'
-        uses: AndreaCovelli/repo-baseline/.github/actions/tree-validated@c795e2929a251b4c7ebcc8fbb6a6d71c2c05691c # v1.1.3
-
-      - name: Decide whether to run
-        id: relevant
-        env:
-          RELEVANT: ${{ steps.changes.outcome == 'skipped' || steps.changes.outputs.relevant == 'true' }}
-          REUSED: ${{ steps.earlier.outputs.validated == 'true' }}
-        run: |
-          if [[ "$RELEVANT" == true && "$REUSED" != true ]]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No relevant changes or already validated; skipping the device tests"
-          fi
+          path: ${{ env.LIBRARY }}
+          key: >-
+            jni-x86_64-${{ runner.os }}-${{ runner.arch }}-${{ env.NDK_VERSION }}-${{ needs.changes.outputs.zig_tree }}-${{
+            hashFiles('mise.toml', 'mise.lock', '.github/workflows/ci.yml', '.gitattributes') }}
+          lookup-only: ${{ needs.changes.outputs.validated == 'true' }}
 
       - name: Set up locked tools
-        if: steps.relevant.outputs.relevant == 'true'
+        if: steps.library.outputs.cache-hit != 'true'
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           version: 2026.12.6
           install_args: java zig
-          cache_save: ${{ github.event_name != 'pull_request' }}
+          cache_save: ${{ github.event_name == 'push' }}
 
-      # The Native job saves this cache on main.
       - name: Restore Zig packages
-        if: steps.relevant.outputs.relevant == 'true'
+        if: steps.library.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: zig-src/zig-pkg
-          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('zig-src/build.zig.zon') }}
-
-      - name: Install the Android NDK
-        if: steps.relevant.outputs.relevant == 'true'
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('zig-src/**/build.zig.zon') }}
+          restore-keys: deps-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build the x86_64 native library
-        if: steps.relevant.outputs.relevant == 'true'
-        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" mise run native -Dtarget=x86_64-linux-android
+        if: steps.library.outputs.cache-hit != 'true'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" mise run native -Dtarget=x86_64-linux-android
+
+      - name: Save emulator library on main
+        if: github.event_name == 'push' && steps.library.outcome == 'success' && steps.library.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.LIBRARY }}
+          key: ${{ steps.library.outputs.cache-primary-key }}
 
       - name: Upload the native library
-        if: steps.relevant.outputs.relevant == 'true'
+        if: needs.changes.outputs.validated != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-x86_64
-          path: android/app/src/main/jniLibs/x86_64/libabyssh_jni.so
+          path: ${{ env.LIBRARY }}
           if-no-files-found: error
           retention-days: 1
 
@@ -202,8 +193,8 @@ jobs:
   # renaming what the native code looks up over JNI.
   device:
     name: Device (${{ matrix.build }})
-    needs: native-x86_64
-    if: needs.native-x86_64.outputs.relevant == 'true'
+    needs: [changes, native-x86_64]
+    if: needs.changes.outputs.devices != '[]' && needs.changes.outputs.validated != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -211,7 +202,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [debug, minified]
+        build: ${{ fromJSON(needs.changes.outputs.devices) }}
     env:
       SYSTEM_IMAGE: system-images;android-34;aosp_atd;x86_64
     steps:
@@ -238,7 +229,7 @@ jobs:
         with:
           version: 2026.12.6
           install_args: java
-          cache_save: ${{ github.event_name != 'pull_request' }}
+          cache_save: ${{ github.event_name == 'push' }}
 
       # The Check job saves this cache on main, under the same key.
       - name: Restore Gradle caches
@@ -318,18 +309,9 @@ jobs:
             -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
 
       - name: Check that tests ran
-        run: |
-          shopt -s globstar nullglob
-          results=(android/app/build/outputs/androidTest-results/managedDevice/**/TEST-*.xml)
-          if ((${#results[@]} == 0)) || ! grep -q '<testcase' "${results[@]}"; then
-            echo "::error::The instrumented tests wrote no results"
-            exit 1
-          fi
-          # SshConnectionTest skips itself without its arguments; a passed test has no body.
-          if (($(grep -ho '<testcase [^>]*SshConnectionTest"[^>]*/>' "${results[@]}" | wc -l) < 2)); then
-            echo "::error::SshConnectionTest was skipped"
-            exit 1
-          fi
+        env:
+          BUILD: ${{ matrix.build }}
+        run: python3 .github/ci/device-results.py "$BUILD"
 
       - name: Show the SSH server log
         if: failure()
@@ -350,34 +332,38 @@ jobs:
     name: Secrets
     runs-on: ubuntu-26.04
     timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
     steps:
       - name: Checkout full history
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # Push runs scan the pushed commits, pull requests scan the PR commits, and manual runs
-      # scan the full history. Commit ranges need the full checkout above.
-      - name: Scan new commits for secrets
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+      - name: Set up Gitleaks
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.12.6
+          install_args: gitleaks
+          cache_save: ${{ github.event_name == 'push' }}
+
+      - name: Scan the entire commit range or full history
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_CONFIG: .gitleaks.toml
-          GITLEAKS_ENABLE_COMMENTS: "false"
-          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+          BASE: ${{ github.event.pull_request.base.sha || (!github.event.forced && github.event.before) || '' }}
+          TIP: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash .github/ci/scan.sh
 
   validate:
     name: Validate
-    needs: [docs, check, native, native-x86_64, device, secrets]
+    needs: [changes, docs, actions, check, native, native-x86_64, device, secrets]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 3
     steps:
-      - name: Check CI results
+      # tree-validated reads this successful step from the PR attempt's jobs.
+      # github.sha is the synthetic merge SHA used by checkout.
+      - name: >-
+          ${{ github.event_name == 'pull_request' &&
+              format('Validate PR #{0} at {1}', github.event.number, github.sha) || 'Check CI results' }}
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$NEEDS"
