@@ -1,8 +1,19 @@
 package io.github.andreacovelli.abyssh.ui
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
@@ -13,7 +24,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.withKeysDown
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalLinkBar
 import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalSearchBar
@@ -62,6 +78,41 @@ class TerminalBarsTest {
         compose.onNodeWithContentDescription("Next match").performClick()
         compose.onNodeWithTag("terminal_search_counter").assertTextEquals("1 of 3")
         compose.onNodeWithContentDescription("Close search").performClick()
+        compose.runOnIdle { assertEquals(true, closed) }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun searchBarRefocusesOnRequestAndClosesOnTheShortcut() {
+        var focusRequests by mutableStateOf(0)
+        var closed = false
+        compose.setContent {
+            AbyssTheme {
+                Column {
+                    TerminalSearchBar(
+                        state = TerminalSearchState("abc"),
+                        onQueryChange = {},
+                        onOlder = {},
+                        onNewer = {},
+                        onClose = { closed = true },
+                        focusRequests = focusRequests,
+                    )
+                    // Stands in for the terminal, which takes focus away from the field.
+                    Box(Modifier.size(10.dp).testTag("elsewhere").focusable())
+                }
+            }
+        }
+        searchField().assertIsFocused()
+        compose.onNodeWithTag("elsewhere").requestFocus()
+        searchField().assertIsNotFocused()
+
+        focusRequests++
+        searchField().assertIsFocused()
+        searchField().assertTextContains("abc")
+
+        searchField().performKeyInput {
+            withKeysDown(listOf(Key.CtrlLeft, Key.ShiftLeft)) { pressKey(Key.F) }
+        }
         compose.runOnIdle { assertEquals(true, closed) }
     }
 

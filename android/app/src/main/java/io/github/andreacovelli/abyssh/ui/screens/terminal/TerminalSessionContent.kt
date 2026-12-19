@@ -306,6 +306,7 @@ private fun TerminalPane(
     modifier: Modifier = Modifier,
 ) {
     val searchState by vm.search.state.collectAsStateWithLifecycle()
+    val searchFocusRequests by vm.search.focusRequests.collectAsStateWithLifecycle()
     val activeTab by vm.activeTab.collectAsStateWithLifecycle()
     TerminalKeyboardEffect(vm, input, live = waiting == null)
     KeyboardPendingEffect(vm, expected = waiting != null && host.settings.usesOnScreenKeyboard)
@@ -321,6 +322,7 @@ private fun TerminalPane(
                         vm.search.close()
                         input.requestFocus()
                     },
+                    focusRequests = searchFocusRequests,
                 )
             }
         }
