@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -23,6 +24,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -35,6 +37,8 @@ import io.github.andreacovelli.abyssh.model.UiTextException
 import io.github.andreacovelli.abyssh.model.toUiText
 import io.github.andreacovelli.abyssh.service.suspendRunCatching
 import io.github.andreacovelli.abyssh.service.terminal.FileTransfer
+import io.github.andreacovelli.abyssh.service.terminal.ReadyToOpen
+import io.github.andreacovelli.abyssh.service.terminal.ServerChangedException
 import io.github.andreacovelli.abyssh.service.terminal.TransferEvent
 import io.github.andreacovelli.abyssh.service.terminal.TransferKind
 import io.github.andreacovelli.abyssh.service.terminal.isDirectoryMode
@@ -42,6 +46,7 @@ import io.github.andreacovelli.abyssh.service.terminal.queryOpenable
 import io.github.andreacovelli.abyssh.ui.components.AbyssDialog
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
+import io.github.andreacovelli.abyssh.ui.components.asString
 import io.github.andreacovelli.abyssh.ui.components.copyToClipboard
 import io.github.andreacovelli.abyssh.ui.screens.files.ConnectionTab
 import io.github.andreacovelli.abyssh.ui.screens.files.FileBrowserActions
@@ -63,9 +68,11 @@ import kotlinx.coroutines.withContext
 
 /** A question the file pane is asking in a dialog. */
 private sealed interface FilePaneDialog {
-    data class Delete(val entry: FileBrowserEntry) : FilePaneDialog
+    /** Deletes [entry], listed from account [server]. */
+    data class Delete(val entry: FileBrowserEntry, val server: String) : FilePaneDialog
 
-    data class Rename(val entry: FileBrowserEntry) : FilePaneDialog
+    /** Renames [entry], listed from account [server]. */
+    data class Rename(val entry: FileBrowserEntry, val server: String) : FilePaneDialog
 
     data object NewFolder : FilePaneDialog
 
@@ -118,14 +125,17 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
         queue.enqueueDownload(tabId, TransferKind.Open, entry.path, entry.name, local.toString(), server)
     }
 
-    // Opens the folder or file a symlink points to.
+    // Opens the folder or file a symlink, listed from the account [server], points to.
     fun openLink(entry: FileBrowserEntry) {
         val tabId = activeTabId ?: return
-        val server = state.server
+        val server = state.server ?: return
         scope.launch {
-            val mode = suspendRunCatching { vm.files.targetMode(tabId, entry.path) }.getOrNull()
+            val result = suspendRunCatching { vm.files.targetMode(tabId, entry.path, server) }
+            if (vm.activeTabId.value != tabId) return@launch
+            val error = result.exceptionOrNull()
+            val mode = result.getOrNull()
             when {
-                vm.activeTabId.value != tabId -> Unit
+                error is ServerChangedException -> context.toastFailure(resources, entry.name, error)
                 mode == null -> context.toast(resources.getString(R.string.files_link_broken, entry.name))
                 isDirectoryMode(mode) -> vm.files.openPath(entry.path)
                 else -> openFile(entry, server)
@@ -133,26 +143,11 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
         }
     }
 
-    // Asks again if a file appeared at a new upload's target while it was stopped.
     fun resume(transfer: FileTransfer) {
-        if (transfer.kind != TransferKind.Upload || transfer.existingMode != null) {
-            queue.resume(transfer.id)
-            return
-        }
         scope.launch {
-            suspendRunCatching { vm.files.targetMode(transfer.tabId, transfer.remotePath) }.fold(
-                onSuccess = { mode ->
-                    if (mode ==
-                        null
-                    ) {
-                        queue.resume(transfer.id)
-                    } else {
-                        dialog = FilePaneDialog.ReplaceOnResume(transfer, mode)
-                    }
-                },
-                onFailure = { error ->
-                    context.toastFailure(resources, transfer.name, error)
-                },
+            suspendRunCatching { vm.files.resumeOrFindReplaced(transfer) }.fold(
+                onSuccess = { mode -> if (mode != null) dialog = FilePaneDialog.ReplaceOnResume(transfer, mode) },
+                onFailure = { error -> context.toastFailure(resources, transfer.name, error) },
             )
         }
     }
@@ -237,8 +232,8 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
                 pendingDownloadServer = state.server
                 downloadLauncher.launch(entry.name)
             },
-            onRename = { entry -> dialog = FilePaneDialog.Rename(entry) },
-            onDelete = { entry -> dialog = FilePaneDialog.Delete(entry) },
+            onRename = { entry -> state.server?.let { dialog = FilePaneDialog.Rename(entry, it) } },
+            onDelete = { entry -> state.server?.let { dialog = FilePaneDialog.Delete(entry, it) } },
         ),
         transferActions = FileTransferActions(
             onStop = { queue.stop(it.id) },
@@ -253,15 +248,15 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
         onDismiss = { dialog = null },
         onReplace = ::startUpload,
         onReplaceOnResume = { transfer, mode -> queue.resume(transfer.id, existingMode = mode) },
-        onDelete = { entry ->
+        onDelete = { entry, server ->
             val deleted = { context.toast(resources.getString(R.string.files_deleted, entry.name)) }
-            change(R.string.files_delete_failed, deleted) { tabId -> vm.files.delete(tabId, entry) }
+            change(R.string.files_delete_failed, deleted) { tabId -> vm.files.delete(tabId, entry, server) }
         },
         onCreateFolder = { name ->
             change(R.string.files_create_folder_failed) { tabId -> vm.files.createFolder(tabId, name) }
         },
-        onRename = { entry, name ->
-            change(R.string.files_rename_failed) { tabId -> vm.files.rename(tabId, entry, name) }
+        onRename = { entry, name, server ->
+            change(R.string.files_rename_failed) { tabId -> vm.files.rename(tabId, entry, name, server) }
         },
     )
 }
@@ -272,9 +267,9 @@ private fun FilePaneDialogs(
     onDismiss: () -> Unit,
     onReplace: (List<PlannedUpload>) -> Unit,
     onReplaceOnResume: (FileTransfer, mode: Int) -> Unit,
-    onDelete: (FileBrowserEntry) -> Unit,
+    onDelete: (FileBrowserEntry, server: String) -> Unit,
     onCreateFolder: (name: String) -> Unit,
-    onRename: (FileBrowserEntry, name: String) -> Unit,
+    onRename: (FileBrowserEntry, name: String, server: String) -> Unit,
 ) {
     when (dialog) {
         null -> Unit
@@ -301,7 +296,7 @@ private fun FilePaneDialogs(
             entry = dialog.entry,
             onConfirm = {
                 onDismiss()
-                onDelete(dialog.entry)
+                onDelete(dialog.entry, dialog.server)
             },
             onDismiss = onDismiss,
         )
@@ -325,7 +320,7 @@ private fun FilePaneDialogs(
             initial = dialog.entry.name,
             onConfirm = { name ->
                 onDismiss()
-                if (name != dialog.entry.name) onRename(dialog.entry, name)
+                if (name != dialog.entry.name) onRename(dialog.entry, name, dialog.server)
             },
             onDismiss = onDismiss,
         )
@@ -342,21 +337,42 @@ internal fun FileTransferNotices(vm: TerminalViewModel) {
     val resources = LocalResources.current
     val queue = vm.files.queue
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(queue, lifecycle) {
+    var failedOpen by remember { mutableStateOf<FailedOpen?>(null) }
+    var openAttempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(queue, lifecycle, openAttempt) {
         // One file each time the screen resumes: opening one leaves this screen, so the next
-        // waits until the user is back. A file whose viewer didn't launch stays first in line,
-        // and is tried again then.
+        // waits until the user is back. A file whose viewer didn't launch stays first in line
+        // until the user retries or dismisses it.
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val open = queue.readyToOpen.first { it.isNotEmpty() }.first()
-            runCatching {
-                val view = viewCachedFile(context, open.localUri)
-                context.startActivity(Intent.createChooser(view, resources.getString(R.string.terminal_open_with)))
-            }.fold(
-                onSuccess = { queue.consumeOpen(open) },
-                onFailure = { error -> context.toastFailure(resources, open.name, error) },
-            )
+            if (failedOpen == null) {
+                val open = queue.readyToOpen.first { it.isNotEmpty() }.first()
+                runCatching {
+                    val view = viewCachedFile(context, open.localUri)
+                    context.startActivity(Intent.createChooser(view, resources.getString(R.string.terminal_open_with)))
+                }.fold(
+                    onSuccess = { queue.consumeOpen(open) },
+                    onFailure = { error ->
+                        failedOpen = FailedOpen(open, error.toUiText(UiText.Raw(error.javaClass.simpleName)))
+                    },
+                )
+            }
             awaitCancellation()
         }
+    }
+    failedOpen?.let { failed ->
+        FailedOpenDialog(
+            failed = failed,
+            onRetry = {
+                failedOpen = null
+                openAttempt += 1
+            },
+            onDismiss = {
+                queue.consumeOpen(failed.open)
+                deleteCachedFile(failed.open.localUri)
+                failedOpen = null
+                openAttempt += 1
+            },
+        )
     }
     LaunchedEffect(vm) {
         vm.files.queue.events.collect { event ->
@@ -376,6 +392,24 @@ internal fun FileTransferNotices(vm: TerminalViewModel) {
                 )
             }
         }
+    }
+}
+
+/** A downloaded file whose viewer didn't launch, and why. */
+private data class FailedOpen(val open: ReadyToOpen, val error: UiText)
+
+/** Offers to try a file's viewer again, or to drop the file so the next one can open. */
+@Composable
+private fun FailedOpenDialog(failed: FailedOpen, onRetry: () -> Unit, onDismiss: () -> Unit) {
+    AbyssDialog(
+        title = stringResource(R.string.files_open_failed_title, failed.open.name),
+        confirmLabel = stringResource(R.string.action_retry),
+        dismissLabel = stringResource(R.string.action_dismiss),
+        onConfirm = onRetry,
+        onDismiss = onDismiss,
+        properties = DialogProperties(dismissOnClickOutside = false),
+    ) {
+        AbyssText(failed.error.asString(), style = AbyssTypography.current.body)
     }
 }
 
@@ -467,6 +501,11 @@ private fun remoteFileCache(context: Context, name: String): File {
     return localFileIn(dir, name)
 }
 
+/** Deletes the cached file at [localUri] and the directory [remoteFileCache] made for it. */
+private fun deleteCachedFile(localUri: String) {
+    localUri.toUri().path?.let { File(it).parentFile?.deleteRecursively() }
+}
+
 /** An intent that views the cached file at [localUri] through the FileProvider. */
 private fun viewCachedFile(context: Context, localUri: String): Intent {
     val file = File(checkNotNull(localUri.toUri().path))
@@ -477,6 +516,25 @@ private fun viewCachedFile(context: Context, localUri: String): Intent {
     return Intent(Intent.ACTION_VIEW)
         .setDataAndType(uri, mime)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+}
+
+/**
+ * Resumes [transfer], unless a file appeared at a new upload's target, on its own account,
+ * while it was stopped: then returns that file's mode, for the user to approve replacing.
+ */
+private suspend fun TerminalFileBrowser.resumeOrFindReplaced(transfer: FileTransfer): Int? {
+    val mode = if (transfer.kind == TransferKind.Upload && transfer.existingMode == null) {
+        try {
+            targetMode(transfer.tabId, transfer.remotePath, transfer.server)
+        } catch (_: ServerChangedException) {
+            // The queue stops it for good, and says why, on its row.
+            null
+        }
+    } else {
+        null
+    }
+    if (mode == null) queue.resume(transfer.id)
+    return mode
 }
 
 /** A picked file and where it goes. */

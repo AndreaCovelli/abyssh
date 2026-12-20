@@ -42,21 +42,23 @@ object AbysshBackupImportPlanner {
         }
 
         val usedHostNames = existingHosts.map { it.name }.toMutableSet()
-        var skippedHosts = 0
-        val hostActions = importableHosts.mapNotNull { backupHost ->
-            val localKeyId = backupHost.keyId?.let { exportedKeyId ->
-                when (val ref = keyRefs[exportedKeyId]) {
-                    is KeyReference.Existing -> ref.localId
-                    is KeyReference.Insert -> null
-                    null -> throw BackupFormatException("Host references a missing SSH key")
-                }
+        fun localKeyId(backupHost: BackupHostProfile): Long? = backupHost.keyId?.let { exportedKeyId ->
+            when (val ref = keyRefs[exportedKeyId]) {
+                is KeyReference.Existing -> ref.localId
+                is KeyReference.Insert -> null
+                null -> throw BackupFormatException("Host references a missing SSH key")
             }
-            val newKey = backupHost.keyId?.let { keyRefs[it] is KeyReference.Insert } == true
-            if (!newKey && existingHosts.any { it.sameAs(backupHost, localKeyId) }) {
-                // Importing the same backup twice shouldn't list every host twice.
-                skippedHosts += 1
-                return@mapNotNull null
-            }
+        }
+        // Importing the same backup twice shouldn't list every host twice. A host with a key
+        // saved just now is new, and each saved host stands for one backup host at most.
+        val withSavedKeys = importableHosts.filterNot { host ->
+            host.keyId?.let { keyRefs[it] is KeyReference.Insert } == true
+        }
+        val alreadySaved = withSavedKeys.zip(matchHosts(withSavedKeys, existingHosts) { localKeyId(it) }.asList())
+            .filter { (_, existing) -> existing >= 0 }
+            .mapTo(mutableSetOf()) { (host, _) -> host.id }
+        val hostActions = importableHosts.filterNot { it.id in alreadySaved }.map { backupHost ->
+            val localKeyId = localKeyId(backupHost)
             val importName = uniqueName(backupHost.name, usedHostNames)
             val importHost = backupHost.toEntity(
                 idOverride = 0L,
@@ -73,7 +75,7 @@ object AbysshBackupImportPlanner {
         return BackupImportPlan(
             keyActions = keyActions,
             hostActions = hostActions,
-            skippedHostCount = skippedHosts,
+            skippedHostCount = alreadySaved.size,
         )
     }
 
@@ -103,9 +105,10 @@ object AbysshBackupImportPlanner {
 
     /**
      * The saved key each backup key is, by exported id. An earlier import may have saved the
-     * same key under several names, each with its own hosts, and each should keep them: a
-     * backup key takes the copy its hosts are saved with, then the one with its name, then
-     * any copy no other backup key took.
+     * same key under several names, each with its own hosts, and each should keep them. Among
+     * the backup keys that hold one key and its saved copies, each backup key takes its own
+     * copy, chosen so that as many of their hosts as can be are already saved with the copy
+     * they get; then so that most of those hosts have the very names, and most keys too.
      */
     private fun matchSavedKeys(
         backupKeys: List<BackupSshKey>,
@@ -113,29 +116,56 @@ object AbysshBackupImportPlanner {
         backupHosts: List<BackupHostProfile>,
         existingHosts: List<HostProfile>,
     ): Map<Long, SshKey> {
-        val pairs = backupKeys.flatMap { backupKey ->
-            existingKeys.filter { it.sameContentAs(backupKey) }.map { backupKey to it }
+        val hostsByKey = backupHosts.groupBy { it.keyId }
+        // Each part outweighs every smaller one summed over all the pairs.
+        val nameWeight = backupKeys.size + 1L
+        val hostWeight = (backupHosts.size + 1L) * nameWeight
+        fun weight(backupKey: BackupSshKey, key: SshKey): Long {
+            val hosts = hostsByKey[backupKey.id].orEmpty()
+            val keyHosts = existingHosts.filter { it.keyId == key.id }
+            val saved = matchHosts(hosts, keyHosts) { key.id }.count { it >= 0 }
+            val exact = matchHosts(hosts, keyHosts, exactNamesOnly = true) { key.id }.count { it >= 0 }
+            return saved * hostWeight + exact * nameWeight + if (key.name == backupKey.name) 1 else 0
         }
-        fun hostsSavedWith(backupKey: BackupSshKey, key: SshKey) = backupHosts.count { backupHost ->
-            backupHost.keyId == backupKey.id && existingHosts.any { it.sameAs(backupHost, key.id) }
-        }
-        // Stable, so the backup's order settles what's left.
-        val ranked = pairs.sortedWith(
-            compareByDescending<Pair<BackupSshKey, SshKey>> { (backupKey, key) -> hostsSavedWith(backupKey, key) }
-                .thenByDescending { (backupKey, key) -> key.name == backupKey.name },
-        )
         val matches = mutableMapOf<Long, SshKey>()
-        val taken = mutableSetOf<Long>()
-        ranked.forEach { (backupKey, key) ->
-            if (backupKey.id !in matches && key.id !in taken) {
-                matches[backupKey.id] = key
-                taken += key.id
+        backupKeys.groupBy { it.content() }.values.forEach { group ->
+            val copies = existingKeys.filter { it.sameContentAs(group.first()) }
+            if (copies.isEmpty()) return@forEach
+            val weights = group.map { backupKey -> LongArray(copies.size) { weight(backupKey, copies[it]) } }
+            val assignment = maxWeightAssignment(weights)
+            group.forEachIndexed { index, backupKey ->
+                // More backup keys than saved copies: the rest share one rather than save it again.
+                matches[backupKey.id] = copies[assignment[index].takeIf { it >= 0 } ?: 0]
             }
         }
-        // More backup keys than saved copies: the rest share one rather than save it again.
-        pairs.forEach { (backupKey, key) -> matches.putIfAbsent(backupKey.id, key) }
         return matches
     }
+
+    /**
+     * The saved host each of [backupHosts] is, by index into [existingHosts], or -1: each
+     * saved host stands for one backup host at most, one with exactly its name first. A
+     * backup host's key is the saved key at [localKeyId].
+     */
+    private fun matchHosts(
+        backupHosts: List<BackupHostProfile>,
+        existingHosts: List<HostProfile>,
+        exactNamesOnly: Boolean = false,
+        localKeyId: (BackupHostProfile) -> Long?,
+    ): IntArray {
+        val edges = backupHosts.map { backupHost ->
+            val keyId = localKeyId(backupHost)
+            existingHosts.indices.filter { existingHosts[it].sameAs(backupHost, keyId) }
+        }
+        val exactEdges = edges.mapIndexed { index, candidates ->
+            candidates.filter { existingHosts[it].name == backupHosts[index].name.trim() }
+        }
+        val match = IntArray(backupHosts.size) { -1 }
+        growMatching(match, existingHosts.size, exactEdges)
+        if (!exactNamesOnly) growMatching(match, existingHosts.size, edges)
+        return match
+    }
+
+    private fun BackupSshKey.content() = listOf(algorithm, privateKeyPem, publicKeyOpenSsh, createdAtEpochMs)
 
     /**
      * Whether this is the key [backupKey] holds, whatever it's called now: an earlier

@@ -2,7 +2,9 @@ package io.github.andreacovelli.abyssh.data.backup
 
 import io.github.andreacovelli.abyssh.model.AuthMethod
 import io.github.andreacovelli.abyssh.model.DEFAULT_KEEPALIVE_INTERVAL_SECONDS
+import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.MultiplexerType
+import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.service.backup.AbysshBackupCodec
 import org.junit.Assert.assertEquals
@@ -248,6 +250,73 @@ class AbysshBackupCoreTest {
         assertEquals(listOf(11L, 12L), second.keyActions.map { (it as KeyImportAction.Reuse).localId })
         assertTrue(second.hostActions.isEmpty())
         assertEquals(2, second.skippedHostCount)
+    }
+
+    @Test
+    fun importingTwiceKeepsOverlappingKeyAndHostNames() {
+        // server-3 also reads as a copy of server, and work-2 as a copy of work.
+        val payload = BackupPayload(
+            keys = listOf(sampleKey(id = 1L, name = "work"), sampleKey(id = 2L, name = "work-2"))
+                .map(BackupSshKey::fromEntity),
+            hosts = listOf(
+                sampleHost(id = 3L, name = "server", keyId = 1L),
+                sampleHost(id = 4L, name = "server-3", keyId = 2L),
+            ).map(BackupHostProfile::fromEntity),
+        )
+        val unrelatedKey = sampleKey(id = 10L, name = "work", privateKeyPem = "OTHER")
+        val unrelatedHost = sampleHost(id = 20L, name = "server", keyId = 10L)
+
+        val first = AbysshBackupImportPlanner.planImport(payload, listOf(unrelatedKey), listOf(unrelatedHost))
+        assertEquals(listOf("server-2", "server-3"), first.hostActions.map { it.host.name })
+        val (savedKeys, savedHosts) = savedImport(first)
+
+        // In either order the saved copies are listed in.
+        listOf(savedKeys, savedKeys.reversed()).forEach { keys ->
+            val second = AbysshBackupImportPlanner.planImport(
+                payload,
+                listOf(unrelatedKey) + keys,
+                listOf(unrelatedHost) + savedHosts,
+            )
+            assertEquals(listOf(11L, 12L), second.keyActions.map { (it as KeyImportAction.Reuse).localId })
+            assertTrue(second.hostActions.isEmpty())
+            assertEquals(2, second.skippedHostCount)
+        }
+    }
+
+    @Test
+    fun aSavedHostStandsForOneBackupHost() {
+        // Two backup hosts alike but for their names; only server-3 is still saved.
+        val payload = BackupPayload(
+            keys = emptyList(),
+            hosts = listOf(
+                sampleHost(id = 3L, name = "server", keyId = null),
+                sampleHost(id = 4L, name = "server-3", keyId = null),
+            )
+                .map(BackupHostProfile::fromEntity),
+        )
+
+        val plan = AbysshBackupImportPlanner.planImport(
+            payload,
+            existingKeys = emptyList(),
+            existingHosts = listOf(sampleHost(id = 30L, name = "server-3", keyId = null)),
+        )
+
+        assertEquals(listOf("server"), plan.hostActions.map { it.host.name })
+        assertEquals(1, plan.skippedHostCount)
+    }
+
+    /** What [plan], with only inserts, saved: its keys from id 11 and hosts from id 30. */
+    private fun savedImport(plan: BackupImportPlan): Pair<List<SshKey>, List<HostProfile>> {
+        val keys = plan.keyActions.mapIndexed { index, action ->
+            (action as KeyImportAction.Insert).key.copy(
+                id =
+                    11L + index,
+            )
+        }
+        val hosts = plan.hostActions.mapIndexed { index, action ->
+            action.host.copy(id = 30L + index, keyId = action.keyActionIndex?.let { keys[it].id } ?: action.host.keyId)
+        }
+        return keys to hosts
     }
 
     @Test

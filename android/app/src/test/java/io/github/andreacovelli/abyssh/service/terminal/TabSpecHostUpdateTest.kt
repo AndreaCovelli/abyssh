@@ -99,6 +99,13 @@ class TabSpecHostUpdateTest {
     }
 
     @Test
+    fun `saving the typed passphrase asks for no reconnect`() {
+        val next = typed.withHostUpdate(unsaved.copy(keyPassphrase = "typed"))
+        assertFalse(next.keyPassphraseTyped)
+        assertFalse(typed.connectsDifferentlyThan(next))
+    }
+
+    @Test
     fun `automatic retry takes the new address but keeps the multiplexer session`() {
         val retry = running.forRetry(running.withHostUpdate(saved.copy(port = 2222, multiplexer = null)))
         assertEquals(2222, retry.port)

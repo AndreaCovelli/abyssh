@@ -143,7 +143,11 @@ internal fun TabSpec.forRetry(updated: TabSpec): TabSpec = updated.copy(
 
 /**
  * Whether a running session would connect differently with [other]. The name doesn't
- * count, nor does choosing a session on connect, which only applies to new tabs.
+ * count, nor does choosing a session on connect, which only applies to new tabs, nor
+ * whether the passphrase was typed or saved.
  */
-internal fun TabSpec.connectsDifferentlyThan(other: TabSpec): Boolean =
-    copy(displayName = other.displayName, chooseSessionOnConnect = other.chooseSessionOnConnect) != other
+internal fun TabSpec.connectsDifferentlyThan(other: TabSpec): Boolean = copy(
+    displayName = other.displayName,
+    chooseSessionOnConnect = other.chooseSessionOnConnect,
+    keyPassphraseTyped = other.keyPassphraseTyped,
+) != other

@@ -6,6 +6,7 @@ import io.github.andreacovelli.abyssh.model.UiTextException
 import io.github.andreacovelli.abyssh.model.toUiText
 import io.github.andreacovelli.abyssh.service.terminal.FileTransfer
 import io.github.andreacovelli.abyssh.service.terminal.FileTransferQueue
+import io.github.andreacovelli.abyssh.service.terminal.SftpSession
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
 import io.github.andreacovelli.abyssh.service.terminal.TransferEvent
 import io.github.andreacovelli.abyssh.ui.screens.files.ConnectionTab
@@ -118,53 +119,69 @@ class TerminalFileBrowser internal constructor(
         refresh()
     }
 
-    /** The active tab's directory, where uploads started now go, or null without one. */
+    /**
+     * The active tab's directory on the account it was listed from, where uploads started now
+     * go, or null without one.
+     */
     fun uploadDirectory(): UploadDirectory? {
         val tabId = activeTabId.value ?: return null
         val current = stateByTab.value[tabId] ?: return null
-        return UploadDirectory(tabId, current.currentPath)
+        return UploadDirectory(tabId, current.currentPath, current.server ?: return null)
     }
 
     /** Where [fileName] lands in [directory], and the mode of any file already there. */
     suspend fun uploadTarget(directory: UploadDirectory, fileName: String): UploadTarget? {
         val name = uploadFileName(fileName)
         val path = directory.path.trimEnd('/') + "/" + name
-        val (mode, server) = sessionRepository.withSftp(directory.tabId) { sftp ->
-            val server = sftp.account() ?: throw notConnected()
-            (sftp.boundTo(server).stat(path) ?: MISSING_MODE) to server
-        } ?: return null
+        val mode = withServer(directory.tabId, directory.server) { it.stat(path) ?: MISSING_MODE } ?: return null
         val existingMode = mode.takeIf { it != MISSING_MODE }
-        return UploadTarget(directory.tabId, path, name, existingMode = existingMode, server = server)
+        return UploadTarget(directory.tabId, path, name, existingMode = existingMode, server = directory.server)
     }
 
-    /** The mode of what [path] points to, following symlinks, or null when nothing is there. */
-    suspend fun targetMode(tabId: String, path: String): Int? = sessionRepository.withSftp(tabId) { it.stat(path) }
+    /**
+     * The mode of what [path] on [server] points to, following symlinks, or null when nothing
+     * is there.
+     */
+    suspend fun targetMode(tabId: String, path: String, server: String): Int? =
+        withServer(tabId, server) { it.stat(path) }
 
-    suspend fun delete(tabId: String, entry: FileBrowserEntry) {
-        sessionRepository.withSftp(tabId) { it.delete(entry.path, entry.type == FileEntryType.Directory) }
+    /** Deletes [entry], listed from [server]. */
+    suspend fun delete(tabId: String, entry: FileBrowserEntry, server: String) {
+        withServer(tabId, server) { it.delete(entry.path, entry.type == FileEntryType.Directory) }
         withContext(Dispatchers.Main) { refresh() }
     }
 
-    /** Creates the folder [name] in the directory tab [tabId] shows. */
+    /** Creates the folder [name] in the directory tab [tabId] shows, on the account it was listed from. */
     suspend fun createFolder(tabId: String, name: String) {
-        val directory = stateByTab.value[tabId]?.currentPath ?: return
-        val path = directory.trimEnd('/') + "/" + name
-        sessionRepository.withSftp(tabId) { sftp ->
+        val current = stateByTab.value[tabId] ?: return
+        val server = current.server ?: throw notConnected()
+        val path = current.currentPath.trimEnd('/') + "/" + name
+        withServer(tabId, server) { sftp ->
             if (sftp.stat(path) != null) throw nameTaken(name)
             sftp.makeDirectory(path)
         }
         withContext(Dispatchers.Main) { refresh(tabId) }
     }
 
-    /** Renames [entry] within its directory, and never over something already called [newName]. */
-    suspend fun rename(tabId: String, entry: FileBrowserEntry, newName: String) {
+    /**
+     * Renames [entry], listed from [server], within its directory, and never over something
+     * already called [newName].
+     */
+    suspend fun rename(tabId: String, entry: FileBrowserEntry, newName: String, server: String) {
         val path = parentPath(entry.path).trimEnd('/') + "/" + newName
-        sessionRepository.withSftp(tabId) { sftp ->
+        withServer(tabId, server) { sftp ->
             if (sftp.stat(path) != null) throw nameTaken(newName)
             sftp.move(entry.path, path)
         }
         withContext(Dispatchers.Main) { refresh(tabId) }
     }
+
+    /**
+     * Runs [operation] on tab [tabId]'s connection while it reaches [server], the account a
+     * listing came from, so an edited host that now reaches another can't act on its files.
+     */
+    private suspend fun <T> withServer(tabId: String, server: String, operation: suspend (SftpSession) -> T): T? =
+        sessionRepository.withSftp(tabId) { operation(it.boundTo(server)) }
 
     private fun notConnected() =
         UiTextException(UiText.Resource(R.string.error_session_not_connected), "Session closed")
@@ -267,8 +284,8 @@ class TerminalFileBrowser internal constructor(
     }
 }
 
-/** A directory on tab [tabId]'s server that uploads go to. */
-data class UploadDirectory(val tabId: String, val path: String)
+/** A directory on account [server], reached through tab [tabId], that uploads go to. */
+data class UploadDirectory(val tabId: String, val path: String, val server: String)
 
 /** A file an upload writes on account [server], and the mode of the file it replaces, if there is one. */
 data class UploadTarget(

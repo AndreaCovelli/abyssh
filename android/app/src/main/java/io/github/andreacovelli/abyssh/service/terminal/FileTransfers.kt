@@ -115,7 +115,8 @@ interface RemoteTransferFiles {
 }
 
 /** Thrown when a connection bound to one account now reaches another. */
-internal class ServerChangedException : Exception("Server changed")
+internal class ServerChangedException :
+    UiTextException(UiText.Resource(R.string.files_server_changed), "Server changed")
 
 /** Throws unless [current], the account a connection reaches now, is [expected]. */
 internal fun checkAccount(expected: String, current: String?) {

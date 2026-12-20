@@ -370,6 +370,8 @@
     <string name="files_upload_target_exists">%1$s already exists on the server. Resume to replace it.</string>
     <string name="files_download_incomplete">The download ended before the whole file arrived. Resume to try again.</string>
     <string name="files_upload_incomplete">The upload doesn\'t match the file on this phone. Resume to send it again.</string>
+    <string name="files_server_changed">This tab now connects to a different server or user. Refresh the list and try again.</string>
+    <string name="files_open_failed_title">Couldn\'t open %1$s</string>
     <string name="files_transfer_server_changed">This tab now connects to a different server or user, so the transfer can\'t continue there</string>
     <string name="terminal_link_no_app">No app can open this link</string>
     <string name="terminal_copied_link">Copied link</string>
