@@ -465,7 +465,7 @@ class TerminalInputView(context: Context) : EditText(context) {
         if (mapped != null && ghosttyAction != null) {
             clearSuppression()
             if (ghosttyAction == GhosttyKeyAction.Press && shouldInvalidateImeMirrorForKey(keyCode)) {
-                activeInputConnection?.invalidateImeMirror()
+                forgetImeText()
             }
             onTerminalKey?.invoke(mapped.key, mapped.codepoint, mapped.mods, ghosttyAction, mapped.charCode)
             return true

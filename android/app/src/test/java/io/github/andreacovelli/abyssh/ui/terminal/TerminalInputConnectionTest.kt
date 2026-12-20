@@ -347,6 +347,17 @@ class TerminalInputConnectionTest {
     }
 
     @Test
+    fun `a physical shortcut on an editing key that types nothing leaves a composition for enter to confirm`() {
+        view.physicalKeysSkipKeyboard = true
+        // Ctrl+Shift+Up scrolls to the previous prompt, and the shell gets nothing.
+        view.onTerminalKey = { _, _, _, _, _ -> }
+        connection.setComposingText("にほん", 1)
+        physicalKey(KeyEvent.KEYCODE_DPAD_UP, CTRL_SHIFT)
+
+        assertEquals("にほん", view.editableText.toString())
+    }
+
+    @Test
     fun `a unicode entry typed as ctrl and shift are released ends the swiped words`() {
         swipeTyping()
         view.physicalKeysSkipKeyboard = true
