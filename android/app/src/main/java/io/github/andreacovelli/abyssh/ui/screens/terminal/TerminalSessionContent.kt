@@ -310,9 +310,13 @@ private fun TerminalPane(
     val searchFocusRequests by vm.search.focusRequests.collectAsStateWithLifecycle()
     val activeTab by vm.activeTab.collectAsStateWithLifecycle()
     TerminalKeyboardEffect(vm, input, live = waiting == null)
-    // The keyboard asked for beside a physical one comes up once the terminal takes its input.
+    // The keyboard asked for beside a physical one comes up for the focused search field,
+    // or else once the terminal takes its input.
     val showOnDemand = host.settings.keyboardOnDemand && host.settings.usesOnScreenKeyboard
-    LaunchedEffect(input, showOnDemand) { if (showOnDemand) input.requestFocus() }
+    // A closing bar may not report losing focus, so its focus counts only while it shows.
+    var searchFocused by remember { mutableStateOf(false) }
+    val searchHasFocus = searchFocused && searchState != null && waiting == null
+    LaunchedEffect(input, showOnDemand) { if (showOnDemand && !searchHasFocus) input.requestFocus() }
     KeyboardPendingEffect(vm, expected = waiting != null && host.settings.usesOnScreenKeyboard)
     Column(modifier = modifier) {
         if (waiting == null) {
@@ -327,6 +331,8 @@ private fun TerminalPane(
                         input.requestFocus()
                     },
                     focusRequests = searchFocusRequests,
+                    onFocusChanged = { searchFocused = it },
+                    showKeyboard = showOnDemand,
                 )
             }
         }

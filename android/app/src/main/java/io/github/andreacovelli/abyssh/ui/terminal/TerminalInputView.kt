@@ -401,8 +401,14 @@ class TerminalInputView(context: Context) : EditText(context) {
             !device.isVirtual &&
             device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC &&
             !event.isSystem
-        if (physicalKeysSkipKeyboard && physicalKey) return dispatchKeyEvent(event)
-        return super.dispatchKeyEventPreIme(event)
+        if (!physicalKeysSkipKeyboard || !physicalKey) return super.dispatchKeyEventPreIme(event)
+        val handled = dispatchKeyEvent(event)
+        // The keyboard never saw the key, so the text it remembers no longer ends the line:
+        // an open composition, or swiped words. Editing them would delete what the key typed.
+        // A composition stays in the shell as it was sent. Afterwards, so an Enter can still
+        // confirm a composition that waits for one.
+        if (event.action == KeyEvent.ACTION_DOWN && editableText.isNotEmpty()) forgetImeText()
+        return handled
     }
 
     override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {

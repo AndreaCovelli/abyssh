@@ -142,7 +142,10 @@ internal fun KeepFocusOnMouseClickEffect() {
     }
 }
 
-/** The shortcut prefix bindings: builtin commands and custom actions, in the menu's order. */
+/**
+ * The shortcut prefix bindings: builtin commands and custom actions, in the menu's order.
+ * [showsTerminal] says whether a session's terminal is on screen to type into.
+ */
 @Composable
 internal fun rememberAbysshKeys(
     vm: TerminalViewModel,
@@ -150,6 +153,7 @@ internal fun rememberAbysshKeys(
     settings: TerminalUiSettings,
     overlay: TerminalOverlayState,
     endSession: TerminalEndSession,
+    showsTerminal: Boolean,
     onOpenSettings: () -> Unit,
 ): AbysshKeyBindings {
     val openSettings by rememberUpdatedState(onOpenSettings)
@@ -166,6 +170,7 @@ internal fun rememberAbysshKeys(
         settings.shortcutMenuLayout,
         settings.showCustomActionsFab,
         settings.keyboardKeptAway,
+        showsTerminal,
         showsTmuxWindow,
     ) {
         val keyboardPolicy = OnScreenKeyboardPolicy.getInstance(context)
@@ -192,8 +197,15 @@ internal fun rememberAbysshKeys(
         ) +
             (if (showsTmuxWindow) tmuxCommandHandlers(vm, overlay) else emptyMap()) +
             // Without a physical keyboard, tapping the terminal brings the on-screen one.
-            if (settings.keyboardKeptAway) {
-                mapOf(BuiltinCommand.Keyboard to keyboardPolicy::toggleOnDemand)
+            // Without a terminal, as when the session is closed, nothing would take the
+            // keyboard, and the override would stay on.
+            if (settings.keyboardKeptAway && showsTerminal) {
+                mapOf(
+                    BuiltinCommand.Keyboard to {
+                        vm.files.selectPane(ConnectionTab.Terminal)
+                        keyboardPolicy.toggleOnDemand()
+                    },
+                )
             } else {
                 emptyMap()
             }
