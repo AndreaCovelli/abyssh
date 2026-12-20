@@ -75,6 +75,7 @@ import io.github.andreacovelli.abyssh.ui.HoldEscapeKey
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
 import io.github.andreacovelli.abyssh.ui.components.AbyssButtonVariant
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
+import io.github.andreacovelli.abyssh.ui.components.OnScreenKeyboardPolicy
 import io.github.andreacovelli.abyssh.ui.components.copyToClipboard
 import io.github.andreacovelli.abyssh.ui.screens.files.ConnectionTab
 import io.github.andreacovelli.abyssh.ui.terminal.AccessoryBarPosition
@@ -250,18 +251,23 @@ private fun rememberFilesShortcut(vm: TerminalViewModel, filesSupported: Boolean
 /**
  * Shows the keyboard while the terminal pane is on screen, and hides it when the pane
  * leaves for the file browser or another screen. The keyboard would otherwise stay up
- * after its input view is gone, with nothing to type into. The terminal hears that it
- * has the focus once it is [live].
+ * after its input view is gone, with nothing to type into. The keyboard asked for beside
+ * a physical one goes too, even if it never came up. The terminal hears that it has the
+ * focus once it is [live].
  */
 @Composable
 private fun TerminalKeyboardEffect(vm: TerminalViewModel, input: TerminalInputController, live: Boolean) {
     // The Compose host view stays attached after the input view goes, so its token
     // still reaches the window that owns the keyboard.
     val hostView = LocalView.current
+    val context = LocalContext.current
     LaunchedEffect(input) { input.requestFocus() }
     LaunchedEffect(input, live) { if (live) vm.input.onFocusChanged(true) }
-    DisposableEffect(input, hostView) {
-        onDispose { input.hideKeyboard(hostView.windowToken) }
+    DisposableEffect(input, hostView, context) {
+        onDispose {
+            input.hideKeyboard(hostView.windowToken)
+            OnScreenKeyboardPolicy.getInstance(context).endOnDemand()
+        }
     }
 }
 
@@ -309,6 +315,13 @@ private fun TerminalPane(
     val searchFocusRequests by vm.search.focusRequests.collectAsStateWithLifecycle()
     val activeTab by vm.activeTab.collectAsStateWithLifecycle()
     TerminalKeyboardEffect(vm, input, live = waiting == null)
+    // The keyboard asked for beside a physical one comes up for the focused search field,
+    // or else once the terminal takes its input.
+    val showOnDemand = host.settings.keyboardOnDemand && host.settings.usesOnScreenKeyboard
+    // A closing bar may not report losing focus, so its focus counts only while it shows.
+    var searchFocused by remember { mutableStateOf(false) }
+    val searchHasFocus = searchFocused && searchState != null && waiting == null
+    LaunchedEffect(input, showOnDemand) { if (showOnDemand && !searchHasFocus) input.requestFocus() }
     KeyboardPendingEffect(vm, expected = waiting != null && host.settings.usesOnScreenKeyboard)
     Column(modifier = modifier) {
         if (waiting == null) {
@@ -323,6 +336,8 @@ private fun TerminalPane(
                         input.requestFocus()
                     },
                     focusRequests = searchFocusRequests,
+                    onFocusChanged = { searchFocused = it },
+                    showKeyboard = showOnDemand,
                 )
             }
         }
@@ -354,7 +369,13 @@ private fun BoxScope.TerminalInputHost(input: TerminalInputController, settings:
         factory = input::createInputView,
         update = { view ->
             view.contentDescription = inputLabel
-            view.imeMode = terminalImeMode(settings.disableAutocorrect, settings.swipeTyping)
+            // Beside a physical keyboard, Gboard shows nothing for TYPE_NULL, so the keyboard
+            // asked for there gets a text field, still without suggestions.
+            view.imeMode = terminalImeMode(
+                disableAutocorrect = settings.disableAutocorrect && !settings.keyboardOnDemand,
+                swipeTyping = settings.swipeTyping,
+            )
+            view.physicalKeysSkipKeyboard = settings.keyboardOnDemand
             view.volumeKeysAsArrows = settings.volumeKeysAsArrows
             view.usesOnScreenKeyboard = settings.usesOnScreenKeyboard
         },
@@ -657,6 +678,8 @@ private fun TerminalAccessoryBar(
     position: AccessoryBarPosition,
 ) {
     val activeTab by vm.activeTab.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val keyboardPolicy = remember(context) { OnScreenKeyboardPolicy.getInstance(context) }
     val contentPadding = when (position) {
         // Only a small gap above the keys, and a little more under the host's name.
         AccessoryBarPosition.Bottom ->
@@ -680,6 +703,8 @@ private fun TerminalAccessoryBar(
             input.requestFocus()
         },
         abysshKeyActive = host.abysshKeys.isPrefixActive,
+        onKeyboard = keyboardPolicy::toggleOnDemand.takeIf { host.settings.keyboardKeptAway },
+        keyboardActive = host.settings.keyboardOnDemand,
         onOpenFiles = { val _ = files.open() },
         onEndSession = host.onEndSession,
         endSessionLabel = activeTab?.let { stringResource(endTabLabel(it)) },

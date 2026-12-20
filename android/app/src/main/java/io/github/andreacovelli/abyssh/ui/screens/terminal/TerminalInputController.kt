@@ -90,6 +90,7 @@ internal class TerminalInputController(
     fun createInputView(viewContext: Context): TerminalInputView = TerminalInputView(viewContext).apply {
         onTerminalText = ::onText
         onTerminalKey = ::onKey
+        typedCount = { input.typedCount }
         onShortcutChord = ::onShortcutChord
         // A lambda, not abysshKeys::togglePrefix: the view is created before the real
         // bindings are set, and they're rebuilt when settings change.

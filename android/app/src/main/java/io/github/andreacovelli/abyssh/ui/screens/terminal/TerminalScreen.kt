@@ -54,7 +54,6 @@ fun TerminalScreen(
     val overlay = remember { TerminalOverlayState() }
     val launcher = rememberTerminalTabLauncher(vm)
     val endSession = rememberTerminalEndSession(vm)
-    val abysshKeys = rememberAbysshKeys(vm, repo, settings, overlay, endSession, onOpenSettings)
     KeepFocusOnMouseClickEffect()
     TerminalOnScreenEffect(vm)
 
@@ -94,6 +93,8 @@ fun TerminalScreen(
     val routeTab = activeTab?.takeIf { route.owns(it.spec) }
     val preparing = multiplexer.preflightLoading || multiplexer.sessionChoice != null
     val status = if (preparing) SessionStatus.Connecting else sessionState.status
+    val showsTerminal = activeTab != null && status != SessionStatus.Disconnected && status != SessionStatus.Error
+    val abysshKeys = rememberAbysshKeys(vm, repo, settings, overlay, endSession, showsTerminal, onOpenSettings)
     Box(Modifier.fillMaxSize()) {
         when {
             status == SessionStatus.Disconnected || status == SessionStatus.Error -> TerminalDisconnectedContent(

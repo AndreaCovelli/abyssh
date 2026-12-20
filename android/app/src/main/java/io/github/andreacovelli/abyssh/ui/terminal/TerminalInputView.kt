@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.Selection
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
@@ -89,6 +90,13 @@ class TerminalInputView(context: Context) : EditText(context) {
     var onTerminalText: ((String) -> Unit)? = null
     var onTerminalKey: ((Int, Int, Int, Int, Int) -> Unit)? = null
 
+    /**
+     * How many times the shell has been typed in, by keys, text, or pastes. A physical key
+     * that skipped the keyboard and typed nothing, such as Shift or a shortcut that changes
+     * the font size, leaves the keyboard's text alone.
+     */
+    var typedCount: () -> Long = { 0L }
+
     /** Runs a hardware shortcut chord's key as an Abyssh command; false when none is bound to it. */
     var onShortcutChord: ((Char) -> Boolean)? = null
 
@@ -161,9 +169,19 @@ class TerminalInputView(context: Context) : EditText(context) {
                     WindowCompat.getInsetsController(window, this).hide(WindowInsetsCompat.Type.ime())
                 }
             }
+            // A physical keyboard types unseen in between, so a keyboard coming back starts
+            // empty rather than edit words that no longer end the line.
+            forgetImeText()
             val imm = inputMethodManager ?: context.getSystemService(InputMethodManager::class.java)
             imm?.restartInput(this)
         }
+
+    /**
+     * Whether a physical keyboard's keys go to the terminal before the on-screen keyboard
+     * sees them. Gboard, shown beside a physical keyboard, autocorrects what its keys type
+     * even in a field that asks for no suggestions.
+     */
+    var physicalKeysSkipKeyboard = false
 
     /**
      * Whether the mirror keeps the words already sent. A keyboard with suggestions edits
@@ -201,8 +219,12 @@ class TerminalInputView(context: Context) : EditText(context) {
      * The keyboard would otherwise go on editing words the shell never got.
      */
     fun forgetImeText() {
+        // A physical key that skipped the keyboard typed nothing the keyboard remembers.
+        if (dispatchingSkippedKey) return
         activeInputConnection?.invalidateImeMirror()
     }
+
+    private var dispatchingSkippedKey = false
 
     private fun emitTerminalText(text: String) {
         activeInputConnection?.clearImeCaretAnchor()
@@ -386,6 +408,30 @@ class TerminalInputView(context: Context) : EditText(context) {
         return result is UnicodeEntryResult.Consume
     }
 
+    // System keys such as Back still reach the on-screen keyboard, which hides on them.
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+        val device = event.device
+        val physicalKey = device != null &&
+            !device.isVirtual &&
+            device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC &&
+            !event.isSystem
+        if (!physicalKeysSkipKeyboard || !physicalKey) return super.dispatchKeyEventPreIme(event)
+        val typedBefore = typedCount()
+        dispatchingSkippedKey = true
+        val handled = try {
+            dispatchKeyEvent(event)
+        } finally {
+            dispatchingSkippedKey = false
+        }
+        // When the key typed in the shell, as a press or as the release that ends a
+        // Ctrl+Shift+U entry, the text the keyboard remembers no longer ends the line: an
+        // open composition, or swiped words. Editing them would delete what the key typed.
+        // A composition stays in the shell as it was sent. Afterwards, so an Enter can
+        // still confirm a composition that waits for one.
+        if (typedCount() != typedBefore && editableText.isNotEmpty()) forgetImeText()
+        return handled
+    }
+
     override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(focused, direction, previouslyFocusedRect)
         if (!focused) unicodeEntry.cancel()
@@ -419,7 +465,7 @@ class TerminalInputView(context: Context) : EditText(context) {
         if (mapped != null && ghosttyAction != null) {
             clearSuppression()
             if (ghosttyAction == GhosttyKeyAction.Press && shouldInvalidateImeMirrorForKey(keyCode)) {
-                activeInputConnection?.invalidateImeMirror()
+                forgetImeText()
             }
             onTerminalKey?.invoke(mapped.key, mapped.codepoint, mapped.mods, ghosttyAction, mapped.charCode)
             return true

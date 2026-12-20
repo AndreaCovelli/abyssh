@@ -72,6 +72,12 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    // The keyboard asked for beside a physical one is for the task at hand, not for later.
+    override fun onStop() {
+        super.onStop()
+        keyboardPolicy.endOnDemand()
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         keyboardPolicy.onConfigurationChanged(newConfig)

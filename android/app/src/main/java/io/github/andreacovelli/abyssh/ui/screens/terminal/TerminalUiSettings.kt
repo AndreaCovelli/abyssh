@@ -45,6 +45,10 @@ internal data class TerminalUiSettings(
     val swipeTyping: Boolean,
     val volumeKeysAsArrows: Boolean,
     val usesOnScreenKeyboard: Boolean,
+    /** Whether a physical keyboard keeps the on-screen one away unless asked for. */
+    val keyboardKeptAway: Boolean,
+    /** Whether the user asked for the on-screen keyboard beside a physical one. */
+    val keyboardOnDemand: Boolean,
     val ctrlVPastes: Boolean,
     val tmuxPrefixKeys: Boolean,
     val showCustomActionsFab: Boolean,
@@ -76,7 +80,10 @@ internal fun rememberTerminalUiSettings(repo: SettingsRepository): TerminalUiSet
     val disableAutocorrect by repo.keyboard.disableAutocorrect.collectAsStateWithLifecycle()
     val swipeTyping by repo.keyboard.swipeTyping.collectAsStateWithLifecycle()
     val volumeKeysAsArrows by repo.volumeKeysAsArrows.collectAsStateWithLifecycle()
-    val keyboardSuppressed by OnScreenKeyboardPolicy.getInstance(context).suppressed.collectAsStateWithLifecycle()
+    val keyboardPolicy = remember(context) { OnScreenKeyboardPolicy.getInstance(context) }
+    val keyboardSuppressed by keyboardPolicy.suppressed.collectAsStateWithLifecycle()
+    val keyboardKeptAway by keyboardPolicy.keepsKeyboardAway.collectAsStateWithLifecycle()
+    val keyboardOnDemand by keyboardPolicy.onDemandActive.collectAsStateWithLifecycle()
     val ctrlVPastes by repo.ctrlVPastes.collectAsStateWithLifecycle()
     val tmuxPrefixKeys by repo.tmuxPrefixKeys.collectAsStateWithLifecycle()
     val showCustomActionsFab by repo.showCustomActionsFab.collectAsStateWithLifecycle()
@@ -97,6 +104,8 @@ internal fun rememberTerminalUiSettings(repo: SettingsRepository): TerminalUiSet
         swipeTyping = swipeTyping,
         volumeKeysAsArrows = volumeKeysAsArrows,
         usesOnScreenKeyboard = !keyboardSuppressed,
+        keyboardKeptAway = keyboardKeptAway,
+        keyboardOnDemand = keyboardOnDemand,
         ctrlVPastes = ctrlVPastes,
         tmuxPrefixKeys = tmuxPrefixKeys,
         showCustomActionsFab = showCustomActionsFab,
@@ -133,7 +142,10 @@ internal fun KeepFocusOnMouseClickEffect() {
     }
 }
 
-/** The shortcut prefix bindings: builtin commands and custom actions, in the menu's order. */
+/**
+ * The shortcut prefix bindings: builtin commands and custom actions, in the menu's order.
+ * [showsTerminal] says whether a session's terminal is on screen to type into.
+ */
 @Composable
 internal fun rememberAbysshKeys(
     vm: TerminalViewModel,
@@ -141,9 +153,11 @@ internal fun rememberAbysshKeys(
     settings: TerminalUiSettings,
     overlay: TerminalOverlayState,
     endSession: TerminalEndSession,
+    showsTerminal: Boolean,
     onOpenSettings: () -> Unit,
 ): AbysshKeyBindings {
     val openSettings by rememberUpdatedState(onOpenSettings)
+    val context = LocalContext.current
     val activeTab by vm.activeTab.collectAsStateWithLifecycle()
     // The tmux window commands are in the menu only while the active tab shows a tmux window.
     val showsTmuxWindow = activeTab?.spec?.usesTmuxControlMode == true
@@ -155,8 +169,11 @@ internal fun rememberAbysshKeys(
         settings.builtinShortcuts,
         settings.shortcutMenuLayout,
         settings.showCustomActionsFab,
+        settings.keyboardKeptAway,
+        showsTerminal,
         showsTmuxWindow,
     ) {
+        val keyboardPolicy = OnScreenKeyboardPolicy.getInstance(context)
         val handlers = mapOf<BuiltinCommand, () -> Unit>(
             BuiltinCommand.Tabs to { overlay.openSwitcher(settings.tabMode) },
             BuiltinCommand.NewTab to {
@@ -178,7 +195,20 @@ internal fun rememberAbysshKeys(
             BuiltinCommand.PreviousPrompt to { vm.input.scrollToPrompt(-1) },
             BuiltinCommand.NextPrompt to { vm.input.scrollToPrompt(1) },
         ) +
-            if (showsTmuxWindow) tmuxCommandHandlers(vm, overlay) else emptyMap()
+            (if (showsTmuxWindow) tmuxCommandHandlers(vm, overlay) else emptyMap()) +
+            // Without a physical keyboard, tapping the terminal brings the on-screen one.
+            // Without a terminal, as when the session is closed, nothing would take the
+            // keyboard, and the override would stay on.
+            if (settings.keyboardKeptAway && showsTerminal) {
+                mapOf(
+                    BuiltinCommand.Keyboard to {
+                        vm.files.selectPane(ConnectionTab.Terminal)
+                        keyboardPolicy.toggleOnDemand()
+                    },
+                )
+            } else {
+                emptyMap()
+            }
         AbysshKeyBindings.build(
             builtinShortcuts = settings.builtinShortcuts,
             builtinCommandHandlers = handlers.mapValues { (command, run) -> closingSwitcher(overlay, command, run) },

@@ -36,6 +36,9 @@ enum class BuiltinCommand(
     ),
     NextPrompt("next_prompt", R.string.command_next_prompt, R.string.command_next_prompt_description, 'j'),
 
+    // Only while a physical keyboard keeps the on-screen keyboard away.
+    Keyboard("keyboard", R.string.command_keyboard, R.string.command_keyboard_description, 'o'),
+
     // tmux control mode only: the menu shows these on a tmux window's tab.
     SplitRight("tmux_split_right", R.string.command_split_right, R.string.command_split_right_description, 'v'),
     SplitDown("tmux_split_down", R.string.command_split_down, R.string.command_split_down_description, 'b'),
