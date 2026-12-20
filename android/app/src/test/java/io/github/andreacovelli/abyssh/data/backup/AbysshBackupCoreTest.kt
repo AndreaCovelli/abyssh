@@ -7,6 +7,7 @@ import io.github.andreacovelli.abyssh.model.MultiplexerType
 import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.service.backup.AbysshBackupCodec
+import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -268,15 +269,11 @@ class AbysshBackupCoreTest {
 
         val first = AbysshBackupImportPlanner.planImport(payload, listOf(unrelatedKey), listOf(unrelatedHost))
         assertEquals(listOf("server-2", "server-3"), first.hostActions.map { it.host.name })
-        val (savedKeys, savedHosts) = savedImport(first)
+        val (savedKeys, savedHosts) = afterImport(first, listOf(unrelatedKey), listOf(unrelatedHost))
 
         // In either order the saved copies are listed in.
-        listOf(savedKeys, savedKeys.reversed()).forEach { keys ->
-            val second = AbysshBackupImportPlanner.planImport(
-                payload,
-                listOf(unrelatedKey) + keys,
-                listOf(unrelatedHost) + savedHosts,
-            )
+        listOf(savedKeys, listOf(unrelatedKey) + savedKeys.drop(1).reversed()).forEach { keys ->
+            val second = AbysshBackupImportPlanner.planImport(payload, keys, savedHosts)
             assertEquals(listOf(11L, 12L), second.keyActions.map { (it as KeyImportAction.Reuse).localId })
             assertTrue(second.hostActions.isEmpty())
             assertEquals(2, second.skippedHostCount)
@@ -305,18 +302,94 @@ class AbysshBackupCoreTest {
         assertEquals(1, plan.skippedHostCount)
     }
 
-    /** What [plan], with only inserts, saved: its keys from id 11 and hosts from id 30. */
-    private fun savedImport(plan: BackupImportPlan): Pair<List<SshKey>, List<HostProfile>> {
-        val keys = plan.keyActions.mapIndexed { index, action ->
-            (action as KeyImportAction.Insert).key.copy(
-                id =
-                    11L + index,
+    @Test
+    fun moreBackupCopiesOfAKeyThanSavedOnesImportOnce() {
+        // The backup holds one key three times, and two copies of it are saved already.
+        val payload = BackupPayload(
+            keys = List(3) { index -> sampleKey(id = 1L + index, name = "work") }.map(BackupSshKey::fromEntity),
+            hosts = listOf(
+                sampleHost(id = 10L, name = "server-3", keyId = null).copy(port = 22),
+                sampleHost(id = 11L, name = "server-2", keyId = 3L).copy(port = 22),
+                sampleHost(id = 12L, name = "server", keyId = 1L),
+            ).map(BackupHostProfile::fromEntity),
+        )
+        val keys = listOf(sampleKey(id = 100L, name = "a"), sampleKey(id = 101L, name = "work"))
+        val hosts = listOf(sampleHost(id = 200L, name = "server", keyId = null))
+
+        val first = AbysshBackupImportPlanner.planImport(payload, keys, hosts)
+        assertEquals(0, first.keyInsertCount)
+        val (savedKeys, savedHosts) = afterImport(first, keys, hosts)
+        val second = AbysshBackupImportPlanner.planImport(payload, savedKeys, savedHosts)
+
+        assertTrue(second.hostActions.isEmpty())
+        assertEquals(3, second.skippedHostCount)
+    }
+
+    @Test
+    fun importingAnyBackupTwiceAddsNothingTheSecondTime() {
+        val random = Random(151)
+        val keyNames = listOf("work", "work-2", "a")
+        val hostNames = listOf("server", "server-2", "server-3", "db")
+        repeat(5000) { round ->
+            val backupKeys = List(1 + random.nextInt(4)) { index ->
+                sampleKey(
+                    id = 1L + index,
+                    name = keyNames.random(random),
+                    privateKeyPem = listOf("A", "B").random(random),
+                )
+            }
+            val backupHosts = List(1 + random.nextInt(6)) { index ->
+                sampleHost(
+                    id = 10L + index,
+                    name = hostNames.random(random),
+                    keyId = (backupKeys.map { it.id } + null).random(random),
+                ).copy(port = listOf(22, 2222).random(random))
+            }
+            val keys = List(random.nextInt(4)) { index ->
+                sampleKey(
+                    id = 100L + index,
+                    name = keyNames.random(random),
+                    privateKeyPem = listOf("A", "B", "C").random(random),
+                )
+            }
+            val hosts = List(random.nextInt(4)) { index ->
+                sampleHost(
+                    id = 200L + index,
+                    name = hostNames.random(random),
+                    keyId = (keys.map { it.id } + null).random(random),
+                ).copy(port = listOf(22, 2222).random(random))
+            }
+            val payload =
+                BackupPayload(backupKeys.map(BackupSshKey::fromEntity), backupHosts.map(BackupHostProfile::fromEntity))
+
+            val first = AbysshBackupImportPlanner.planImport(payload, keys, hosts)
+            val (savedKeys, savedHosts) = afterImport(first, keys, hosts)
+            val second = AbysshBackupImportPlanner.planImport(payload, savedKeys, savedHosts)
+
+            assertEquals("round $round", 0, second.keyInsertCount)
+            assertEquals("round $round", emptyList<String>(), second.hostActions.map { it.host.name })
+        }
+    }
+
+    /** The keys and hosts saved after applying [plan] to [keys] and [hosts], with new ids after theirs. */
+    private fun afterImport(
+        plan: BackupImportPlan,
+        keys: List<SshKey>,
+        hosts: List<HostProfile>,
+    ): Pair<List<SshKey>, List<HostProfile>> {
+        var nextKeyId = (keys.maxOfOrNull { it.id } ?: 0L) + 1
+        val insertedIds = mutableMapOf<Int, Long>()
+        val addedKeys = plan.keyActions.mapIndexedNotNull { index, action ->
+            (action as? KeyImportAction.Insert)?.key?.copy(id = nextKeyId++)?.also { insertedIds[index] = it.id }
+        }
+        var nextHostId = (hosts.maxOfOrNull { it.id } ?: 0L) + 1
+        val addedHosts = plan.hostActions.map { action ->
+            action.host.copy(
+                id = nextHostId++,
+                keyId = action.keyActionIndex?.let(insertedIds::getValue) ?: action.host.keyId,
             )
         }
-        val hosts = plan.hostActions.mapIndexed { index, action ->
-            action.host.copy(id = 30L + index, keyId = action.keyActionIndex?.let { keys[it].id } ?: action.host.keyId)
-        }
-        return keys to hosts
+        return (keys + addedKeys) to (hosts + addedHosts)
     }
 
     @Test

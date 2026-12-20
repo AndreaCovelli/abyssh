@@ -146,6 +146,17 @@ class FileTransferQueue internal constructor(
         ensureWorker(row.tabId)
     }
 
+    /**
+     * Stops transfer [id] for good, because its tab now reaches another account than the one
+     * it was planned on; it can only be discarded.
+     */
+    fun stopForServerChange(id: Long) {
+        val row = rows.value.firstOrNull { it.id == id } ?: return
+        val error = UiText.Resource(R.string.files_transfer_server_changed)
+        updateRow(id) { it.copy(status = TransferStatus.Stopped, error = error, serverChanged = true) }
+        eventFlow.tryEmit(TransferEvent.Failed(row.name, error))
+    }
+
     /** Drops stopped transfer [id] and deletes its partial file. */
     fun discard(id: Long) {
         val row = rows.value.firstOrNull { it.id == id && it.status == TransferStatus.Stopped } ?: return
@@ -256,9 +267,7 @@ class FileTransferQueue internal constructor(
         } catch (_: TransferStoppedException) {
             updateRow(id) { it.copy(status = TransferStatus.Stopped) }
         } catch (_: ServerChangedException) {
-            val error = UiText.Resource(R.string.files_transfer_server_changed)
-            updateRow(id) { it.copy(status = TransferStatus.Stopped, error = error, serverChanged = true) }
-            eventFlow.tryEmit(TransferEvent.Failed(transfer.name, error))
+            stopForServerChange(id)
         } catch (e: Exception) {
             val error = e.toUiText(UiText.Raw(e.javaClass.simpleName))
             updateRow(id) { it.copy(status = TransferStatus.Stopped, error = error) }

@@ -120,8 +120,8 @@ class TerminalFileBrowser internal constructor(
     }
 
     /**
-     * The active tab's directory on the account it was listed from, where uploads started now
-     * go, or null without one.
+     * The active tab's directory on the account it was listed from, where uploads and new
+     * folders started now go, or null without one.
      */
     fun uploadDirectory(): UploadDirectory? {
         val tabId = activeTabId.value ?: return null
@@ -151,16 +151,14 @@ class TerminalFileBrowser internal constructor(
         withContext(Dispatchers.Main) { refresh() }
     }
 
-    /** Creates the folder [name] in the directory tab [tabId] shows, on the account it was listed from. */
-    suspend fun createFolder(tabId: String, name: String) {
-        val current = stateByTab.value[tabId] ?: return
-        val server = current.server ?: throw notConnected()
-        val path = current.currentPath.trimEnd('/') + "/" + name
-        withServer(tabId, server) { sftp ->
+    /** Creates the folder [name] in [directory], on the account it was listed from. */
+    suspend fun createFolder(directory: UploadDirectory, name: String) {
+        val path = directory.path.trimEnd('/') + "/" + name
+        withServer(directory.tabId, directory.server) { sftp ->
             if (sftp.stat(path) != null) throw nameTaken(name)
             sftp.makeDirectory(path)
         }
-        withContext(Dispatchers.Main) { refresh(tabId) }
+        withContext(Dispatchers.Main) { refresh(directory.tabId) }
     }
 
     /**

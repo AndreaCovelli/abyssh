@@ -49,12 +49,19 @@ object AbysshBackupImportPlanner {
                 null -> throw BackupFormatException("Host references a missing SSH key")
             }
         }
-        // Importing the same backup twice shouldn't list every host twice. A host with a key
-        // saved just now is new, and each saved host stands for one backup host at most.
-        val withSavedKeys = importableHosts.filterNot { host ->
-            host.keyId?.let { keyRefs[it] is KeyReference.Insert } == true
+        val existingKeysById = existingKeys.associateBy { it.id }
+        val backupKeysById = payload.keys.associateBy { it.id }
+
+        // Copies of one key connect alike, so a host saved with any of them may be the backup's.
+        fun sameKey(backupHost: BackupHostProfile, host: HostProfile): Boolean {
+            val backupKeyId = backupHost.keyId ?: return host.keyId == null
+            val key = host.keyId?.let(existingKeysById::get) ?: return false
+            return key.sameContentAs(backupKeysById.getValue(backupKeyId))
         }
-        val alreadySaved = withSavedKeys.zip(matchHosts(withSavedKeys, existingHosts) { localKeyId(it) }.asList())
+        // Importing the same backup twice shouldn't list every host twice, and each saved
+        // host stands for one backup host at most. Which copy each backup key reuses doesn't
+        // change which hosts are saved, so every host an import added is found again.
+        val alreadySaved = importableHosts.zip(matchHosts(importableHosts, existingHosts, sameKey = ::sameKey).asList())
             .filter { (_, existing) -> existing >= 0 }
             .mapTo(mutableSetOf()) { (host, _) -> host.id }
         val hostActions = importableHosts.filterNot { it.id in alreadySaved }.map { backupHost ->
@@ -104,11 +111,11 @@ object AbysshBackupImportPlanner {
     }
 
     /**
-     * The saved key each backup key is, by exported id. An earlier import may have saved the
-     * same key under several names, each with its own hosts, and each should keep them. Among
-     * the backup keys that hold one key and its saved copies, each backup key takes its own
-     * copy, chosen so that as many of their hosts as can be are already saved with the copy
-     * they get; then so that most of those hosts have the very names, and most keys too.
+     * The saved key each backup key is, by exported id, which the hosts it adds use. An
+     * earlier import may have saved the same key under several names, each with its own
+     * hosts. Among the backup keys that hold one key and its saved copies, each backup key
+     * takes its own copy, chosen so that as many of their hosts as can be are saved with the
+     * copy they get; then so that most of those hosts have the very names, and most keys too.
      */
     private fun matchSavedKeys(
         backupKeys: List<BackupSshKey>,
@@ -123,8 +130,9 @@ object AbysshBackupImportPlanner {
         fun weight(backupKey: BackupSshKey, key: SshKey): Long {
             val hosts = hostsByKey[backupKey.id].orEmpty()
             val keyHosts = existingHosts.filter { it.keyId == key.id }
-            val saved = matchHosts(hosts, keyHosts) { key.id }.count { it >= 0 }
-            val exact = matchHosts(hosts, keyHosts, exactNamesOnly = true) { key.id }.count { it >= 0 }
+            // Every one of these hosts uses a copy of the key, so only the rest of them can differ.
+            val saved = matchHosts(hosts, keyHosts) { _, _ -> true }.count { it >= 0 }
+            val exact = matchHosts(hosts, keyHosts, exactNamesOnly = true) { _, _ -> true }.count { it >= 0 }
             return saved * hostWeight + exact * nameWeight + if (key.name == backupKey.name) 1 else 0
         }
         val matches = mutableMapOf<Long, SshKey>()
@@ -134,8 +142,10 @@ object AbysshBackupImportPlanner {
             val weights = group.map { backupKey -> LongArray(copies.size) { weight(backupKey, copies[it]) } }
             val assignment = maxWeightAssignment(weights)
             group.forEachIndexed { index, backupKey ->
-                // More backup keys than saved copies: the rest share one rather than save it again.
-                matches[backupKey.id] = copies[assignment[index].takeIf { it >= 0 } ?: 0]
+                // More backup keys than saved copies: the rest share their best one rather than
+                // save the key again.
+                val copy = assignment[index].takeIf { it >= 0 } ?: weights[index].indices.maxBy { weights[index][it] }
+                matches[backupKey.id] = copies[copy]
             }
         }
         return matches
@@ -144,17 +154,19 @@ object AbysshBackupImportPlanner {
     /**
      * The saved host each of [backupHosts] is, by index into [existingHosts], or -1: each
      * saved host stands for one backup host at most, one with exactly its name first. A
-     * backup host's key is the saved key at [localKeyId].
+     * saved host can be a backup host only if [sameKey] says it uses the backup host's key.
      */
     private fun matchHosts(
         backupHosts: List<BackupHostProfile>,
         existingHosts: List<HostProfile>,
         exactNamesOnly: Boolean = false,
-        localKeyId: (BackupHostProfile) -> Long?,
+        sameKey: (BackupHostProfile, HostProfile) -> Boolean,
     ): IntArray {
         val edges = backupHosts.map { backupHost ->
-            val keyId = localKeyId(backupHost)
-            existingHosts.indices.filter { existingHosts[it].sameAs(backupHost, keyId) }
+            existingHosts.indices.filter {
+                existingHosts[it].sameAs(backupHost) &&
+                    sameKey(backupHost, existingHosts[it])
+            }
         }
         val exactEdges = edges.mapIndexed { index, candidates ->
             candidates.filter { existingHosts[it].name == backupHosts[index].name.trim() }
@@ -177,14 +189,13 @@ object AbysshBackupImportPlanner {
         createdAtEpochMs == backupKey.createdAtEpochMs
 
     /**
-     * Whether this host connects the way [backupHost] does, with its key at [localKeyId].
-     * Where the list shows a host and when it last connected don't make it another host,
-     * nor does the `-2` an earlier import of [backupHost] added to its name.
+     * Whether this host connects the way [backupHost] does, but for the key, which the caller
+     * compares. Where the list shows a host and when it last connected don't make it another
+     * host, nor does the `-2` an earlier import of [backupHost] added to its name.
      */
-    private fun HostProfile.sameAs(backupHost: BackupHostProfile, localKeyId: Long?): Boolean =
-        isNameOrCopyOf(name, backupHost.name) &&
-            withoutOrganization() ==
-            backupHost.toEntity(idOverride = id, keyIdOverride = localKeyId).copy(name = name).withoutOrganization()
+    private fun HostProfile.sameAs(backupHost: BackupHostProfile): Boolean = isNameOrCopyOf(name, backupHost.name) &&
+        withoutKeyOrOrganization() ==
+        backupHost.toEntity(idOverride = id, keyIdOverride = null).copy(name = name).withoutKeyOrOrganization()
 
     /** Whether [name] is [base] or a name [uniqueName] made from it, such as `base-2`. */
     private fun isNameOrCopyOf(name: String, base: String): Boolean {
@@ -195,8 +206,8 @@ object AbysshBackupImportPlanner {
         return suffix.toIntOrNull()?.let { it >= 2 && it.toString() == suffix } == true
     }
 
-    private fun HostProfile.withoutOrganization(): HostProfile =
-        copy(groupName = "", favorite = false, lastConnectedAtEpochMs = 0L)
+    private fun HostProfile.withoutKeyOrOrganization(): HostProfile =
+        copy(keyId = null, groupName = "", favorite = false, lastConnectedAtEpochMs = 0L)
 }
 
 data class BackupImportPlan(

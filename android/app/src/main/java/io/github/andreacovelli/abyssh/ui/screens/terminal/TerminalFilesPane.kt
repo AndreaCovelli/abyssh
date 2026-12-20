@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -74,7 +75,8 @@ private sealed interface FilePaneDialog {
     /** Renames [entry], listed from account [server]. */
     data class Rename(val entry: FileBrowserEntry, val server: String) : FilePaneDialog
 
-    data object NewFolder : FilePaneDialog
+    /** Creates a folder in [directory], fixed when the dialog opened. */
+    data class NewFolder(val directory: UploadDirectory) : FilePaneDialog
 
     /** The picked files, some of which replace a file on the server. */
     data class Replace(val plan: List<PlannedUpload>) : FilePaneDialog
@@ -169,29 +171,11 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
         }
     }
 
-    val uploadLauncher = rememberPickerLauncher(ActivityResultContracts.GetMultipleContents()) { uris ->
-        if (uris.isEmpty()) return@rememberPickerLauncher
-        // Fixed now, so moving to another folder while the files are checked moves none of them.
-        val directory = vm.files.uploadDirectory()
-        scope.launch(Dispatchers.IO) {
-            val plan = suspendRunCatching { planUploads(context, vm.files, directory, uris) }
-            withContext(Dispatchers.Main) {
-                plan.fold(
-                    onSuccess = { uploads ->
-                        if (uploads.any { it.target.existingMode != null }) {
-                            dialog = FilePaneDialog.Replace(uploads)
-                        } else {
-                            startUpload(uploads)
-                        }
-                    },
-                    onFailure = { error ->
-                        context.toast(
-                            error.toUiText(UiText.Raw(error.javaClass.simpleName)).resolve(resources),
-                            Toast.LENGTH_LONG,
-                        )
-                    },
-                )
-            }
+    val pickUploads = rememberUploadPicker(vm.files) { uploads ->
+        if (uploads.any { it.target.existingMode != null }) {
+            dialog = FilePaneDialog.Replace(uploads)
+        } else {
+            startUpload(uploads)
         }
     }
     // The destination comes first: a file of any size then streams straight to it.
@@ -218,8 +202,8 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
             onSelectSort = vm.files::selectSort,
             onOpenPath = vm.files::openPath,
             onBackToTerminal = { vm.files.selectPane(ConnectionTab.Terminal) },
-            onImportFile = { uploadLauncher.launch("*/*") },
-            onNewFolder = { dialog = FilePaneDialog.NewFolder },
+            onImportFile = pickUploads,
+            onNewFolder = { vm.files.uploadDirectory()?.let { dialog = FilePaneDialog.NewFolder(it) } },
         ),
         entryActions = FileEntryActions(
             onCopyPath = { entry -> copyToClipboard(context, "path", entry.path, R.string.terminal_copied_path) },
@@ -252,13 +236,49 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
             val deleted = { context.toast(resources.getString(R.string.files_deleted, entry.name)) }
             change(R.string.files_delete_failed, deleted) { tabId -> vm.files.delete(tabId, entry, server) }
         },
-        onCreateFolder = { name ->
-            change(R.string.files_create_folder_failed) { tabId -> vm.files.createFolder(tabId, name) }
+        onCreateFolder = { directory, name ->
+            change(R.string.files_create_folder_failed) { vm.files.createFolder(directory, name) }
         },
         onRename = { entry, name, server ->
             change(R.string.files_rename_failed) { tabId -> vm.files.rename(tabId, entry, name, server) }
         },
     )
+}
+
+/**
+ * Opens the system picker for files to upload into the active tab's directory, fixed before
+ * the picker opens so the listing changing meanwhile moves none of them, and hands their
+ * plan to [onPlanned].
+ */
+@Composable
+private fun rememberUploadPicker(files: TerminalFileBrowser, onPlanned: (List<PlannedUpload>) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    var pendingUpload by rememberSaveable(stateSaver = UploadDirectorySaver) { mutableStateOf<UploadDirectory?>(null) }
+    val launcher = rememberPickerLauncher(ActivityResultContracts.GetMultipleContents()) { uris ->
+        val directory = pendingUpload
+        pendingUpload = null
+        if (uris.isEmpty()) return@rememberPickerLauncher
+        scope.launch(Dispatchers.IO) {
+            val plan = suspendRunCatching { planUploads(context, files, directory, uris) }
+            withContext(Dispatchers.Main) {
+                plan.fold(
+                    onSuccess = onPlanned,
+                    onFailure = { error ->
+                        context.toast(
+                            error.toUiText(UiText.Raw(error.javaClass.simpleName)).resolve(resources),
+                            Toast.LENGTH_LONG,
+                        )
+                    },
+                )
+            }
+        }
+    }
+    return {
+        pendingUpload = files.uploadDirectory()
+        launcher.launch("*/*")
+    }
 }
 
 @Composable
@@ -268,7 +288,7 @@ private fun FilePaneDialogs(
     onReplace: (List<PlannedUpload>) -> Unit,
     onReplaceOnResume: (FileTransfer, mode: Int) -> Unit,
     onDelete: (FileBrowserEntry, server: String) -> Unit,
-    onCreateFolder: (name: String) -> Unit,
+    onCreateFolder: (UploadDirectory, name: String) -> Unit,
     onRename: (FileBrowserEntry, name: String, server: String) -> Unit,
 ) {
     when (dialog) {
@@ -308,7 +328,7 @@ private fun FilePaneDialogs(
             initial = "",
             onConfirm = { name ->
                 onDismiss()
-                onCreateFolder(name)
+                onCreateFolder(dialog.directory, name)
             },
             onDismiss = onDismiss,
         )
@@ -521,14 +541,16 @@ private fun viewCachedFile(context: Context, localUri: String): Intent {
 /**
  * Resumes [transfer], unless a file appeared at a new upload's target, on its own account,
  * while it was stopped: then returns that file's mode, for the user to approve replacing.
+ * If its tab reaches another account by then, it stops for good instead.
  */
 private suspend fun TerminalFileBrowser.resumeOrFindReplaced(transfer: FileTransfer): Int? {
     val mode = if (transfer.kind == TransferKind.Upload && transfer.existingMode == null) {
         try {
             targetMode(transfer.tabId, transfer.remotePath, transfer.server)
         } catch (_: ServerChangedException) {
-            // The queue stops it for good, and says why, on its row.
-            null
+            // Even if the tab reaches its account again before it would run.
+            queue.stopForServerChange(transfer.id)
+            return null
         }
     } else {
         null
@@ -536,6 +558,14 @@ private suspend fun TerminalFileBrowser.resumeOrFindReplaced(transfer: FileTrans
     if (mode == null) queue.resume(transfer.id)
     return mode
 }
+
+// Kept across the system picker, which may take this activity out of memory.
+private val UploadDirectorySaver = listSaver<UploadDirectory?, String>(
+    save = { listOfNotNull(it?.tabId, it?.path, it?.server) },
+    restore = { saved ->
+        saved.takeIf { it.size == 3 }?.let { (tabId, path, server) -> UploadDirectory(tabId, path, server) }
+    },
+)
 
 /** A picked file and where it goes. */
 private data class PlannedUpload(val uri: Uri, val target: UploadTarget, val size: Long)

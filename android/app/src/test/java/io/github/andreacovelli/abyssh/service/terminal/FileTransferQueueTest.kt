@@ -439,6 +439,22 @@ class FileTransferQueueTest {
     }
 
     @Test
+    fun `a transfer stopped for a server change stays stopped once the server is back`() = test { h ->
+        h.upload()
+        h.stopAtChunk(1)
+        runCurrent()
+
+        h.queue.stopForServerChange(h.row.id)
+        remote.onChunk = {}
+        h.queue.resume(h.row.id)
+        runCurrent()
+
+        assertEquals(TransferStatus.Stopped, h.row.status)
+        assertTrue(h.row.serverChanged)
+        assertTrue(remote.continuedWrites.isEmpty())
+    }
+
+    @Test
     fun `an approval to replace a file doesn't follow the tab to another server`() = test { h ->
         h.upload(existingMode = 0x81A4)
         remote.files[TARGET] = byteArrayOf(1)
