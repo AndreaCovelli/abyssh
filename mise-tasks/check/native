@@ -5,9 +5,35 @@
 # every Kotlin `external fun` has a matching Java_* export. A missing export compiles
 # cleanly and fails only at runtime with UnsatisfiedLinkError.
 #
-# Honor local overrides. CI images export their own default, so always select
-# the pinned NDK there and install it if necessary.
+# `--declared DIR` prints the exports the Kotlin files under DIR need, and exits.
 set -euo pipefail
+
+# Expected names from top-level classes: Java_<package>_<Class>_<method>, with "_"
+# escaped as "_1" (JNI name mangling). Nested classes and overloads aren't handled, so
+# reject them rather than guess.
+declared_names() {
+  find "$1" -name '*.kt' -type f -exec awk '
+    function mangle(s) { gsub(/_/, "_1", s); gsub(/\./, "_", s); return s }
+    FNR == 1 { pkg = cls = "" }
+    /^package / { pkg = $2 }
+    /^(public |internal |private )?(class|object) / {
+      for (i = 1; i <= NF; i++) if ($i == "class" || $i == "object") { cls = $(i + 1); break }
+      sub(/[^A-Za-z0-9_].*/, "", cls)
+    }
+    /^[[:space:]]*((public|internal|private|protected) )?external fun / {
+      match($0, /^[[:space:]]*/)
+      if (RLENGTH != 4 || !pkg || !cls) { printf "error: %s: external fun outside a top-level class\n", FILENAME > "/dev/stderr"; exit 1 }
+      name = $0; sub(/.*external fun /, "", name); sub(/\(.*/, "", name)
+      if (seen[pkg,cls,name]++) { printf "error: %s: overloaded external fun %s\n", FILENAME, name > "/dev/stderr"; exit 1 }
+      print "Java_" mangle(pkg) "_" mangle(cls) "_" mangle(name)
+    }
+' {} + | sort -u
+}
+
+if [ "${1:-}" = --declared ]; then
+  declared_names "${2:?usage: native --declared DIR}"
+  exit
+fi
 
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 
@@ -18,6 +44,8 @@ target=aarch64-linux-android.31
 lib=android/app/src/main/jniLibs/arm64-v8a/libabyssh_jni.so
 bridges=android/app/src/main/java
 
+# Honor local overrides. CI images export their own default, so always select
+# the pinned NDK there and install it if necessary.
 if [ -n "${CI:-}" ] || [ -z "${ANDROID_NDK_HOME:-}" ]; then
   sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
   if [ -z "$sdk" ]; then
@@ -65,25 +93,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 "$nm_tool" -D --defined-only "$lib" | awk '$3 ~ /^Java_/ { print $3 }' | sort -u >"$tmp/exported"
 
-# Expected names from top-level classes: Java_<package>_<Class>_<method>, with "_"
-# escaped as "_1" (JNI name mangling). Nested classes and overloads aren't handled, so
-# reject them rather than guess.
-find "$bridges" -name '*.kt' -type f -exec awk '
-    function mangle(s) { gsub(/_/, "_1", s); gsub(/\./, "_", s); return s }
-    FNR == 1 { pkg = cls = "" }
-    /^package / { pkg = $2 }
-    /^(public |internal |private )?(class|object) / {
-      for (i = 1; i <= NF; i++) if ($i == "class" || $i == "object") { cls = $(i + 1); break }
-      sub(/[^A-Za-z0-9_].*/, "", cls)
-    }
-    /^[[:space:]]*((public|internal|private|protected) )?external fun / {
-      match($0, /^[[:space:]]*/)
-      if (RLENGTH != 4 || !pkg || !cls) { printf "error: %s: external fun outside a top-level class\n", FILENAME > "/dev/stderr"; exit 1 }
-      name = $0; sub(/.*external fun /, "", name); sub(/\(.*/, "", name)
-      if (seen[pkg,cls,name]++) { printf "error: %s: overloaded external fun %s\n", FILENAME, name > "/dev/stderr"; exit 1 }
-      print "Java_" mangle(pkg) "_" mangle(cls) "_" mangle(name)
-    }
-' {} + | sort -u >"$tmp/declared"
+declared_names "$bridges" >"$tmp/declared"
 if [ ! -s "$tmp/declared" ]; then
   echo "error: no Kotlin external functions found" >&2
   exit 1

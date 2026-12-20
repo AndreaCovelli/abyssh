@@ -118,6 +118,7 @@ fun TerminalSearchBar(
             text = when {
                 state.query.isEmpty() -> ""
                 state.matches.isEmpty() -> stringResource(R.string.search_no_matches)
+                state.capped -> stringResource(R.string.search_counter_capped, state.matchNumber, state.matches.size)
                 else -> stringResource(R.string.search_counter, state.matchNumber, state.matches.size)
             },
             style = typography.labelSmall,

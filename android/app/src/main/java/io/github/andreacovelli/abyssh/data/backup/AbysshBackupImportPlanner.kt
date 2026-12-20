@@ -18,9 +18,10 @@ object AbysshBackupImportPlanner {
         val usedKeyNames = existingKeys.map { it.name }.toMutableSet()
         val keyActions = mutableListOf<KeyImportAction>()
         val keyRefs = mutableMapOf<Long, KeyReference>()
+        val savedKeys = matchSavedKeys(payload.keys, existingKeys, importableHosts, existingHosts)
 
         payload.keys.forEach { backupKey ->
-            val exactExisting = existingKeys.firstOrNull { it.sameContentAs(backupKey) }
+            val exactExisting = savedKeys[backupKey.id]
             if (exactExisting != null) {
                 keyActions += KeyImportAction.Reuse(
                     exportedId = backupKey.id,
@@ -41,21 +42,30 @@ object AbysshBackupImportPlanner {
         }
 
         val usedHostNames = existingHosts.map { it.name }.toMutableSet()
-        var skippedHosts = 0
-        val hostActions = importableHosts.mapNotNull { backupHost ->
-            val localKeyId = backupHost.keyId?.let { exportedKeyId ->
-                when (val ref = keyRefs[exportedKeyId]) {
-                    is KeyReference.Existing -> ref.localId
-                    is KeyReference.Insert -> null
-                    null -> throw BackupFormatException("Host references a missing SSH key")
-                }
+        fun localKeyId(backupHost: BackupHostProfile): Long? = backupHost.keyId?.let { exportedKeyId ->
+            when (val ref = keyRefs[exportedKeyId]) {
+                is KeyReference.Existing -> ref.localId
+                is KeyReference.Insert -> null
+                null -> throw BackupFormatException("Host references a missing SSH key")
             }
-            val newKey = backupHost.keyId?.let { keyRefs[it] is KeyReference.Insert } == true
-            if (!newKey && existingHosts.any { it.sameAs(backupHost, localKeyId) }) {
-                // Importing the same backup twice shouldn't list every host twice.
-                skippedHosts += 1
-                return@mapNotNull null
-            }
+        }
+        val existingKeysById = existingKeys.associateBy { it.id }
+        val backupKeysById = payload.keys.associateBy { it.id }
+
+        // Copies of one key connect alike, so a host saved with any of them may be the backup's.
+        fun sameKey(backupHost: BackupHostProfile, host: HostProfile): Boolean {
+            val backupKeyId = backupHost.keyId ?: return host.keyId == null
+            val key = host.keyId?.let(existingKeysById::get) ?: return false
+            return key.sameContentAs(backupKeysById.getValue(backupKeyId))
+        }
+        // Importing the same backup twice shouldn't list every host twice, and each saved
+        // host stands for one backup host at most. Which copy each backup key reuses doesn't
+        // change which hosts are saved, so every host an import added is found again.
+        val alreadySaved = importableHosts.zip(matchHosts(importableHosts, existingHosts, sameKey = ::sameKey).asList())
+            .filter { (_, existing) -> existing >= 0 }
+            .mapTo(mutableSetOf()) { (host, _) -> host.id }
+        val hostActions = importableHosts.filterNot { it.id in alreadySaved }.map { backupHost ->
+            val localKeyId = localKeyId(backupHost)
             val importName = uniqueName(backupHost.name, usedHostNames)
             val importHost = backupHost.toEntity(
                 idOverride = 0L,
@@ -72,7 +82,7 @@ object AbysshBackupImportPlanner {
         return BackupImportPlan(
             keyActions = keyActions,
             hostActions = hostActions,
-            skippedHostCount = skippedHosts,
+            skippedHostCount = alreadySaved.size,
         )
     }
 
@@ -84,7 +94,7 @@ object AbysshBackupImportPlanner {
             if (!keyIds.add(key.id)) throw BackupFormatException("Duplicate SSH key id")
             if (key.name.isBlank()) throw BackupFormatException("SSH key name is required")
             if (key.privateKeyPem.isBlank()) throw BackupFormatException("SSH private key is required")
-            if (key.publicKeyOpenSsh.isBlank()) throw BackupFormatException("SSH public key is required")
+            // An imported key whose public half couldn't be derived is saved without one.
         }
 
         val hostIds = mutableSetOf<Long>()
@@ -100,21 +110,104 @@ object AbysshBackupImportPlanner {
         }
     }
 
-    private fun SshKey.sameContentAs(backupKey: BackupSshKey): Boolean = name == backupKey.name &&
-        algorithm == backupKey.algorithm &&
+    /**
+     * The saved key each backup key is, by exported id, which the hosts it adds use. An
+     * earlier import may have saved the same key under several names, each with its own
+     * hosts. Among the backup keys that hold one key and its saved copies, each backup key
+     * takes its own copy, chosen so that as many of their hosts as can be are saved with the
+     * copy they get; then so that most of those hosts have the very names, and most keys too.
+     */
+    private fun matchSavedKeys(
+        backupKeys: List<BackupSshKey>,
+        existingKeys: List<SshKey>,
+        backupHosts: List<BackupHostProfile>,
+        existingHosts: List<HostProfile>,
+    ): Map<Long, SshKey> {
+        val hostsByKey = backupHosts.groupBy { it.keyId }
+        // Each part outweighs every smaller one summed over all the pairs.
+        val nameWeight = backupKeys.size + 1L
+        val hostWeight = (backupHosts.size + 1L) * nameWeight
+        fun weight(backupKey: BackupSshKey, key: SshKey): Long {
+            val hosts = hostsByKey[backupKey.id].orEmpty()
+            val keyHosts = existingHosts.filter { it.keyId == key.id }
+            // Every one of these hosts uses a copy of the key, so only the rest of them can differ.
+            val saved = matchHosts(hosts, keyHosts) { _, _ -> true }.count { it >= 0 }
+            val exact = matchHosts(hosts, keyHosts, exactNamesOnly = true) { _, _ -> true }.count { it >= 0 }
+            return saved * hostWeight + exact * nameWeight + if (key.name == backupKey.name) 1 else 0
+        }
+        val matches = mutableMapOf<Long, SshKey>()
+        backupKeys.groupBy { it.content() }.values.forEach { group ->
+            val copies = existingKeys.filter { it.sameContentAs(group.first()) }
+            if (copies.isEmpty()) return@forEach
+            val weights = group.map { backupKey -> LongArray(copies.size) { weight(backupKey, copies[it]) } }
+            val assignment = maxWeightAssignment(weights)
+            group.forEachIndexed { index, backupKey ->
+                // More backup keys than saved copies: the rest share their best one rather than
+                // save the key again.
+                val copy = assignment[index].takeIf { it >= 0 } ?: weights[index].indices.maxBy { weights[index][it] }
+                matches[backupKey.id] = copies[copy]
+            }
+        }
+        return matches
+    }
+
+    /**
+     * The saved host each of [backupHosts] is, by index into [existingHosts], or -1: each
+     * saved host stands for one backup host at most, one with exactly its name first. A
+     * saved host can be a backup host only if [sameKey] says it uses the backup host's key.
+     */
+    private fun matchHosts(
+        backupHosts: List<BackupHostProfile>,
+        existingHosts: List<HostProfile>,
+        exactNamesOnly: Boolean = false,
+        sameKey: (BackupHostProfile, HostProfile) -> Boolean,
+    ): IntArray {
+        val edges = backupHosts.map { backupHost ->
+            existingHosts.indices.filter {
+                existingHosts[it].sameAs(backupHost) &&
+                    sameKey(backupHost, existingHosts[it])
+            }
+        }
+        val exactEdges = edges.mapIndexed { index, candidates ->
+            candidates.filter { existingHosts[it].name == backupHosts[index].name.trim() }
+        }
+        val match = IntArray(backupHosts.size) { -1 }
+        growMatching(match, existingHosts.size, exactEdges)
+        if (!exactNamesOnly) growMatching(match, existingHosts.size, edges)
+        return match
+    }
+
+    private fun BackupSshKey.content() = listOf(algorithm, privateKeyPem, publicKeyOpenSsh, createdAtEpochMs)
+
+    /**
+     * Whether this is the key [backupKey] holds, whatever it's called now: an earlier
+     * import may have renamed it to avoid a clash, and the user may have renamed it since.
+     */
+    private fun SshKey.sameContentAs(backupKey: BackupSshKey): Boolean = algorithm == backupKey.algorithm &&
         privateKeyPem == backupKey.privateKeyPem &&
         publicKeyOpenSsh == backupKey.publicKeyOpenSsh &&
         createdAtEpochMs == backupKey.createdAtEpochMs
 
     /**
-     * Whether this host connects the way [backupHost] does, with its key at [localKeyId].
-     * Where the list shows a host and when it last connected don't make it another host.
+     * Whether this host connects the way [backupHost] does, but for the key, which the caller
+     * compares. Where the list shows a host and when it last connected don't make it another
+     * host, nor does the `-2` an earlier import of [backupHost] added to its name.
      */
-    private fun HostProfile.sameAs(backupHost: BackupHostProfile, localKeyId: Long?): Boolean =
-        withoutOrganization() == backupHost.toEntity(idOverride = id, keyIdOverride = localKeyId).withoutOrganization()
+    private fun HostProfile.sameAs(backupHost: BackupHostProfile): Boolean = isNameOrCopyOf(name, backupHost.name) &&
+        withoutKeyOrOrganization() ==
+        backupHost.toEntity(idOverride = id, keyIdOverride = null).copy(name = name).withoutKeyOrOrganization()
 
-    private fun HostProfile.withoutOrganization(): HostProfile =
-        copy(groupName = "", favorite = false, lastConnectedAtEpochMs = 0L)
+    /** Whether [name] is [base] or a name [uniqueName] made from it, such as `base-2`. */
+    private fun isNameOrCopyOf(name: String, base: String): Boolean {
+        val trimmed = base.trim()
+        if (name == trimmed) return true
+        if (!name.startsWith("$trimmed-")) return false
+        val suffix = name.substring(trimmed.length + 1)
+        return suffix.toIntOrNull()?.let { it >= 2 && it.toString() == suffix } == true
+    }
+
+    private fun HostProfile.withoutKeyOrOrganization(): HostProfile =
+        copy(keyId = null, groupName = "", favorite = false, lastConnectedAtEpochMs = 0L)
 }
 
 data class BackupImportPlan(

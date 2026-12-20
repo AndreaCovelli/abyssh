@@ -20,7 +20,6 @@ class SessionResizeTest {
         val emulator =
             TerminalEmulator(
                 bridge = GhosttyBridge(),
-                nativeVersion = null,
                 scope = scope,
                 dispatcher = dispatcher,
                 state = MutableStateFlow(SessionState()),

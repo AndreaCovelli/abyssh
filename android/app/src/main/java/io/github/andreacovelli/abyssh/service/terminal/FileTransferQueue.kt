@@ -50,10 +50,26 @@ class FileTransferQueue internal constructor(
     private val stopRequests = ConcurrentHashMap.newKeySet<Long>()
     private val nextId = AtomicLong()
 
+    private val opens = MutableStateFlow<List<ReadyToOpen>>(emptyList())
+
     val transfers: StateFlow<List<FileTransfer>> = rows.asStateFlow()
     val events: SharedFlow<TransferEvent> = eventFlow.asSharedFlow()
 
-    /** Uploads [localUri] to [remotePath]. [existingMode] is the mode of a file it may replace. */
+    /**
+     * Files downloaded for another app, oldest first. Each waits here until [consumeOpen],
+     * so one that finishes while the terminal screen is away opens when it returns.
+     */
+    val readyToOpen: StateFlow<List<ReadyToOpen>> = opens.asStateFlow()
+
+    /** Takes [open] off [readyToOpen] once it has been handed to another app. */
+    fun consumeOpen(open: ReadyToOpen) {
+        opens.update { it - open }
+    }
+
+    /**
+     * Uploads [localUri] to [remotePath] on [server], the account that [existingMode], the
+     * mode of a file it may replace, was read from.
+     */
     fun enqueueUpload(
         tabId: String,
         remotePath: String,
@@ -61,6 +77,7 @@ class FileTransferQueue internal constructor(
         localUri: String,
         size: Long,
         existingMode: Int?,
+        server: String,
     ) {
         enqueue(
             FileTransfer(
@@ -73,12 +90,23 @@ class FileTransferQueue internal constructor(
                 totalBytes = size,
                 tempPath = uploadTempPath(remotePath),
                 existingMode = existingMode,
+                server = server,
             ),
         )
     }
 
-    /** Downloads [remotePath] to [localUri], for saving or, as [TransferKind.Open], for another app. */
-    fun enqueueDownload(tabId: String, kind: TransferKind, remotePath: String, name: String, localUri: String) {
+    /**
+     * Downloads [remotePath] on [server], the account it was listed from, to [localUri], for
+     * saving or, as [TransferKind.Open], for another app.
+     */
+    fun enqueueDownload(
+        tabId: String,
+        kind: TransferKind,
+        remotePath: String,
+        name: String,
+        localUri: String,
+        server: String,
+    ) {
         enqueue(
             FileTransfer(
                 id = nextId.incrementAndGet(),
@@ -87,6 +115,7 @@ class FileTransferQueue internal constructor(
                 name = name,
                 remotePath = remotePath,
                 localUri = localUri,
+                server = server,
             ),
         )
     }
@@ -103,14 +132,29 @@ class FileTransferQueue internal constructor(
         updateRow(id) { if (it.status == TransferStatus.Queued) it.copy(status = TransferStatus.Stopped) else it }
     }
 
-    /** Queues stopped transfer [id] again. [existingMode] approves replacing a file that has since appeared. */
+    /**
+     * Queues stopped transfer [id] again, unless its tab now reaches another account.
+     * [existingMode] approves replacing a file that has since appeared.
+     */
     fun resume(id: Long, existingMode: Int? = null) {
-        val row = rows.value.firstOrNull { it.id == id && it.status == TransferStatus.Stopped } ?: return
+        val row = rows.value.firstOrNull { it.id == id && it.status == TransferStatus.Stopped && !it.serverChanged }
+            ?: return
         stopRequests -= id
         updateRow(id) {
             it.copy(status = TransferStatus.Queued, error = null, existingMode = existingMode ?: it.existingMode)
         }
         ensureWorker(row.tabId)
+    }
+
+    /**
+     * Stops transfer [id] for good, because its tab now reaches another account than the one
+     * it was planned on; it can only be discarded.
+     */
+    fun stopForServerChange(id: Long) {
+        val row = rows.value.firstOrNull { it.id == id } ?: return
+        val error = UiText.Resource(R.string.files_transfer_server_changed)
+        updateRow(id) { it.copy(status = TransferStatus.Stopped, error = error, serverChanged = true) }
+        eventFlow.tryEmit(TransferEvent.Failed(row.name, error))
     }
 
     /** Drops stopped transfer [id] and deletes its partial file. */
@@ -158,11 +202,12 @@ class FileTransferQueue internal constructor(
         }
     }
 
-    // Best effort: what stays behind is visible in the listing and on the phone.
+    // Best effort: what stays behind is visible in the listing and on the phone. An upload's
+    // temporary file is deleted only from the account it was written to.
     private suspend fun cleanUp(row: FileTransfer, remote: RemoteTransferFiles?) {
         if (!row.started) return
         if (row.kind == TransferKind.Upload) {
-            suspendRunCatching { remote?.delete(checkNotNull(row.tempPath), isDirectory = false) }
+            suspendRunCatching { remote?.boundTo(row.server)?.delete(checkNotNull(row.tempPath), isDirectory = false) }
         } else {
             suspendRunCatching { local.delete(row.localUri) }
         }
@@ -205,7 +250,10 @@ class FileTransferQueue internal constructor(
     private suspend fun run(transfer: FileTransfer) {
         val id = transfer.id
         try {
-            val remote = remoteFor(transfer.tabId)
+            // Bound to its account, so a tab whose server was edited and that reconnected to
+            // the new one, where an approval to replace a file or a partial file's name means
+            // nothing, fails at its next call instead.
+            val remote = remoteFor(transfer.tabId)?.boundTo(transfer.server)
                 ?: throw UiTextException(UiText.Resource(R.string.error_session_not_connected), "Session closed")
             remote.transferLock.withLock {
                 // It may have been stopped while it waited for another tab on this connection.
@@ -218,6 +266,8 @@ class FileTransferQueue internal constructor(
             throw e
         } catch (_: TransferStoppedException) {
             updateRow(id) { it.copy(status = TransferStatus.Stopped) }
+        } catch (_: ServerChangedException) {
+            stopForServerChange(id)
         } catch (e: Exception) {
             val error = e.toUiText(UiText.Raw(e.javaClass.simpleName))
             updateRow(id) { it.copy(status = TransferStatus.Stopped, error = error) }
@@ -256,7 +306,7 @@ class FileTransferQueue internal constructor(
 
             TransferKind.Download -> eventFlow.tryEmit(TransferEvent.Downloaded(transfer.name))
 
-            TransferKind.Open -> eventFlow.tryEmit(TransferEvent.ReadyToOpen(transfer.name, transfer.localUri))
+            TransferKind.Open -> opens.update { it + ReadyToOpen(transfer.name, transfer.localUri) }
         }
     }
 

@@ -35,6 +35,9 @@ class TerminalSearchController internal constructor(
     private var searchJob: Job? = null
     private var refreshJob: Job? = null
 
+    // The OSC 8 lookup for the last tap, which a later tap, a dismissal, or a reset outdates.
+    private var linkJob: Job? = null
+
     private val _focusRequests = MutableStateFlow(0)
 
     /** Counts the times [open] found the bar already open; the bar focuses its field on each. */
@@ -97,7 +100,13 @@ class TerminalSearchController internal constructor(
         searchJob = scope.launch {
             delay(SEARCH_TYPING_DELAY_MS)
             val found = parseSearchMatches(activeEngine?.search(query) ?: IntArray(0))
-            _state.update { it?.copy(matches = found, current = if (found.isEmpty()) -1 else 0) }
+            _state.update {
+                it?.copy(
+                    matches = found.matches,
+                    current = if (found.matches.isEmpty()) -1 else 0,
+                    capped = found.capped,
+                )
+            }
             scrollToCurrentMatch()
         }
     }
@@ -131,12 +140,15 @@ class TerminalSearchController internal constructor(
      * otherwise the cell may still carry an OSC 8 hyperlink. [noLink] runs when it has none.
      */
     fun onLinkTap(col: Int, row: Int, textUrl: String?, noLink: () -> Unit) {
+        linkJob?.cancel()
+        linkJob = null
         if (textUrl != null) {
             _tappedLink.value = textUrl
             return
         }
-        scope.launch {
-            val hyperlink = activeEngine?.hyperlinkAt(col, row)
+        val engine = activeEngine
+        linkJob = scope.launch {
+            val hyperlink = engine?.hyperlinkAt(col, row)
             _tappedLink.value = hyperlink
             if (hyperlink == null) noLink()
         }
@@ -152,6 +164,8 @@ class TerminalSearchController internal constructor(
     ): String? = activeEngine?.selectionText(screenStart, screenEnd, visibleStart, visibleEnd, rectangle)
 
     fun dismissLink() {
+        linkJob?.cancel()
+        linkJob = null
         _tappedLink.value = null
     }
 

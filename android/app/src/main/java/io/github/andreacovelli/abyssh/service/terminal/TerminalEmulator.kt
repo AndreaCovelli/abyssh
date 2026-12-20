@@ -35,9 +35,6 @@ internal data class TerminalGeometry(
 /** The colors the terminal uses until the remote program sets its own. */
 internal class TerminalColors(val fg: IntArray?, val bg: IntArray?, val cursor: IntArray?, val palette: ByteArray?)
 
-internal fun GhosttyBridge.versionOrNull(): String? =
-    if (isLoaded()) runCatching { nativeVersion() }.getOrNull() else null
-
 /**
  * One session's Ghostty terminal: its native handle, size, and colors, and the snapshots
  * it publishes to [state] at most once a frame. Every call must run on the session
@@ -47,7 +44,6 @@ internal fun GhosttyBridge.versionOrNull(): String? =
  */
 internal class TerminalEmulator(
     val bridge: GhosttyBridge,
-    private val nativeVersion: String?,
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
     private val state: MutableStateFlow<SessionState>,
@@ -316,7 +312,6 @@ internal class TerminalEmulator(
                         title = title,
                         pwd = pwd,
                         bellCount = bellCount,
-                        nativeVersion = nativeVersion,
                         handle = handle,
                     )
                 }

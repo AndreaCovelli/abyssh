@@ -56,6 +56,15 @@ class NativeSshService(
     internal val serverKey: ByteArray?
         get() = if (handle == 0L) null else bridge.nativeGetHostKey(handle)
 
+    /** The account this connection reached, as its user and the server's host key, or null when not connected. */
+    @OptIn(ExperimentalStdlibApi::class)
+    internal val account: String?
+        get() {
+            val key = serverKey ?: return null
+            val user = bridge.nativeGetUsername(handle) ?: return null
+            return "$user@${key.toHexString()}"
+        }
+
     fun connect(
         host: String,
         port: Int,

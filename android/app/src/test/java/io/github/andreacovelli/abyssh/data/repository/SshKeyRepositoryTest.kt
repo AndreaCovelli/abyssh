@@ -60,6 +60,12 @@ class SshKeyRepositoryTest {
     }
 
     @Test
+    fun `generate fails without the native library rather than crash`() = runTest {
+        assertEquals(KeyGenerationResult.Failed, repository.generate("box"))
+        assertTrue(dao.getAllNames().isEmpty())
+    }
+
+    @Test
     fun `save retries transient unique constraint failures and succeeds within the attempt limit`() = runTest {
         val retryingDao = RetryingSshKeyDao(db, dao, failuresRemaining = 2)
         val retryingRepo = SshKeyRepository(retryingDao)

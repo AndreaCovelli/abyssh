@@ -48,7 +48,7 @@ is a fork of [jossephus/chuchu](https://github.com/jossephus/chuchu).
   and creates and renames folders
 - Host groups, favourites, and sorting by last connected
 - Quick connect from `user@host:port`, and import of hosts from an `ssh_config` file
-- Ed25519 and RSA key generation, and import of existing keys
+- Ed25519 key generation, and import of existing keys
 - Encrypted export and import of hosts and keys
 
 **Privacy**

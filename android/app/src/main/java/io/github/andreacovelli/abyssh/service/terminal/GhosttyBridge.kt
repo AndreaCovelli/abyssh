@@ -15,7 +15,6 @@ class GhosttyBridge {
 
     fun isLoaded(): Boolean = NativeLibrary.isLoaded()
 
-    external fun nativeVersion(): String
     external fun nativeCreate(cols: Int, rows: Int, maxScrollbackBytes: Int): Long
     external fun nativeDestroy(handle: Long)
 
@@ -108,12 +107,11 @@ class GhosttyBridge {
         endScreenCell: Int,
         rectangle: Boolean,
     ): String?
-    external fun nativeSelectWordAt(handle: Long, cellX: Int, cellY: Int): String?
-    external fun nativeSelectLineAt(handle: Long, cellX: Int, cellY: Int): String?
-    external fun nativeSelectAll(handle: Long): String?
 
-    // Matches of the query in the whole screen, newest first: start row, start col,
-    // end row, end col (inclusive) per match, rows counted from the oldest scrollback row.
+    // Matches of the query in the whole screen: 1 when the native cap cut the list short
+    // and 0 otherwise, then newest first start row, start col, end row, end col
+    // (inclusive) per match, rows counted from the oldest scrollback row. Empty when the
+    // search fails.
     external fun nativeSearch(handle: Long, query: String): IntArray
     external fun nativeScrollToScreenRow(handle: Long, screenRow: Int)
 

@@ -102,7 +102,7 @@ internal class TerminalTabLauncher(
         val typed = passphrase
         val fresh = newSession
         reset()
-        if (spec != null) launch(spec.copy(keyPassphrase = typed), fresh)
+        if (spec != null) launch(spec.copy(keyPassphrase = typed, keyPassphraseTyped = true), fresh)
     }
 
     fun dismiss(onBack: () -> Unit) {

@@ -19,6 +19,8 @@ data class TabSpec(
     val publicKeyOpenSsh: String = "",
     val privateKeyPem: String = "",
     val keyPassphrase: String = "",
+    /** Whether [keyPassphrase] was typed when the tab opened, rather than saved with the host. */
+    val keyPassphraseTyped: Boolean = false,
     val transport: Transport = Transport.SSH,
     val postConnectCommand: String? = null,
     val multiplexer: MultiplexerType? = null,
@@ -84,51 +86,68 @@ data class TabSpec(
         "multiplexer=$multiplexer, multiplexerSessionName=$multiplexerSessionName)"
 
     companion object {
-        fun fromHostProfile(
-            host: HostProfile,
-            publicKeyOpenSsh: String = "",
-            privateKeyPem: String = "",
-            keyPassphrase: String = "",
-        ): TabSpec = TabSpec(
-            hostId = host.id,
-            displayName = host.name,
-            host = host.host,
-            port = host.port,
-            username = host.username,
-            password = host.password,
-            authMethod = host.authMethod,
-            publicKeyOpenSsh = publicKeyOpenSsh,
-            privateKeyPem = privateKeyPem,
-            keyPassphrase = keyPassphrase,
-            transport = host.transport,
-            postConnectCommand = host.postConnectCommand,
-            multiplexer = host.multiplexer?.takeIf { it.runtimeSupported && host.transport != Transport.LocalShell },
-            tmuxControlMode = host.tmuxControlMode,
-            chooseSessionOnConnect = host.chooseSessionOnConnect,
-            keepaliveIntervalSeconds = host.keepaliveIntervalSeconds,
-        )
+        fun fromHostProfile(host: HostProfile, publicKeyOpenSsh: String = "", privateKeyPem: String = ""): TabSpec =
+            TabSpec(
+                hostId = host.id,
+                displayName = host.name,
+                host = host.host,
+                port = host.port,
+                username = host.username,
+                password = host.password,
+                authMethod = host.authMethod,
+                publicKeyOpenSsh = publicKeyOpenSsh,
+                privateKeyPem = privateKeyPem,
+                keyPassphrase = host.keyPassphrase,
+                transport = host.transport,
+                postConnectCommand = host.postConnectCommand,
+                multiplexer = host.multiplexer?.takeIf {
+                    it.runtimeSupported && host.transport != Transport.LocalShell
+                },
+                tmuxControlMode = host.tmuxControlMode,
+                chooseSessionOnConnect = host.chooseSessionOnConnect,
+                keepaliveIntervalSeconds = host.keepaliveIntervalSeconds,
+            )
     }
 }
 
 /**
  * This tab's spec after its host was edited. [updated] comes from the saved host,
- * so it lacks what each tab picks at connect time: the multiplexer session it
- * attached to and the key passphrase the user typed. Keep those when they still apply.
+ * so it lacks the multiplexer session the tab attached to at connect time; keep that
+ * while the multiplexer is the same. A saved key passphrase wins. Without one, a passphrase
+ * typed when the tab opened stays while the key does, but a saved one that was cleared
+ * is cleared for the tab too.
  */
 internal fun TabSpec.withHostUpdate(updated: TabSpec): TabSpec {
     val sameMultiplexer = updated.multiplexer != null && updated.multiplexer == multiplexer
-    val sameKey =
+    val keepTyped = updated.keyPassphrase.isEmpty() && keyPassphraseTyped &&
         updated.privateKeyPem == privateKeyPem && updated.authMethod == authMethod
     return updated.copy(
+        keyPassphrase = if (keepTyped) keyPassphrase else updated.keyPassphrase,
+        keyPassphraseTyped = keepTyped,
         multiplexerSessionName = if (sameMultiplexer) multiplexerSessionName else null,
         multiplexerCreateIfMissing = if (sameMultiplexer) multiplexerCreateIfMissing else true,
-        keyPassphrase = updated.keyPassphrase.ifEmpty { if (sameKey) keyPassphrase else "" },
     )
 }
 
 /**
- * Whether a running session would connect differently with [other]. The name doesn't
- * count, nor does choosing a session on connect, which only applies to new tabs.
+ * What an automatic retry of this tab connects with after its host was edited: the
+ * [updated] connection settings, with this tab's multiplexer and session kept, since a
+ * different multiplexer changes what the tab shows and waits for an explicit reconnect.
  */
-internal fun TabSpec.connectsDifferentlyThan(other: TabSpec): Boolean =
-    copy(displayName = other.displayName, chooseSessionOnConnect = other.chooseSessionOnConnect) != other
+internal fun TabSpec.forRetry(updated: TabSpec): TabSpec = updated.copy(
+    multiplexer = multiplexer,
+    multiplexerSessionName = multiplexerSessionName,
+    multiplexerCreateIfMissing = multiplexerCreateIfMissing,
+    tmuxControlMode = tmuxControlMode,
+)
+
+/**
+ * Whether a running session would connect differently with [other]. The name doesn't
+ * count, nor does choosing a session on connect, which only applies to new tabs, nor
+ * whether the passphrase was typed or saved.
+ */
+internal fun TabSpec.connectsDifferentlyThan(other: TabSpec): Boolean = copy(
+    displayName = other.displayName,
+    chooseSessionOnConnect = other.chooseSessionOnConnect,
+    keyPassphraseTyped = other.keyPassphraseTyped,
+) != other

@@ -52,6 +52,8 @@ internal class SessionConnection(
     private val localNetwork: LocalNetworkAccess?,
     private val network: NetworkWaiter = NetworkWaiter.None,
     private val onShellExited: () -> Unit,
+    // The tab's spec as last saved, which each automatic reconnect attempt reads.
+    private val savedSpec: () -> TabSpec? = { null },
 ) : TabConnection {
     @Volatile private var spec: TabSpec? = null
 
@@ -352,10 +354,11 @@ internal class SessionConnection(
             return
         }
         if (reconnectJob?.isActive == true) return
-        reconnectJob = scope.launch(dispatcher) { reconnect(spec, reason) }
+        reconnectJob = scope.launch(dispatcher) { reconnect(reason) }
     }
 
-    private suspend fun reconnect(spec: TabSpec, reason: UiText) {
+    // Each attempt reads the saved spec again, so a host edited meanwhile applies to the next one.
+    private suspend fun reconnect(reason: UiText) {
         stopReadLoop()
         attempts.dropped()
         var done = false
@@ -367,8 +370,11 @@ internal class SessionConnection(
             }
             state.update { it.copy(status = SessionStatus.Reconnecting, reconnectAttempt = attempt, error = reason) }
             reconnectWait.awaitAttempt(attempt)
+            val running = spec ?: return
             // An attempt made offline fails at once, so time without a network uses none up.
-            if (spec.transport != Transport.LocalShell) network.awaitNetwork()
+            if (running.transport != Transport.LocalShell) network.awaitNetwork()
+            // Read after the wait, so an edit made while offline applies to this attempt.
+            val spec = savedSpec()?.let(running::forRetry) ?: running
             done = reconnectOnce(spec, attempt)
         }
     }

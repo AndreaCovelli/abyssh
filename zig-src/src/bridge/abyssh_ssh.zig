@@ -7,6 +7,7 @@ const jni_util = @import("jni_util.zig");
 const wake = @import("abyssh_wake.zig");
 const output_pause = @import("output_pause.zig");
 const keepalive = @import("keepalive.zig");
+const sftp_paths = @import("sftp_paths.zig");
 
 const allocator = std.heap.c_allocator;
 const log = android_log.scoped("AbyssKittySSH");
@@ -971,6 +972,13 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     return jni_util.newByteArray(env, hostkey);
 }
 
+/// The user the session connected as, or null before it connects.
+export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeGetUsername(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jstring {
+    _ = thiz;
+    const session = sessionFromHandle(handle) orelse return null;
+    return jniNewStringOrNull(env, session.username orelse return null);
+}
+
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeGetHostKeyAlgorithm(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jstring {
     _ = thiz;
     const session = sessionFromHandle(handle) orelse return null;
@@ -1183,6 +1191,98 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     }
 }
 
+/// Opens a session channel, non-blocking, waiting while libssh2 asks to retry. Sets the
+/// session's error and returns null when it fails.
+fn openSessionChannel(session: *NativeSshSession, ssh_session: *c.LIBSSH2_SESSION) ?*c.LIBSSH2_CHANNEL {
+    while (true) {
+        if (c.libssh2_channel_open_ex(ssh_session, "session", 7, c.LIBSSH2_CHANNEL_WINDOW_DEFAULT, c.LIBSSH2_CHANNEL_PACKET_DEFAULT, null, 0)) |channel| {
+            c.libssh2_channel_set_blocking(channel, 0);
+            return channel;
+        }
+        const open_rc = c.libssh2_session_last_errno(ssh_session);
+        if (open_rc != c.LIBSSH2_ERROR_EAGAIN) {
+            setLibssh2Error(session, "Channel open failed", open_rc);
+            return null;
+        }
+        if (!waitSocket(session, setup_wait_timeout_ms)) {
+            setError(session, "Channel open timed out", .{});
+            return null;
+        }
+    }
+}
+
+/// Makes `channel` the one the session reads and writes, closing the one it replaces.
+fn installChannel(session: *NativeSshSession, channel: *c.LIBSSH2_CHANNEL) void {
+    if (session.channel) |old_ch| {
+        freeChannel(session, old_ch, nowMs() + teardown_wait_ms);
+    }
+    session.channel = channel;
+    session.resize_in_flight = false;
+    session.output_paused = false;
+}
+
+/// Requests a PTY of the given size for `term`, then sets what Ghostty adds to the
+/// environment. Sets the session's error and returns false when the PTY is refused.
+fn requestPty(session: *NativeSshSession, channel: *c.LIBSSH2_CHANNEL, term: []const u8, cols: c.jint, rows: c.jint, width_px: c.jint, height_px: c.jint) bool {
+    const term_len = std.math.cast(c_uint, term.len) orelse {
+        setError(session, "TERM too long", .{});
+        return false;
+    };
+    var term_buf = allocator.allocSentinel(u8, term.len, 0) catch {
+        setError(session, "TERM alloc failed", .{});
+        return false;
+    };
+    defer allocator.free(term_buf);
+    @memcpy(term_buf[0..term.len], term);
+
+    while (true) {
+        const pty_rc = c.libssh2_channel_request_pty_ex(channel, term_buf.ptr, term_len, null, 0, cols, rows, width_px, height_px);
+        if (pty_rc == 0) break;
+        if (pty_rc != c.LIBSSH2_ERROR_EAGAIN) {
+            setLibssh2Error(session, "PTY request failed", pty_rc);
+            return false;
+        }
+        if (!waitSocket(session, setup_wait_timeout_ms)) {
+            setError(session, "PTY request timed out", .{});
+            return false;
+        }
+    }
+    // PTY negotiation already conveys TERM. The others reach only servers whose AcceptEnv
+    // lists them.
+    trySetChannelEnv(session, channel, "COLORTERM", "truecolor");
+    trySetChannelEnv(session, channel, "TERM_PROGRAM", "ghostty");
+    trySetChannelEnv(session, channel, "TERM_PROGRAM_VERSION", "1");
+    return true;
+}
+
+/// Starts the "shell" or "exec" `request` on `channel`, with `message` as the command.
+/// Sets the session's error, prefixed by `what`, and returns false when it fails.
+fn startProcess(session: *NativeSshSession, channel: *c.LIBSSH2_CHANNEL, comptime request: []const u8, message: ?[]const u8, comptime what: []const u8) bool {
+    const message_len = std.math.cast(c_uint, if (message) |m| m.len else 0) orelse {
+        setError(session, what ++ " start failed: command too long", .{});
+        return false;
+    };
+    while (true) {
+        const startup_rc = c.libssh2_channel_process_startup(channel, request.ptr, request.len, if (message) |m| m.ptr else null, message_len);
+        if (startup_rc == 0) return true;
+        if (startup_rc != c.LIBSSH2_ERROR_EAGAIN) {
+            setLibssh2Error(session, what ++ " start failed", startup_rc);
+            return false;
+        }
+        if (!waitSocket(session, setup_wait_timeout_ms)) {
+            setError(session, what ++ " start timed out", .{});
+            return false;
+        }
+    }
+}
+
+/// Leaves the socket, the session, and `channel` non-blocking for the read loop.
+fn finishChannelSetup(session: *NativeSshSession, ssh_session: *c.LIBSSH2_SESSION, channel: *c.LIBSSH2_CHANNEL) void {
+    setSocketNonBlocking(session.socket_fd);
+    c.libssh2_session_set_blocking(ssh_session, 0);
+    c.libssh2_channel_set_blocking(channel, 0);
+}
+
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeOpenShell(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, cols: c.jint, rows: c.jint, width_px: c.jint, height_px: c.jint, term: c.jstring) callconv(.c) c.jboolean {
     _ = thiz;
     const session = sessionFromHandle(handle) orelse return c.JNI_FALSE;
@@ -1192,66 +1292,11 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     };
     const term_slice = jniDupString(env, term) orelse allocator.dupe(u8, "xterm-ghostty") catch return c.JNI_FALSE;
     defer allocator.free(term_slice);
-    var channel: ?*c.LIBSSH2_CHANNEL = null;
-    while (channel == null) {
-        channel = c.libssh2_channel_open_ex(ssh_session, "session", 7, c.LIBSSH2_CHANNEL_WINDOW_DEFAULT, c.LIBSSH2_CHANNEL_PACKET_DEFAULT, null, 0);
-        if (channel != null) break;
-        const open_rc = c.libssh2_session_last_errno(ssh_session);
-        if (open_rc != c.LIBSSH2_ERROR_EAGAIN) {
-            setLibssh2Error(session, "Channel open failed", open_rc);
-            return c.JNI_FALSE;
-        }
-        if (!waitSocket(session, setup_wait_timeout_ms)) {
-            setError(session, "Channel open timed out", .{});
-            return c.JNI_FALSE;
-        }
-    }
-    if (session.channel) |old_ch| {
-        freeChannel(session, old_ch, nowMs() + teardown_wait_ms);
-    }
-    session.channel = channel;
-    session.resize_in_flight = false;
-    session.output_paused = false;
-    c.libssh2_channel_set_blocking(channel.?, 0);
-    var term_buf = allocator.allocSentinel(u8, term_slice.len, 0) catch {
-        setError(session, "TERM alloc failed", .{});
-        return c.JNI_FALSE;
-    };
-    defer allocator.free(term_buf);
-    @memcpy(term_buf[0..term_slice.len], term_slice);
-
-    while (true) {
-        const pty_rc = c.libssh2_channel_request_pty_ex(channel.?, term_buf.ptr, @intCast(term_slice.len), null, 0, cols, rows, width_px, height_px);
-        if (pty_rc == 0) break;
-        if (pty_rc != c.LIBSSH2_ERROR_EAGAIN) {
-            setLibssh2Error(session, "PTY request failed", pty_rc);
-            return c.JNI_FALSE;
-        }
-        if (!waitSocket(session, setup_wait_timeout_ms)) {
-            setError(session, "PTY request timed out", .{});
-            return c.JNI_FALSE;
-        }
-    }
-    // PTY negotiation already conveys TERM. The others reach only servers whose AcceptEnv
-    // lists them.
-    trySetChannelEnv(session, channel.?, "COLORTERM", "truecolor");
-    trySetChannelEnv(session, channel.?, "TERM_PROGRAM", "ghostty");
-    trySetChannelEnv(session, channel.?, "TERM_PROGRAM_VERSION", "1");
-    while (true) {
-        const startup_rc = c.libssh2_channel_process_startup(channel.?, "shell", 5, null, 0);
-        if (startup_rc == 0) break;
-        if (startup_rc != c.LIBSSH2_ERROR_EAGAIN) {
-            setLibssh2Error(session, "Shell start failed", startup_rc);
-            return c.JNI_FALSE;
-        }
-        if (!waitSocket(session, setup_wait_timeout_ms)) {
-            setError(session, "Shell start timed out", .{});
-            return c.JNI_FALSE;
-        }
-    }
-    setSocketNonBlocking(session.socket_fd);
-    c.libssh2_session_set_blocking(ssh_session, 0);
-    c.libssh2_channel_set_blocking(channel.?, 0);
+    const channel = openSessionChannel(session, ssh_session) orelse return c.JNI_FALSE;
+    installChannel(session, channel);
+    if (!requestPty(session, channel, term_slice, cols, rows, width_px, height_px)) return c.JNI_FALSE;
+    if (!startProcess(session, channel, "shell", null, "Shell")) return c.JNI_FALSE;
+    finishChannelSetup(session, ssh_session, channel);
     return c.JNI_TRUE;
 }
 
@@ -1270,46 +1315,15 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     // Open a fresh session channel for the exec request. We do NOT request a
     // PTY here: a non-interactive command runs without a TTY, writes its output
     // to stdout, and closes the channel when it ends, which gives a real EOF
-    // signal instead of relying on a deadline.
-    var channel: ?*c.LIBSSH2_CHANNEL = null;
-    while (channel == null) {
-        channel = c.libssh2_channel_open_ex(ssh_session, "session", 7, c.LIBSSH2_CHANNEL_WINDOW_DEFAULT, c.LIBSSH2_CHANNEL_PACKET_DEFAULT, null, 0);
-        if (channel != null) break;
-        const open_rc = c.libssh2_session_last_errno(ssh_session);
-        if (open_rc != c.LIBSSH2_ERROR_EAGAIN) {
-            setLibssh2Error(session, "Channel open failed", open_rc);
-            return c.JNI_FALSE;
-        }
-        if (!waitSocket(session, setup_wait_timeout_ms)) {
-            setError(session, "Channel open timed out", .{});
-            return c.JNI_FALSE;
-        }
+    // signal instead of relying on a deadline. The channel replaces the session's
+    // only once the command has started.
+    const channel = openSessionChannel(session, ssh_session) orelse return c.JNI_FALSE;
+    if (!startProcess(session, channel, "exec", command_slice, "Exec")) {
+        freeChannel(session, channel, nowMs() + teardown_wait_ms);
+        return c.JNI_FALSE;
     }
-    c.libssh2_channel_set_blocking(channel.?, 0);
-
-    while (true) {
-        const startup_rc = c.libssh2_channel_process_startup(channel.?, "exec", 4, command_slice.ptr, @intCast(command_slice.len));
-        if (startup_rc == 0) break;
-        if (startup_rc != c.LIBSSH2_ERROR_EAGAIN) {
-            setLibssh2Error(session, "Exec start failed", startup_rc);
-            freeChannel(session, channel.?, nowMs() + teardown_wait_ms);
-            return c.JNI_FALSE;
-        }
-        if (!waitSocket(session, setup_wait_timeout_ms)) {
-            setError(session, "Exec start timed out", .{});
-            freeChannel(session, channel.?, nowMs() + teardown_wait_ms);
-            return c.JNI_FALSE;
-        }
-    }
-    if (session.channel) |old_ch| {
-        freeChannel(session, old_ch, nowMs() + teardown_wait_ms);
-    }
-    session.channel = channel;
-    session.resize_in_flight = false;
-    session.output_paused = false;
-    setSocketNonBlocking(session.socket_fd);
-    c.libssh2_session_set_blocking(ssh_session, 0);
-    c.libssh2_channel_set_blocking(channel.?, 0);
+    installChannel(session, channel);
+    finishChannelSetup(session, ssh_session, channel);
     return c.JNI_TRUE;
 }
 
@@ -1330,67 +1344,11 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
         return c.JNI_FALSE;
     };
     defer allocator.free(term_slice);
-
-    var channel: ?*c.LIBSSH2_CHANNEL = null;
-    while (channel == null) {
-        channel = c.libssh2_channel_open_ex(ssh_session, "session", 7, c.LIBSSH2_CHANNEL_WINDOW_DEFAULT, c.LIBSSH2_CHANNEL_PACKET_DEFAULT, null, 0);
-        if (channel != null) break;
-        const open_rc = c.libssh2_session_last_errno(ssh_session);
-        if (open_rc != c.LIBSSH2_ERROR_EAGAIN) {
-            setLibssh2Error(session, "Channel open failed", open_rc);
-            return c.JNI_FALSE;
-        }
-        if (!waitSocket(session, setup_wait_timeout_ms)) {
-            setError(session, "Channel open timed out", .{});
-            return c.JNI_FALSE;
-        }
-    }
-    if (session.channel) |old_ch| {
-        freeChannel(session, old_ch, nowMs() + teardown_wait_ms);
-    }
-    session.channel = channel;
-    session.resize_in_flight = false;
-    session.output_paused = false;
-    c.libssh2_channel_set_blocking(channel.?, 0);
-
-    var term_buf = allocator.allocSentinel(u8, term_slice.len, 0) catch {
-        setError(session, "TERM alloc failed", .{});
-        return c.JNI_FALSE;
-    };
-    defer allocator.free(term_buf);
-    @memcpy(term_buf[0..term_slice.len], term_slice);
-
-    while (true) {
-        const pty_rc = c.libssh2_channel_request_pty_ex(channel.?, term_buf.ptr, @intCast(term_slice.len), null, 0, cols, rows, width_px, height_px);
-        if (pty_rc == 0) break;
-        if (pty_rc != c.LIBSSH2_ERROR_EAGAIN) {
-            setLibssh2Error(session, "PTY request failed", pty_rc);
-            return c.JNI_FALSE;
-        }
-        if (!waitSocket(session, setup_wait_timeout_ms)) {
-            setError(session, "PTY request timed out", .{});
-            return c.JNI_FALSE;
-        }
-    }
-    trySetChannelEnv(session, channel.?, "COLORTERM", "truecolor");
-    trySetChannelEnv(session, channel.?, "TERM_PROGRAM", "ghostty");
-    trySetChannelEnv(session, channel.?, "TERM_PROGRAM_VERSION", "1");
-
-    while (true) {
-        const startup_rc = c.libssh2_channel_process_startup(channel.?, "exec", 4, command_slice.ptr, @intCast(command_slice.len));
-        if (startup_rc == 0) break;
-        if (startup_rc != c.LIBSSH2_ERROR_EAGAIN) {
-            setLibssh2Error(session, "Exec start failed", startup_rc);
-            return c.JNI_FALSE;
-        }
-        if (!waitSocket(session, setup_wait_timeout_ms)) {
-            setError(session, "Exec start timed out", .{});
-            return c.JNI_FALSE;
-        }
-    }
-    setSocketNonBlocking(session.socket_fd);
-    c.libssh2_session_set_blocking(ssh_session, 0);
-    c.libssh2_channel_set_blocking(channel.?, 0);
+    const channel = openSessionChannel(session, ssh_session) orelse return c.JNI_FALSE;
+    installChannel(session, channel);
+    if (!requestPty(session, channel, term_slice, cols, rows, width_px, height_px)) return c.JNI_FALSE;
+    if (!startProcess(session, channel, "exec", command_slice, "Exec")) return c.JNI_FALSE;
+    finishChannelSetup(session, ssh_session, channel);
     return c.JNI_TRUE;
 }
 
@@ -2040,6 +1998,26 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     return out;
 }
 
+/// Sets the permission bits of `path` to `mode`.
+export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeSftpSetMode(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, path: c.jstring, mode: c.jint) callconv(.c) c.jboolean {
+    _ = thiz;
+    const session = sessionFromHandle(handle) orelse return c.JNI_FALSE;
+    const sftp = ensureSftp(session) orelse return c.JNI_FALSE;
+    const path_bytes = jniDupString(env, path) orelse return c.JNI_FALSE;
+    defer allocator.free(path_bytes);
+    const path_len = std.math.cast(c_uint, path_bytes.len) orelse {
+        setError(session, "SFTP chmod failed: path too long", .{});
+        return c.JNI_FALSE;
+    };
+    var attrs = std.mem.zeroes(c.LIBSSH2_SFTP_ATTRIBUTES);
+    attrs.flags = c.LIBSSH2_SFTP_ATTR_PERMISSIONS;
+    attrs.permissions = @as(c_ulong, @as(u32, @bitCast(mode)) & 0o7777);
+    const rc = sftpRetry(session, "SFTP chmod", c.libssh2_sftp_stat_ex, .{ sftp, path_bytes.ptr, path_len, c.LIBSSH2_SFTP_SETSTAT, &attrs });
+    if (rc == 0) return c.JNI_TRUE;
+    if (rc != c.LIBSSH2_ERROR_EAGAIN) setSftpError(session, sftp, "SFTP chmod failed", rc);
+    return c.JNI_FALSE;
+}
+
 /// The mode of `path` (following links), 0 when the server leaves it out, -1 when
 /// nothing is there, and -2 on any other failure.
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeSftpStat(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, path: c.jstring) callconv(.c) c.jint {
@@ -2098,21 +2076,50 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     const status = c.libssh2_sftp_last_error(sftp);
     const target_exists = rc == c.LIBSSH2_ERROR_SFTP_PROTOCOL and
         (status == c.LIBSSH2_FX_FAILURE or status == c.LIBSSH2_FX_FILE_ALREADY_EXISTS);
-    if (!target_exists) {
-        setSftpError(session, sftp, "SFTP rename failed", rc);
+    // Recorded now, because this is the failure to report unless a file is in the way.
+    setSftpError(session, sftp, "SFTP rename failed", rc);
+    if (!target_exists) return c.JNI_FALSE;
+    // A generic failure may not mean a file is in the way. Only a file is moved aside: a
+    // directory, or a target whose type can't be checked, keeps the rename's failure.
+    var target = std.mem.zeroes(c.LIBSSH2_SFTP_ATTRIBUTES);
+    rc = sftpRetry(session, "SFTP rename", c.libssh2_sftp_stat_ex, .{ sftp, to_bytes.ptr, to_len, c.LIBSSH2_SFTP_LSTAT, &target });
+    if (rc != 0 or target.flags & c.LIBSSH2_SFTP_ATTR_PERMISSIONS == 0 or
+        target.permissions & c.LIBSSH2_SFTP_S_IFMT == c.LIBSSH2_SFTP_S_IFDIR)
+    {
         return c.JNI_FALSE;
     }
     // SFTP v3 servers refuse to rename over an existing file and ignore the overwrite
-    // flag, so remove the target first.
-    rc = sftpRetry(session, "SFTP rename", c.libssh2_sftp_unlink_ex, .{ sftp, to_bytes.ptr, to_len });
+    // flag. Move the old file aside to a hidden name first rather than delete it, so a
+    // failure or a dropped connection before the new file is in place leaves it on the
+    // server.
+    var nonce: u64 = undefined;
+    std.c.arc4random_buf(std.mem.asBytes(&nonce), @sizeOf(u64));
+    const aside = sftp_paths.asideName(allocator, to_bytes, nonce) catch {
+        setError(session, "SFTP rename failed: out of memory", .{});
+        return c.JNI_FALSE;
+    };
+    defer allocator.free(aside);
+    const aside_len = std.math.cast(c_uint, aside.len) orelse {
+        setError(session, "SFTP rename failed: path too long", .{});
+        return c.JNI_FALSE;
+    };
+    rc = sftpRetry(session, "SFTP rename", c.libssh2_sftp_rename_ex, .{ sftp, to_bytes.ptr, to_len, aside.ptr, aside_len, @as(c_long, 0) });
     if (rc != 0) {
-        if (rc != c.LIBSSH2_ERROR_EAGAIN) setSftpError(session, sftp, "SFTP rename failed: cannot remove the old file", rc);
+        if (rc != c.LIBSSH2_ERROR_EAGAIN) setSftpError(session, sftp, "SFTP rename failed: cannot move the old file aside", rc);
         return c.JNI_FALSE;
     }
-    rc = sftpRetry(session, "SFTP rename", c.libssh2_sftp_rename_ex, .{ sftp, from_bytes.ptr, from_len, to_bytes.ptr, to_len, rename_flags });
-    if (rc == 0) return c.JNI_TRUE;
-    if (rc != c.LIBSSH2_ERROR_EAGAIN) setSftpError(session, sftp, "SFTP rename failed", rc);
-    return c.JNI_FALSE;
+    rc = sftpRetry(session, "SFTP rename", c.libssh2_sftp_rename_ex, .{ sftp, from_bytes.ptr, from_len, to_bytes.ptr, to_len, @as(c_long, 0) });
+    if (rc != 0) {
+        // Record why it failed before putting the old file back changes the SFTP status.
+        if (rc != c.LIBSSH2_ERROR_EAGAIN) setSftpError(session, sftp, "SFTP rename failed", rc);
+        const restored = sftpRetry(session, "SFTP rename", c.libssh2_sftp_rename_ex, .{ sftp, aside.ptr, aside_len, to_bytes.ptr, to_len, @as(c_long, 0) });
+        // Say where the old file is, so it can be recovered by hand.
+        if (restored != 0) session.last_error.print(allocator, "; the original file is now at {s}", .{aside}) catch {};
+        return c.JNI_FALSE;
+    }
+    // The new file is in place; a hidden copy of the old one left behind does no harm.
+    _ = sftpRetry(session, "SFTP rename", c.libssh2_sftp_unlink_ex, .{ sftp, aside.ptr, aside_len });
+    return c.JNI_TRUE;
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeSftpWriteChunk(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, data: c.jbyteArray) callconv(.c) c.jint {

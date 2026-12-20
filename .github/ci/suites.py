@@ -58,7 +58,11 @@ def affected(path, base):
     if path.startswith("zig-src/"):
         return NATIVE
     if path == "mise-tasks/check/native":
-        return {"native"}
+        # test_ci.py checks its JNI name parser.
+        return {"native", "actions"}
+    if path == "mise-tasks/release":
+        # test_ci.py checks its version bumps.
+        return {"actions"}
     if path == "mise-tasks/check/_default":
         return {"docs", "actions", "android"}
     if path == ".editorconfig" or path.startswith(

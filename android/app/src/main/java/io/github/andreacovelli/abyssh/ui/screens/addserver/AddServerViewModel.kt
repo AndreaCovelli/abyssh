@@ -77,6 +77,11 @@ class AddServerViewModel(
     private val _form = MutableStateFlow(prefill?.let(AddServerForm::from) ?: AddServerForm())
     val form: StateFlow<AddServerForm> = _form.asStateFlow()
 
+    private val _load = MutableStateFlow(if (hostId == null) FormLoad.Ready else FormLoad.Loading)
+
+    /** Whether [form] holds the server it edits or copies yet. */
+    val load: StateFlow<FormLoad> = _load.asStateFlow()
+
     private val tester = ConnectionTester(viewModelScope, hostKeyStore, localNetwork)
     val testState: StateFlow<ConnectionTestState> = tester.state
     val hostKeyPrompt: StateFlow<HostKeyPrompt?> = tester.hostKeyPrompt
@@ -98,7 +103,11 @@ class AddServerViewModel(
         viewModelScope.launch { _form.drop(1).collect { tester.reset() } }
         if (hostId != null) {
             viewModelScope.launch {
-                val profile = hostRepository.getById(hostId) ?: return@launch
+                val profile = hostRepository.getById(hostId)
+                if (profile == null) {
+                    _load.value = FormLoad.Missing
+                    return@launch
+                }
                 val key = profile.keyId?.let { sshKeyRepository.getById(it) }
                 _form.value =
                     AddServerForm(
@@ -134,6 +143,7 @@ class AddServerViewModel(
                         groupName = profile.groupName,
                         unreadableSecrets = hostRepository.unreadableSecrets(hostId),
                     )
+                _load.value = FormLoad.Ready
             }
         }
     }
@@ -261,6 +271,7 @@ class AddServerViewModel(
 
     /** Saves the form, then calls [onComplete] with the saved host, unless it asks about open tabs first. */
     fun save(onComplete: (HostProfile) -> Unit) {
+        if (_load.value != FormLoad.Ready) return
         val current = _form.value
         val host = current.host.filterNot { it.isWhitespace() }
         val port = current.portNumber ?: return
@@ -355,6 +366,9 @@ private suspend fun TerminalSessionRepository.applyToOpenTabs(
     )
     return applyHostUpdate(spec)
 }
+
+/** Loading until the server being edited or copied is read; Missing when it is gone. */
+enum class FormLoad { Loading, Missing, Ready }
 
 data class AddServerForm(
     val id: Long? = null,

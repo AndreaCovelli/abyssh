@@ -1,6 +1,7 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
 import io.github.andreacovelli.abyssh.model.AuthMethod
+import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.MultiplexerType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,10 +17,10 @@ class TabSpecHostUpdateTest {
         username = "me",
         authMethod = AuthMethod.KeyWithPassphrase,
         privateKeyPem = "KEY",
+        keyPassphrase = "old",
         multiplexer = MultiplexerType.Tmux,
     )
     private val running = saved.copy(
-        keyPassphrase = "typed",
         multiplexerSessionName = "abyssh-2",
         multiplexerCreateIfMissing = false,
     )
@@ -32,11 +33,10 @@ class TabSpecHostUpdateTest {
     }
 
     @Test
-    fun `tab keeps its multiplexer session and passphrase`() {
+    fun `tab keeps its multiplexer session`() {
         val next = running.withHostUpdate(saved.copy(port = 2222))
         assertEquals("abyssh-2", next.multiplexerSessionName)
         assertFalse(next.multiplexerCreateIfMissing)
-        assertEquals("typed", next.keyPassphrase)
     }
 
     @Test
@@ -62,8 +62,69 @@ class TabSpecHostUpdateTest {
     }
 
     @Test
-    fun `different key drops the typed passphrase`() {
-        val next = running.withHostUpdate(saved.copy(privateKeyPem = "OTHER"))
+    fun `clearing the saved passphrase clears it for the tab, even with the same key`() {
+        val next = running.withHostUpdate(saved.copy(keyPassphrase = ""))
         assertEquals("", next.keyPassphrase)
+    }
+
+    @Test
+    fun `a new saved passphrase replaces the old one`() {
+        val next = running.withHostUpdate(saved.copy(keyPassphrase = "new"))
+        assertEquals("new", next.keyPassphrase)
+    }
+
+    private val unsaved = saved.copy(keyPassphrase = "")
+    private val typed = running.copy(keyPassphrase = "typed", keyPassphraseTyped = true)
+
+    @Test
+    fun `renaming the host keeps a passphrase typed for the tab, with no reconnect`() {
+        val next = typed.withHostUpdate(unsaved.copy(displayName = "renamed"))
+        assertEquals("typed", next.keyPassphrase)
+        assertTrue(next.keyPassphraseTyped)
+        assertFalse(typed.connectsDifferentlyThan(next))
+    }
+
+    @Test
+    fun `a typed passphrase stays only with its key`() {
+        val next = typed.withHostUpdate(unsaved.copy(privateKeyPem = "OTHER KEY"))
+        assertEquals("", next.keyPassphrase)
+        assertFalse(next.keyPassphraseTyped)
+    }
+
+    @Test
+    fun `a passphrase saved later replaces a typed one`() {
+        val next = typed.withHostUpdate(unsaved.copy(keyPassphrase = "saved"))
+        assertEquals("saved", next.keyPassphrase)
+        assertFalse(next.keyPassphraseTyped)
+    }
+
+    @Test
+    fun `saving the typed passphrase asks for no reconnect`() {
+        val next = typed.withHostUpdate(unsaved.copy(keyPassphrase = "typed"))
+        assertFalse(next.keyPassphraseTyped)
+        assertFalse(typed.connectsDifferentlyThan(next))
+    }
+
+    @Test
+    fun `automatic retry takes the new address but keeps the multiplexer session`() {
+        val retry = running.forRetry(running.withHostUpdate(saved.copy(port = 2222, multiplexer = null)))
+        assertEquals(2222, retry.port)
+        assertEquals(MultiplexerType.Tmux, retry.multiplexer)
+        assertEquals("abyssh-2", retry.multiplexerSessionName)
+        assertFalse(retry.multiplexerCreateIfMissing)
+    }
+
+    @Test
+    fun `spec from a profile carries its saved passphrase`() {
+        val profile = HostProfile(
+            id = 1,
+            name = "box",
+            host = "10.0.0.2",
+            username = "me",
+            keyId = 7,
+            keyPassphrase = "saved",
+            authMethod = AuthMethod.KeyWithPassphrase,
+        )
+        assertEquals("saved", TabSpec.fromHostProfile(profile, privateKeyPem = "KEY").keyPassphrase)
     }
 }

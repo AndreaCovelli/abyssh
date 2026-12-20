@@ -150,8 +150,14 @@ class KittyImageRestoreTest {
         val store = KittyImageStore(folder.root) { SecretBox(SecretKeySpec(ByteArray(32), "AES")) }
         val state = MutableStateFlow(SessionState())
         val terminal = TerminalEmulator(
-            bridge, null, this, Dispatchers.Unconfined, state, {}, { SCROLLBACK_BYTES },
-            snapshotIntervalMs = { 0 }, kittyImages = store,
+            bridge,
+            this,
+            Dispatchers.Unconfined,
+            state,
+            {},
+            { SCROLLBACK_BYTES },
+            snapshotIntervalMs = { 0 },
+            kittyImages = store,
         )
         terminal.geometry = TerminalGeometry(COLUMNS, ROWS, CELL_WIDTH, CELL_HEIGHT)
         val waiting = State.Checking(ImageScope("1-", "-plain-"))

@@ -22,7 +22,6 @@ data class SessionState(
     val title: String? = null,
     val pwd: String? = null,
     val bellCount: Int = 0,
-    val nativeVersion: String? = null,
     val reconnectAttempt: Int = 0,
     val error: UiText? = null,
     val handle: Long = 0,

@@ -12,12 +12,24 @@ class TerminalSearchTest {
     private val found = listOf(newest, middle, oldest)
 
     @Test
-    fun `native results decode four ints per match`() {
+    fun `native results decode the capped flag and four ints per match`() {
         assertEquals(
-            listOf(newest, oldest),
-            parseSearchMatches(intArrayOf(90, 0, 90, 2, 10, 78, 11, 1)),
+            SearchResults(listOf(newest, oldest), capped = false),
+            parseSearchMatches(intArrayOf(0, 90, 0, 90, 2, 10, 78, 11, 1)),
         )
-        assertEquals(emptyList<SearchMatch>(), parseSearchMatches(IntArray(0)))
+        assertEquals(
+            SearchResults(listOf(newest), capped = true),
+            parseSearchMatches(intArrayOf(1, 90, 0, 90, 2)),
+        )
+        assertEquals(SearchResults(emptyList(), capped = false), parseSearchMatches(IntArray(0)))
+        assertEquals(SearchResults(emptyList(), capped = false), parseSearchMatches(intArrayOf(0)))
+    }
+
+    @Test
+    fun `refreshed results carry the capped flag`() {
+        val state = TerminalSearchState("x").withMatches(SearchResults(found, capped = true))
+        assertEquals(true, state.capped)
+        assertEquals(false, state.withMatches(SearchResults(found, capped = false)).capped)
     }
 
     @Test
