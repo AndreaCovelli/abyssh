@@ -25,12 +25,20 @@ class TerminalInputConnectionTest {
     private lateinit var connection: InputConnection
     private val sent = StringBuilder()
     private val keys = mutableListOf<Int>()
+    private var typed = 0L
 
     @Before
     fun setUp() {
         view = TerminalInputView(ApplicationProvider.getApplicationContext())
-        view.onTerminalText = { sent.append(it) }
-        view.onTerminalKey = { key, _, _, action, _ -> if (action == GhosttyKeyAction.Press) keys += key }
+        view.onTerminalText = {
+            sent.append(it)
+            typed++
+        }
+        view.onTerminalKey = { key, _, _, action, _ ->
+            if (action == GhosttyKeyAction.Press) keys += key
+            if (action != GhosttyKeyAction.Release) typed++
+        }
+        view.typedCount = { typed }
         connection = checkNotNull(view.onCreateInputConnection(EditorInfo()))
     }
 
@@ -328,6 +336,34 @@ class TerminalInputConnectionTest {
     }
 
     @Test
+    fun `a physical shortcut that types nothing leaves a composition for enter to confirm`() {
+        view.physicalKeysSkipKeyboard = true
+        // A shortcut such as Ctrl+- for the font size takes the key, and the shell gets nothing.
+        view.onTerminalKey = { _, _, _, _, _ -> }
+        connection.setComposingText("にほん", 1)
+        physicalKey(KeyEvent.KEYCODE_MINUS, KeyEvent.META_CTRL_ON)
+
+        assertEquals("にほん", view.editableText.toString())
+    }
+
+    @Test
+    fun `a unicode entry typed as ctrl and shift are released ends the swiped words`() {
+        swipeTyping()
+        view.physicalKeysSkipKeyboard = true
+        connection.commitText("hello", 1)
+        physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.META_CTRL_ON)
+        physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, CTRL_SHIFT)
+        physicalKey(KeyEvent.KEYCODE_U, CTRL_SHIFT)
+        physicalKey(KeyEvent.KEYCODE_E, CTRL_SHIFT)
+        physicalKey(KeyEvent.KEYCODE_9, CTRL_SHIFT)
+        physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.META_CTRL_ON)
+        physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT, 0)
+
+        assertEquals("helloé", line())
+        assertEquals("", view.editableText.toString())
+    }
+
+    @Test
     fun `a keyboard coming back forgets the words swiped before it went`() {
         swipeTyping()
         connection.commitText("hello ", 1)
@@ -339,12 +375,15 @@ class TerminalInputConnectionTest {
     }
 
     /** Presses and releases [keyCode] on a physical keyboard, the way the window delivers it. */
-    private fun physicalKey(keyCode: Int) {
-        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-            val event = KeyEvent(0L, 0L, action, keyCode, 0)
-            shadowOf(event).setDevice(physicalKeyboard)
-            view.dispatchKeyEventPreIme(event)
-        }
+    private fun physicalKey(keyCode: Int, meta: Int = 0) {
+        physical(KeyEvent.ACTION_DOWN, keyCode, meta)
+        physical(KeyEvent.ACTION_UP, keyCode, meta)
+    }
+
+    private fun physical(action: Int, keyCode: Int, meta: Int) {
+        val event = KeyEvent(0L, 0L, action, keyCode, 0, meta)
+        shadowOf(event).setDevice(physicalKeyboard)
+        view.dispatchKeyEventPreIme(event)
     }
 
     private fun keyDown(keyCode: Int, meta: Int = 0, repeat: Int = 0) =

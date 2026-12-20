@@ -19,6 +19,10 @@ import io.github.andreacovelli.abyssh.ui.terminal.toGhosttyKey
 
 /** Sends keys, text, mouse events, size, focus, and colors to the active terminal. */
 class TerminalInput internal constructor(private val sessionRepository: TerminalSessionRepository) {
+    /** How many times the shell has been typed in: keys pressed, text, and pastes. Releases don't type. */
+    var typedCount = 0L
+        private set
+
     fun onCanvasSizeChanged(
         cols: Int,
         rows: Int,
@@ -123,11 +127,13 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
             activeEngine?.scrollToActive()
         }
         val text = KeyText.of(codepoint, mods, action, charCode)
+        if (action != GhosttyKeyAction.Release) typedCount++
         activeEngine?.writeKey(key, codepoint, mods, action, text.utf8, text.consumedMods)
     }
 
     fun onTextInput(text: String) {
         activeEngine?.scrollToActive()
+        typedCount++
         activeEngine?.writeText(text)
     }
 
@@ -177,6 +183,7 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
 
     fun onSpecialKeyInput(key: TerminalSpecialKey, mods: Int) {
         activeEngine?.scrollToActive()
+        typedCount++
         activeEngine?.writeKey(key.engineKey, 0, mods, GhosttyKeyAction.Press)
         activeEngine?.writeKey(key.engineKey, 0, mods, GhosttyKeyAction.Release)
     }
@@ -184,6 +191,7 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
     fun onPasteText(text: String) {
         if (text.isEmpty()) return
         activeEngine?.scrollToActive()
+        typedCount++
         activeEngine?.writePaste(text)
     }
 

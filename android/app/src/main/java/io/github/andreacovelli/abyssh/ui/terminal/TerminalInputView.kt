@@ -90,6 +90,13 @@ class TerminalInputView(context: Context) : EditText(context) {
     var onTerminalText: ((String) -> Unit)? = null
     var onTerminalKey: ((Int, Int, Int, Int, Int) -> Unit)? = null
 
+    /**
+     * How many times the shell has been typed in, by keys, text, or pastes. A physical key
+     * that skipped the keyboard and typed nothing, such as Shift or a shortcut that changes
+     * the font size, leaves the keyboard's text alone.
+     */
+    var typedCount: () -> Long = { 0L }
+
     /** Runs a hardware shortcut chord's key as an Abyssh command; false when none is bound to it. */
     var onShortcutChord: ((Char) -> Boolean)? = null
 
@@ -212,22 +219,16 @@ class TerminalInputView(context: Context) : EditText(context) {
      * The keyboard would otherwise go on editing words the shell never got.
      */
     fun forgetImeText() {
+        // A physical key that skipped the keyboard typed nothing the keyboard remembers.
+        if (dispatchingSkippedKey) return
         activeInputConnection?.invalidateImeMirror()
     }
 
-    // Counts what key events send the terminal, so a physical key that skipped the keyboard
-    // and sent nothing, such as Shift, leaves the keyboard's text alone.
-    private var keySends = 0
+    private var dispatchingSkippedKey = false
 
     private fun emitTerminalText(text: String) {
-        keySends++
         activeInputConnection?.clearImeCaretAnchor()
         onTerminalText?.invoke(text)
-    }
-
-    private fun emitTerminalKey(mapped: MappedKey, action: Int) {
-        keySends++
-        onTerminalKey?.invoke(mapped.key, mapped.codepoint, mapped.mods, action, mapped.charCode)
     }
 
     private fun emitBackspaceText() {
@@ -415,15 +416,19 @@ class TerminalInputView(context: Context) : EditText(context) {
             device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC &&
             !event.isSystem
         if (!physicalKeysSkipKeyboard || !physicalKey) return super.dispatchKeyEventPreIme(event)
-        val sendsBefore = keySends
-        val handled = dispatchKeyEvent(event)
-        // When the key sent something the keyboard never saw, the text it remembers no
-        // longer ends the line: an open composition, or swiped words. Editing them would
-        // delete what the key typed. A composition stays in the shell as it was sent.
-        // Afterwards, so an Enter can still confirm a composition that waits for one.
-        if (event.action == KeyEvent.ACTION_DOWN && keySends != sendsBefore && editableText.isNotEmpty()) {
-            forgetImeText()
+        val typedBefore = typedCount()
+        dispatchingSkippedKey = true
+        val handled = try {
+            dispatchKeyEvent(event)
+        } finally {
+            dispatchingSkippedKey = false
         }
+        // When the key typed in the shell, as a press or as the release that ends a
+        // Ctrl+Shift+U entry, the text the keyboard remembers no longer ends the line: an
+        // open composition, or swiped words. Editing them would delete what the key typed.
+        // A composition stays in the shell as it was sent. Afterwards, so an Enter can
+        // still confirm a composition that waits for one.
+        if (typedCount() != typedBefore && editableText.isNotEmpty()) forgetImeText()
         return handled
     }
 
@@ -462,7 +467,7 @@ class TerminalInputView(context: Context) : EditText(context) {
             if (ghosttyAction == GhosttyKeyAction.Press && shouldInvalidateImeMirrorForKey(keyCode)) {
                 activeInputConnection?.invalidateImeMirror()
             }
-            emitTerminalKey(mapped, ghosttyAction)
+            onTerminalKey?.invoke(mapped.key, mapped.codepoint, mapped.mods, ghosttyAction, mapped.charCode)
             return true
         }
         val unicodeChar = event.unicodeChar
@@ -487,7 +492,7 @@ class TerminalInputView(context: Context) : EditText(context) {
         val mapped = KeyMapper.map(keyCode, event.unicodeChar, event.metaState, event.getUnicodeChar(0))
             ?: KeyMapper.volumeArrow(keyCode, event.metaState)?.takeIf { volumeKeysAsArrows }
         if (mapped != null && ghosttyAction != null) {
-            emitTerminalKey(mapped, ghosttyAction)
+            onTerminalKey?.invoke(mapped.key, mapped.codepoint, mapped.mods, ghosttyAction, mapped.charCode)
             return true
         }
         if (event.unicodeChar != 0) return true
