@@ -1,5 +1,6 @@
 package io.github.andreacovelli.abyssh.ui.terminal
 
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -13,6 +14,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -304,6 +306,47 @@ class TerminalInputConnectionTest {
         assertEquals("", view.editableText.toString())
     }
 
+    @Test
+    fun `a physical modifier leaves a composition for enter to confirm`() {
+        view.physicalKeysSkipKeyboard = true
+        connection.setComposingText("にほん", 1)
+        physicalKey(KeyEvent.KEYCODE_SHIFT_LEFT)
+        physicalKey(KeyEvent.KEYCODE_ENTER)
+
+        assertEquals("にほん", line())
+        assertTrue(keys.isEmpty())
+    }
+
+    @Test
+    fun `a physical key that types ends the composition the keyboard remembers`() {
+        view.physicalKeysSkipKeyboard = true
+        connection.setComposingText("にほん", 1)
+        physicalKey(KeyEvent.KEYCODE_X)
+
+        assertEquals("", view.editableText.toString())
+        assertEquals("にほん", line())
+    }
+
+    @Test
+    fun `a keyboard coming back forgets the words swiped before it went`() {
+        swipeTyping()
+        connection.commitText("hello ", 1)
+        view.usesOnScreenKeyboard = false
+        view.usesOnScreenKeyboard = true
+        connection = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+
+        assertEquals("", connection.getTextBeforeCursor(10, 0).toString())
+    }
+
+    /** Presses and releases [keyCode] on a physical keyboard, the way the window delivers it. */
+    private fun physicalKey(keyCode: Int) {
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            val event = KeyEvent(0L, 0L, action, keyCode, 0)
+            shadowOf(event).setDevice(physicalKeyboard)
+            view.dispatchKeyEventPreIme(event)
+        }
+    }
+
     private fun keyDown(keyCode: Int, meta: Int = 0, repeat: Int = 0) =
         KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, keyCode, repeat, meta)
 
@@ -318,5 +361,16 @@ class TerminalInputConnectionTest {
         val LEFT = TerminalSpecialKey.Left.engineKey
         val RIGHT = TerminalSpecialKey.Right.engineKey
         const val CTRL_SHIFT = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+
+        // InputDevice.Builder is a test API, so the stubs leave it out.
+        val physicalKeyboard: InputDevice by lazy {
+            val builder = Class.forName("android.view.InputDevice\$Builder")
+            builder.getConstructor().newInstance().let {
+                builder.getMethod("setId", Int::class.java).invoke(it, 1)
+                builder.getMethod("setKeyboardType", Int::class.java).invoke(it, InputDevice.KEYBOARD_TYPE_ALPHABETIC)
+                builder.getMethod("setSources", Int::class.java).invoke(it, InputDevice.SOURCE_KEYBOARD)
+                builder.getMethod("build").invoke(it) as InputDevice
+            }
+        }
     }
 }

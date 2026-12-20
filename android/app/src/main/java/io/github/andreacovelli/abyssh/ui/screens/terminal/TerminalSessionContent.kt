@@ -251,18 +251,23 @@ private fun rememberFilesShortcut(vm: TerminalViewModel, filesSupported: Boolean
 /**
  * Shows the keyboard while the terminal pane is on screen, and hides it when the pane
  * leaves for the file browser or another screen. The keyboard would otherwise stay up
- * after its input view is gone, with nothing to type into. The terminal hears that it
- * has the focus once it is [live].
+ * after its input view is gone, with nothing to type into. The keyboard asked for beside
+ * a physical one goes too, even if it never came up. The terminal hears that it has the
+ * focus once it is [live].
  */
 @Composable
 private fun TerminalKeyboardEffect(vm: TerminalViewModel, input: TerminalInputController, live: Boolean) {
     // The Compose host view stays attached after the input view goes, so its token
     // still reaches the window that owns the keyboard.
     val hostView = LocalView.current
+    val context = LocalContext.current
     LaunchedEffect(input) { input.requestFocus() }
     LaunchedEffect(input, live) { if (live) vm.input.onFocusChanged(true) }
-    DisposableEffect(input, hostView) {
-        onDispose { input.hideKeyboard(hostView.windowToken) }
+    DisposableEffect(input, hostView, context) {
+        onDispose {
+            input.hideKeyboard(hostView.windowToken)
+            OnScreenKeyboardPolicy.getInstance(context).endOnDemand()
+        }
     }
 }
 

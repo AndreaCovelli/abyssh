@@ -162,6 +162,9 @@ class TerminalInputView(context: Context) : EditText(context) {
                     WindowCompat.getInsetsController(window, this).hide(WindowInsetsCompat.Type.ime())
                 }
             }
+            // A physical keyboard types unseen in between, so a keyboard coming back starts
+            // empty rather than edit words that no longer end the line.
+            forgetImeText()
             val imm = inputMethodManager ?: context.getSystemService(InputMethodManager::class.java)
             imm?.restartInput(this)
         }
@@ -212,9 +215,19 @@ class TerminalInputView(context: Context) : EditText(context) {
         activeInputConnection?.invalidateImeMirror()
     }
 
+    // Counts what key events send the terminal, so a physical key that skipped the keyboard
+    // and sent nothing, such as Shift, leaves the keyboard's text alone.
+    private var keySends = 0
+
     private fun emitTerminalText(text: String) {
+        keySends++
         activeInputConnection?.clearImeCaretAnchor()
         onTerminalText?.invoke(text)
+    }
+
+    private fun emitTerminalKey(mapped: MappedKey, action: Int) {
+        keySends++
+        onTerminalKey?.invoke(mapped.key, mapped.codepoint, mapped.mods, action, mapped.charCode)
     }
 
     private fun emitBackspaceText() {
@@ -402,12 +415,15 @@ class TerminalInputView(context: Context) : EditText(context) {
             device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC &&
             !event.isSystem
         if (!physicalKeysSkipKeyboard || !physicalKey) return super.dispatchKeyEventPreIme(event)
+        val sendsBefore = keySends
         val handled = dispatchKeyEvent(event)
-        // The keyboard never saw the key, so the text it remembers no longer ends the line:
-        // an open composition, or swiped words. Editing them would delete what the key typed.
-        // A composition stays in the shell as it was sent. Afterwards, so an Enter can still
-        // confirm a composition that waits for one.
-        if (event.action == KeyEvent.ACTION_DOWN && editableText.isNotEmpty()) forgetImeText()
+        // When the key sent something the keyboard never saw, the text it remembers no
+        // longer ends the line: an open composition, or swiped words. Editing them would
+        // delete what the key typed. A composition stays in the shell as it was sent.
+        // Afterwards, so an Enter can still confirm a composition that waits for one.
+        if (event.action == KeyEvent.ACTION_DOWN && keySends != sendsBefore && editableText.isNotEmpty()) {
+            forgetImeText()
+        }
         return handled
     }
 
@@ -446,7 +462,7 @@ class TerminalInputView(context: Context) : EditText(context) {
             if (ghosttyAction == GhosttyKeyAction.Press && shouldInvalidateImeMirrorForKey(keyCode)) {
                 activeInputConnection?.invalidateImeMirror()
             }
-            onTerminalKey?.invoke(mapped.key, mapped.codepoint, mapped.mods, ghosttyAction, mapped.charCode)
+            emitTerminalKey(mapped, ghosttyAction)
             return true
         }
         val unicodeChar = event.unicodeChar
@@ -471,7 +487,7 @@ class TerminalInputView(context: Context) : EditText(context) {
         val mapped = KeyMapper.map(keyCode, event.unicodeChar, event.metaState, event.getUnicodeChar(0))
             ?: KeyMapper.volumeArrow(keyCode, event.metaState)?.takeIf { volumeKeysAsArrows }
         if (mapped != null && ghosttyAction != null) {
-            onTerminalKey?.invoke(mapped.key, mapped.codepoint, mapped.mods, ghosttyAction, mapped.charCode)
+            emitTerminalKey(mapped, ghosttyAction)
             return true
         }
         if (event.unicodeChar != 0) return true
