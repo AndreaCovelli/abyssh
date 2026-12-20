@@ -77,6 +77,8 @@ fun KeyboardAccessoryBar(
     zoomActive: Boolean = false,
     onAbysshKey: (() -> Unit)? = null,
     abysshKeyActive: Boolean = false,
+    onKeyboard: (() -> Unit)? = null,
+    keyboardActive: Boolean = false,
     onOpenFiles: (() -> Unit)? = null,
     onEndSession: (() -> Unit)? = null,
     endSessionLabel: String? = null,
@@ -112,6 +114,19 @@ fun KeyboardAccessoryBar(
                         onClick = onAbysshKey,
                         buttonPadding = keyPadding,
                         active = abysshKeyActive,
+                    )
+                },
+            )
+        }
+        if (onKeyboard != null) {
+            add(
+                StripKey {
+                    AccessoryIconKey(
+                        icon = R.drawable.ic_keyboard,
+                        contentDescription = stringResource(R.string.accessory_keyboard),
+                        onClick = onKeyboard,
+                        buttonPadding = keyPadding,
+                        active = keyboardActive,
                     )
                 },
             )
