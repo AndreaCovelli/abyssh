@@ -185,16 +185,19 @@ object KeyMapper {
                 // Without Num Lock these keys move the cursor: unhandled, Android sends
                 // their fallback key, such as an arrow for 8.
                 if (metaState and KeyEvent.META_NUM_LOCK_ON == 0) return null
-                numpadKey(keyCode, mods)
+                numpadKey(keyCode, codepoint, mods)
             }
 
             // Mapped here rather than by what they type, which Android leaves empty while
             // Ctrl is held, so Ctrl with them reaches the terminal too.
-            in NUMPAD_KEYS -> numpadKey(keyCode, mods)
+            in NUMPAD_KEYS -> numpadKey(keyCode, codepoint, mods)
 
             else -> {
-                if (codepoint == 0) return null
-                MappedKey(key = 0, codepoint = codepoint, mods = mods)
+                // Android types nothing while Ctrl is held, so fall back to what the key
+                // types alone: Ctrl with a dedicated + key still reaches the terminal.
+                val typed = if (codepoint != 0) codepoint else typedAlone(baseCodepoint)
+                if (typed == 0) return null
+                MappedKey(key = 0, codepoint = typed, mods = mods)
             }
         }
 
@@ -285,10 +288,20 @@ object KeyMapper {
         return StringBuilder().appendCodePoint(unicodeChar).toString()
     }
 
-    private fun numpadKey(keyCode: Int, mods: Int): MappedKey {
+    /**
+     * The number pad key, or plain text when the layout types another character on it,
+     * such as `,` on the German decimal key. Ghostty sends its own fixed character for a
+     * number pad key, so the text would be lost.
+     */
+    private fun numpadKey(keyCode: Int, codepoint: Int, mods: Int): MappedKey {
         val (key, char) = NUMPAD_KEYS.getValue(keyCode)
+        if (codepoint != 0 && codepoint != char.code) return MappedKey(key = 0, codepoint = codepoint, mods = mods)
         return MappedKey(key = key, codepoint = char.code, mods = mods)
     }
+
+    /** [baseCodepoint] when it is a character, otherwise 0, as for a dead key. */
+    private fun typedAlone(baseCodepoint: Int): Int =
+        if (baseCodepoint > 0 && Character.isValidCodePoint(baseCodepoint)) baseCodepoint else 0
 
     /** Number pad keys, as Ghostty's own number pad keys and the character each types. */
     private val NUMPAD_KEYS = mapOf(

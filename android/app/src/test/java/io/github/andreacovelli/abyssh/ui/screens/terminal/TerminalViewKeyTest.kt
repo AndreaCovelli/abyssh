@@ -68,6 +68,12 @@ class TerminalViewKeyTest {
         assertEquals(TerminalViewKey.ResetFontSize, hardwareKey(KeyEvent.KEYCODE_0, '0'))
     }
 
+    @Test
+    fun theDedicatedPlusKeyZoomsIn() {
+        assertEquals(TerminalViewKey.FontSize(1), hardwareKey(KeyEvent.KEYCODE_PLUS, '+'))
+        assertEquals(TerminalViewKey.FontSize(1), hardwareKey(KeyEvent.KEYCODE_NUMPAD_ADD, '+'))
+    }
+
     private val ctrlShift = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
 
     private fun viewKey(key: Int, codepoint: Int, mods: Int, alternate: Boolean) =

@@ -48,6 +48,15 @@ class KeyMapperNumpadTest {
     }
 
     @Test
+    fun `a number pad key typing another character sends that character`() {
+        // The German decimal key types a comma, which Ghostty's number pad decimal would
+        // replace with a period.
+        val mapped = KeyMapper.map(KeyEvent.KEYCODE_NUMPAD_DOT, ','.code, numLock, 0)!!
+        assertEquals(MappedKey(0, ','.code, 0, charCode = ','.code), mapped)
+        assertEquals(",", KeyText.of(mapped.codepoint, mapped.mods, GhosttyKeyAction.Press, mapped.charCode).utf8)
+    }
+
+    @Test
     fun `without Num Lock the digits are left to Android's fallback keys`() {
         assertNull(KeyMapper.map(KeyEvent.KEYCODE_NUMPAD_8, 0, 0, 0))
         assertNull(KeyMapper.map(KeyEvent.KEYCODE_NUMPAD_DOT, 0, KeyEvent.META_CTRL_ON, 0))
