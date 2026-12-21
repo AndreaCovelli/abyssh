@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -16,9 +17,11 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.model.AuthMethod
 import io.github.andreacovelli.abyssh.model.Transport
+import io.github.andreacovelli.abyssh.service.terminal.ReconnectPassphrases
 import io.github.andreacovelli.abyssh.service.terminal.TabSpec
 import io.github.andreacovelli.abyssh.ui.components.AbyssDialog
 import io.github.andreacovelli.abyssh.ui.components.AbyssText
@@ -48,8 +51,6 @@ internal class TerminalTabLauncher(
 
     /** The jump host whose passphrase the prompt asks for, or null when it asks for the host's own. */
     val pendingJumpHost: String? get() = pendingSpec?.jumpHost?.takeIf { it.needsPassphrase }?.name
-
-    var passphrase by mutableStateOf("")
 
     // Whether cancelling the prompt leaves the screen: true for the tab the route opens.
     private var leaveOnCancel = false
@@ -102,9 +103,8 @@ internal class TerminalTabLauncher(
         }
     }
 
-    fun confirm() {
+    fun confirm(typed: String) {
         val spec = pendingSpec
-        val typed = passphrase
         val fresh = newSession
         val leave = leaveOnCancel
         val jumpHost = spec?.jumpHost?.takeIf { it.needsPassphrase }
@@ -131,7 +131,6 @@ internal class TerminalTabLauncher(
 
     fun reset() {
         pendingSpec = null
-        passphrase = ""
         leaveOnCancel = false
         newSession = false
     }
@@ -175,23 +174,42 @@ internal fun rememberTerminalTabLauncher(vm: TerminalViewModel): TerminalTabLaun
 
 @Composable
 internal fun TerminalPassphraseDialog(launcher: TerminalTabLauncher, onBack: () -> Unit) {
-    if (launcher.pendingSpec == null) return
+    val spec = launcher.pendingSpec ?: return
+    key(spec) {
+        KeyPassphraseDialog(launcher.pendingJumpHost, launcher::confirm) { launcher.dismiss(onBack) }
+    }
+}
+
+/** Reconnects can start in the editor or server list and continue after navigation. */
+@Composable
+internal fun ReconnectPassphraseDialog(requests: ReconnectPassphrases) {
+    val pending by requests.pending.collectAsStateWithLifecycle()
+    val prompt = pending ?: return
+    key(prompt) {
+        KeyPassphraseDialog(prompt.jumpHostName, { requests.confirm(prompt, it) }, requests::cancel)
+    }
+}
+
+@Composable
+private fun KeyPassphraseDialog(jumpHostName: String?, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    var passphrase by remember { mutableStateOf("") }
+    val submit = { onConfirm(passphrase) }
     AbyssDialog(
         title = stringResource(R.string.terminal_key_passphrase_title),
         confirmLabel = stringResource(R.string.action_connect),
-        onConfirm = launcher::confirm,
-        onDismiss = { launcher.dismiss(onBack) },
+        onConfirm = submit,
+        onDismiss = onDismiss,
     ) {
-        launcher.pendingJumpHost?.let { name ->
+        jumpHostName?.let { name ->
             AbyssText(stringResource(R.string.terminal_key_passphrase_jump_host, name))
         }
         AbyssTextField(
-            value = launcher.passphrase,
-            onValueChange = { launcher.passphrase = it },
+            value = passphrase,
+            onValueChange = { passphrase = it },
             label = stringResource(R.string.key_passphrase_label),
             singleLine = true,
             secret = true,
-            onSubmit = launcher::confirm,
+            onSubmit = submit,
             modifier = Modifier.fillMaxWidth(),
         )
     }

@@ -69,8 +69,7 @@ class SshConnectionTest {
         session { handle ->
             connect(handle)
             logIn(handle, String(Base64.decode(args.required("sshKey"), Base64.DEFAULT)))
-            // Side commands run beside a shell, as in the app: until a channel opens, the
-            // socket blocks, and a side command would wait on it forever.
+            // Side commands run beside a shell, as in the app.
             assertTrue(failure(handle), bridge.nativeOpenShell(handle, 80, 24, 0, 0, RemoteTerm.SSH))
             val authorizedKeys = args.required("sshAuthorizedKeys")
             val added = bridge.nativeRunSideCommand(handle, "echo '$publicKey' >> '$authorizedKeys'", TIMEOUT_MS)

@@ -159,6 +159,13 @@ internal fun TabSpec.forRetry(updated: TabSpec): TabSpec = updated.copy(
     tmuxControlMode = tmuxControlMode,
 )
 
+/** An edit can leave a background retry waiting for input that only a manual reconnect can collect. */
+internal fun TabSpec.loginError(): UiText? = when {
+    transport != Transport.LocalShell && username.isBlank() -> UiText.Resource(R.string.error_username_required)
+    jumpHost?.needsPassphrase == true -> UiText.Resource(R.string.error_jump_host_passphrase_required, jumpHost.name)
+    else -> null
+}
+
 /**
  * Whether a running session would connect differently with [other]. The names don't
  * count, nor does choosing a session on connect, which only applies to new tabs, nor

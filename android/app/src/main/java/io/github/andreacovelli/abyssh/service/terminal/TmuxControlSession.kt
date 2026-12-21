@@ -312,7 +312,12 @@ internal class TmuxControlSession(
             reconnectAttempt = reconnectAttempt,
             error = _status.value.error.takeIf { reconnectAttempt > 0 },
         )
-        val failure = open()
+        val current = spec
+        current.loginError()?.let { error ->
+            _status.value = TmuxControlStatus(SessionStatus.Error, error)
+            return
+        }
+        val failure = open(current)
         if (failure != null) {
             // A failed first connect shows its error rather than retrying.
             val next = if (reconnectAttempt > 0) attempts.next() else null
@@ -338,12 +343,9 @@ internal class TmuxControlSession(
     // Connecting crosses JNI and the network, which throw many exception types; each failure
     // becomes the status the session's tabs show.
     @Suppress("TooGenericExceptionCaught")
-    private fun open(): UiText? = try {
-        val spec = spec
+    private fun open(spec: TabSpec): UiText? = try {
         when {
             !link.ssh.isAvailable() -> UiText.Resource(R.string.error_native_ssh_unavailable)
-
-            spec.username.isBlank() -> UiText.Resource(R.string.error_username_required)
 
             localNetwork?.blocks(spec.dialedHost) == true -> UiText.Resource(R.string.error_local_network_denied)
 

@@ -13,7 +13,7 @@ import io.github.andreacovelli.abyssh.service.ssh.SshConfigHost
 data class SshConfigImportPlan(
     /** The hosts to add. A jump host comes before the hosts that connect through it. */
     val hosts: List<HostProfile>,
-    /** Hosts in the file with the same address and user as a saved host. */
+    /** Hosts in the file with the same address, user and jump host as a saved host. */
     val alreadySaved: Int,
     val skipped: List<String>,
     val ignoredOptions: List<String>,
@@ -44,15 +44,17 @@ private class SshConfigImportPlanner(private val config: SshConfig, private val 
         data class New(val index: Int) : Place
     }
 
-    private class Known(val place: Place, val jump: Place?)
+    private class Known(val name: String, val place: Place, val jump: Place?)
 
     private val usedNames = existing.mapTo(mutableSetOf()) { it.name }
     private val known = existing
-        .groupBy({ Triple(it.host, it.port, it.username) }) { Known(Place.Saved(it.id), savedPlace(it.jumpHostId)) }
+        .groupBy({ Triple(it.host, it.port, it.username) }) {
+            Known(it.name, Place.Saved(it.id), savedPlace(it.jumpHostId))
+        }
         .mapValuesTo(mutableMapOf()) { (_, hosts) -> hosts.toMutableList() }
 
     // Where each host of the file that connects directly ended up, by alias.
-    private val directPlaces = mutableMapOf<String, Known>()
+    private val directPlaces = mutableMapOf<String, Place?>()
 
     private val hosts = mutableListOf<HostProfile>()
     private val newJumpHosts = mutableMapOf<Int, Int>()
@@ -83,14 +85,15 @@ private class SshConfigImportPlanner(private val config: SshConfig, private val 
 
     private fun savedPlace(id: Long?): Place? = id?.let(Place::Saved)
 
-    /** Plans [host], unless it is there already, and returns where it is. */
-    private fun add(host: SshConfigHost, jump: Place?): Known {
+    /** Plans [host], unless it is there already. Returns null when several saved hosts match. */
+    private fun add(host: SshConfigHost, jump: Place?): Place? {
         val username = host.user.orEmpty()
         val sameAddress = known.getOrPut(Triple(host.hostName, host.port, username)) { mutableListOf() }
-        // The same address behind two different jump hosts is two hosts.
-        sameAddress.firstOrNull { it.jump == null || jump == null || it.jump == jump }?.let {
+        // A direct connection and one through a jump host can reach different machines.
+        val sameRoute = sameAddress.filter { it.jump == jump }
+        if (sameRoute.isNotEmpty()) {
             alreadySaved += 1
-            return it
+            return (sameRoute.singleOrNull() ?: sameRoute.singleOrNull { it.name == host.alias })?.place
         }
         val index = hosts.size
         hosts += HostProfile(
@@ -102,7 +105,9 @@ private class SshConfigImportPlanner(private val config: SshConfig, private val 
             jumpHostId = (jump as? Place.Saved)?.id,
         )
         if (jump is Place.New) newJumpHosts[index] = jump.index
-        return Known(Place.New(index), jump).also(sameAddress::add)
+        val place = Place.New(index)
+        sameAddress += Known(host.alias, place, jump)
+        return place
     }
 
     /** The host that a `ProxyJump` [value] names, or null when there is none or it can't be a jump host. */
@@ -117,12 +122,12 @@ private class SshConfigImportPlanner(private val config: SshConfig, private val 
 
         config.hosts.firstOrNull { it.alias == target.host }?.let { inFile ->
             if (!matches(inFile.user.orEmpty(), inFile.port)) return null
-            // It is there but was saved with a jump host since, or has one in the file.
-            return directPlaces[inFile.alias]?.takeIf { it.jump == null }?.place
+            return directPlaces[inFile.alias]
         }
         val usable = existing.filter { it.canBeJumpHost && matches(it.username, it.port) }
-        val saved = usable.firstOrNull { it.name == target.host }
-            ?: usable.firstOrNull { it.host == target.host && it.port == target.port }
-        return savedPlace(saved?.id)
+        val matching = usable.filter { it.name == target.host }.ifEmpty {
+            usable.filter { it.host == target.host && it.port == target.port }
+        }
+        return savedPlace(matching.singleOrNull()?.id)
     }
 }

@@ -23,6 +23,7 @@ import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.data.secure.DataResetNotice
 import io.github.andreacovelli.abyssh.model.QuickConnectTarget
 import io.github.andreacovelli.abyssh.model.requiresAuthThrough
+import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
 import io.github.andreacovelli.abyssh.ui.screens.addserver.AddServerScreen
 import io.github.andreacovelli.abyssh.ui.screens.addserver.AddServerViewModel
 import io.github.andreacovelli.abyssh.ui.screens.keys.KeysViewModel
@@ -34,6 +35,7 @@ import io.github.andreacovelli.abyssh.ui.screens.serverlist.ServerListViewModel
 import io.github.andreacovelli.abyssh.ui.screens.settings.SettingsBackupViewModel
 import io.github.andreacovelli.abyssh.ui.screens.settings.SettingsScreen
 import io.github.andreacovelli.abyssh.ui.screens.settings.SettingsViewModel
+import io.github.andreacovelli.abyssh.ui.screens.terminal.ReconnectPassphraseDialog
 import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalScreen
 import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalViewModel
 import io.github.andreacovelli.abyssh.ui.security.AppLockGate
@@ -60,6 +62,7 @@ fun ApplicationNavController() {
             serverEditorRoutes(navController, application)
             terminalRoutes(navController, application)
         }
+        ReconnectPassphraseDialog(TerminalSessionRepository.getInstance(application).reconnectPassphrases)
     }
 }
 
