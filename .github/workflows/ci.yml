@@ -119,8 +119,16 @@ jobs:
           task: check:native
           seed-task: deps:zig
           install-args: java zig
-          cache-path: zig-src/zig-pkg
-          cache-key-files: zig-src/**/build.zig.zon
+          # Even --fetch=all compiles Zig's build runner into the global cache.
+          # Both Android targets use it. Zig keys it on the host CPU model, so a
+          # runner with another CPU compiles its own. Don't cache .zig-cache: Zig
+          # 0.17 recompiles every C file whose inode changed, as in a new checkout.
+          cache-path: &zig-cache |
+            zig-src/zig-pkg
+            ~/.cache/zig
+          cache-key-files: |
+            mise.toml
+            zig-src/**/build.zig.zon
 
   native-x86_64:
     name: Native x86_64
@@ -158,12 +166,12 @@ jobs:
           install_args: java zig
           cache_save: ${{ github.event_name == 'push' }}
 
-      - name: Restore Zig packages
+      - name: Restore Zig packages and build runner
         if: steps.library.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: zig-src/zig-pkg
-          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('zig-src/**/build.zig.zon') }}
+          path: *zig-cache
+          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'zig-src/**/build.zig.zon') }}
           restore-keys: deps-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build the x86_64 native library
@@ -203,8 +211,6 @@ jobs:
       fail-fast: false
       matrix:
         build: ${{ fromJSON(needs.changes.outputs.devices) }}
-    env:
-      SYSTEM_IMAGE: system-images;android-34;aosp_atd;x86_64
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -243,20 +249,16 @@ jobs:
             'android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: deps-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Install the emulator and system image
+      # Gradle runs dev34Setup alongside the APK build, including the system
+      # image download. Only the emulator binary is needed for the KVM check.
+      - name: Install the emulator and check KVM
+        timeout-minutes: 5
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "$SYSTEM_IMAGE" >/dev/null
-
-      - name: Enable KVM
-        run: |
+          if [[ ! -x "$ANDROID_HOME/emulator/emulator" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" >/dev/null
+          fi
           sudo chmod 666 /dev/kvm
           "$ANDROID_HOME/emulator/emulator" -accel-check
-
-      # Creating the AVD can stall, so give it its own deadline.
-      - name: Set up the managed device
-        working-directory: android
-        timeout-minutes: 5
-        run: ./gradlew dev34Setup --console=plain
 
       # SshConnectionTest logs in to this server and adds a key it makes to authorized_keys.
       # The server runs as the runner user with keys made for this job, and listens on
