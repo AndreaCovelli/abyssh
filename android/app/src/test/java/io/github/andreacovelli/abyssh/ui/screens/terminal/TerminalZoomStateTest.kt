@@ -93,6 +93,50 @@ class TerminalZoomStateTest {
     }
 
     @Test
+    fun `the keys step the scale around the middle of the frame`() {
+        val zoom = TerminalZoomState().apply { toggle() }
+        zoom.fit(size)
+        zoom.stepScale(1)
+        assertEquals(1.5f, zoom.scale)
+        // The middle of the canvas, scaled by 1.5 from the top left, stays in the middle.
+        assertEquals(Offset(-250f, -500f), zoom.offset)
+
+        zoom.stepScale(-1)
+        assertEquals(1f, zoom.scale)
+        assertEquals(Offset.Zero, zoom.offset)
+
+        zoom.stepScale(-1)
+        assertEquals(1f, zoom.scale)
+        repeat(20) { zoom.stepScale(1) }
+        assertEquals(6f, zoom.scale)
+    }
+
+    @Test
+    fun `the keys go from a pinched scale to the nearest step that way`() {
+        val zoom = TerminalZoomState().apply { toggle() }
+        zoom.fit(size)
+        zoom.transform(Offset.Zero, Offset.Zero, zoom = 1.7f, size = size)
+        zoom.stepScale(1)
+        assertEquals(2f, zoom.scale)
+
+        zoom.transform(Offset.Zero, Offset.Zero, zoom = 1.2f, size = size)
+        zoom.stepScale(-1)
+        assertEquals(2f, zoom.scale)
+    }
+
+    @Test
+    fun `resetting the scale stays in zoom mode`() {
+        val zoom = TerminalZoomState().apply { toggle() }
+        zoom.fit(size)
+        zoom.focusOnEntry(Offset(900f, 1900f), size)
+        zoom.resetScale()
+
+        assertTrue(zoom.active)
+        assertEquals(1f, zoom.scale)
+        assertEquals(Offset.Zero, zoom.offset)
+    }
+
+    @Test
     fun `a smaller frame pulls the offset back inside it`() {
         val zoom = TerminalZoomState().apply { toggle() }
         zoom.transform(Offset.Zero, pan = Offset(-1000f, -2000f), zoom = 2f, size = size)
