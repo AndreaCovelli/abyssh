@@ -112,7 +112,10 @@ pub fn Relay(comptime Channel: type) type {
             if (sent == .ended) return .ended;
             const received = self.copyToLocal();
             if (received == .ended) return .ended;
-            return if (sent == .progressed or received == .progressed) .progressed else .blocked;
+            if (sent == .progressed or received == .progressed) return .progressed;
+            // A read can consume a window adjustment without delivering any data.
+            // Retry the pending write once before sleeping on a now-empty socket.
+            return if (self.to_remote.isEmpty()) .blocked else self.copyToRemote();
         }
 
         fn copyToRemote(self: *Self) Step {
@@ -280,6 +283,31 @@ test "bytes go both ways" {
     _ = c.close(t.target);
     t.finish();
     _ = c.close(t.server);
+}
+
+test "a read that only enlarged the send window unblocks a pending write before polling" {
+    const WindowChannel = struct {
+        writable: *bool,
+
+        pub fn pump(_: @This()) bool {
+            return true;
+        }
+
+        pub fn read(self: @This(), _: []u8) Io {
+            self.writable.* = true;
+            return .blocked;
+        }
+
+        pub fn write(self: @This(), bytes: []const u8) Io {
+            return if (self.writable.*) .{ .bytes = bytes.len } else .blocked;
+        }
+    };
+    var writable = false;
+    var relay: Relay(WindowChannel) = .{ .channel = .{ .writable = &writable }, .local_fd = -1 };
+    relay.to_remote.bytes[0] = 'x';
+    relay.to_remote.filled(1);
+    try testing.expect(relay.step() == .progressed);
+    try testing.expect(relay.to_remote.isEmpty());
 }
 
 test "more than the buffers hold arrives whole when the reader is slow" {

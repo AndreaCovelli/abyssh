@@ -633,6 +633,7 @@
     <string name="error_native_ssh_unavailable">Native SSH unavailable. Check the ABI and NDK build.</string>
     <string name="error_local_network_denied">This host is on your local network. Allow Abyssh to find and connect to devices on your local network in its app settings, then try again</string>
     <string name="error_username_required">Username required</string>
+    <string name="error_jump_host_passphrase_required">Reconnect to enter the key passphrase for jump host %1$s.</string>
     <string name="error_connection_lost">Connection lost: %1$s</string>
     <string name="error_connection_interrupted">Connection interrupted</string>
     <string name="tmux_control_not_started">tmux did not start in control mode</string>

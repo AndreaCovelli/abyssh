@@ -151,4 +151,57 @@ class SshConfigImportTest {
         assertEquals(listOf("site-a", "site-b", "router-a", "router-b"), plan.hosts.map { it.name })
         assertEquals(1, plan.alreadySaved)
     }
+
+    @Test
+    fun `direct and routed connections to one address are distinct in either order`() {
+        val direct = host("local", "10.0.0.5")
+        val routed = host("remote", "10.0.0.5", jump = "web")
+        val plan = planSshConfigImport(config(direct, routed), listOf(existing))
+        assertEquals(listOf("local" to null, "remote" to 1L), plan.hosts.map { it.name to it.jumpHostId })
+        assertEquals(0, plan.alreadySaved)
+
+        val saved = plan.hosts.last().copy(id = 2L)
+        val again = planSshConfigImport(config(routed, direct), listOf(existing, saved))
+        assertEquals("local", again.hosts.single().name)
+        assertNull(again.hosts.single().jumpHostId)
+        assertEquals(1, again.alreadySaved)
+    }
+
+    @Test
+    fun `a saved gateway address must identify one account regardless of list order`() {
+        val other = existing.copy(id = 2, name = "work", username = "other")
+        val file = config(
+            host("ambiguous", "a", jump = "example.org"),
+            host("qualified", "b", jump = "other@example.org"),
+        )
+        for (saved in listOf(listOf(existing, other), listOf(other, existing))) {
+            val plan = planSshConfigImport(file, saved)
+            assertEquals(listOf(null, 2L), plan.hosts.map { it.jumpHostId })
+            assertEquals(listOf("ambiguous: example.org"), plan.unresolvedJumps)
+        }
+    }
+
+    @Test
+    fun `an ambiguous saved name does not fall back to an address match`() {
+        val saved = listOf(existing, existing.copy(id = 2, host = "b"), existing.copy(id = 3, name = "c", host = "web"))
+        val plan = planSshConfigImport(config(host("target", "inner", jump = "web")), saved)
+        assertEquals(listOf("target: web"), plan.unresolvedJumps)
+        assertNull(plan.hosts.single().jumpHostId)
+    }
+
+    @Test
+    fun `an alias in the file only reuses an unambiguous saved gateway`() {
+        val saved = listOf(existing, existing.copy(id = 2, name = "work"))
+        val plan = planSshConfigImport(
+            config(
+                host("other", "example.org"),
+                host("work", "example.org"),
+                host("ambiguous", "a", jump = "other"),
+                host("named", "b", jump = "work"),
+            ),
+            saved,
+        )
+        assertEquals(listOf("ambiguous: other"), plan.unresolvedJumps)
+        assertEquals(listOf(null, 2L), plan.hosts.map { it.jumpHostId })
+    }
 }

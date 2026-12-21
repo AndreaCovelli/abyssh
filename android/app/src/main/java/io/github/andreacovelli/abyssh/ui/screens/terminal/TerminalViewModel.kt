@@ -123,10 +123,12 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     fun reconnect() {
         val tab = sessionRepository.activeTab.value ?: return
-        if (tab.spec.usesRuntimeMultiplexer) {
-            multiplexer.reconnect(tab)
-        } else {
-            sessionRepository.reconnectTab(tab)
+        sessionRepository.reconnectPassphrases.whenReady(listOf(tab)) {
+            if (tab.spec.usesRuntimeMultiplexer) {
+                multiplexer.reconnect(tab)
+            } else {
+                sessionRepository.reconnectTab(tab)
+            }
         }
     }
 

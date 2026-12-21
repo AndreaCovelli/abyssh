@@ -270,16 +270,6 @@ fn closeSocket(fd: c_int) void {
     if (fd >= 0) _ = c.close(fd);
 }
 
-fn setSocketNonBlocking(fd: c_int) void {
-    const flags = c.fcntl(fd, c.F_GETFL, @as(c_int, 0));
-    if (flags < 0) {
-        return;
-    }
-    if (c.fcntl(fd, c.F_SETFL, flags | c.O_NONBLOCK) != 0) {
-        return;
-    }
-}
-
 fn clearHostKeyCopy(session: *NativeSshSession) void {
     if (session.hostkey_copy) |copy| allocator.free(copy);
     session.hostkey_copy = null;
@@ -622,7 +612,8 @@ fn connectSocket(session: *NativeSshSession, host: [:0]const u8, port: u16) !c_i
     while (cur) |info| : (cur = info.ai_next) {
         if (session.cancelled) return error.Cancelled;
         // CLOEXEC keeps the socket out of local shells, which would hold the session open.
-        const fd = c.socket(info.ai_family, info.ai_socktype | c.SOCK_CLOEXEC, info.ai_protocol);
+        // libssh2's non-blocking API still needs a non-blocking fd from the first handshake.
+        const fd = c.socket(info.ai_family, info.ai_socktype | c.SOCK_CLOEXEC | c.SOCK_NONBLOCK, info.ai_protocol);
         if (fd < 0) continue;
         if (connectWithin(session, fd, info)) {
             disableNagle(fd);
@@ -633,14 +624,8 @@ fn connectSocket(session: *NativeSshSession, host: [:0]const u8, port: u16) !c_i
     return if (session.cancelled) error.Cancelled else error.ConnectFailed;
 }
 
-/// Connects `fd` without blocking, so a cancel or `tcp_connect_timeout_ms` can end the
-/// attempt, then restores the socket's blocking mode.
+/// Connects a non-blocking socket so a cancel or `tcp_connect_timeout_ms` can end the attempt.
 fn connectWithin(session: *NativeSshSession, fd: c_int, info: *c.struct_addrinfo) bool {
-    const flags = c.fcntl(fd, c.F_GETFL, @as(c_int, 0));
-    if (flags < 0 or c.fcntl(fd, c.F_SETFL, flags | c.O_NONBLOCK) != 0) {
-        return c.connect(fd, info.ai_addr, info.ai_addrlen) == 0;
-    }
-    defer _ = c.fcntl(fd, c.F_SETFL, flags);
     if (c.connect(fd, info.ai_addr, info.ai_addrlen) == 0) return true;
     if (c.__errno().* != c.EINPROGRESS) return false;
 
@@ -1025,12 +1010,10 @@ fn openJumpChannel(session: *NativeSshSession, jump: *NativeSshSession, target: 
 fn startJumpRelay(session: *NativeSshSession, jump: *NativeSshSession, channel: *c.LIBSSH2_CHANNEL) ?c_int {
     var fds: [2]c_int = undefined;
     // CLOEXEC keeps the pair out of local shells, which would hold the session open.
-    if (c.socketpair(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_CLOEXEC, 0, &fds) != 0) {
+    if (c.socketpair(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_CLOEXEC | c.SOCK_NONBLOCK, 0, &fds) != 0) {
         setError(session, "Jump host relay failed: socketpair errno={}", .{c.__errno().*});
         return null;
     }
-    setSocketNonBlocking(jump.socket_fd);
-    setSocketNonBlocking(fds[1]);
     const jump_channel: JumpChannel = .{ .fd = jump.socket_fd, .session = jump.session.?, .channel = channel };
     session.relay = JumpRelay.start(allocator, jump_channel, fds[1]) catch |err| {
         setError(session, "Jump host relay failed: {s}", .{@errorName(err)});
@@ -1421,13 +1404,6 @@ fn startProcess(session: *NativeSshSession, channel: *c.LIBSSH2_CHANNEL, comptim
     }
 }
 
-/// Leaves the socket, the session, and `channel` non-blocking for the read loop.
-fn finishChannelSetup(session: *NativeSshSession, ssh_session: *c.LIBSSH2_SESSION, channel: *c.LIBSSH2_CHANNEL) void {
-    setSocketNonBlocking(session.socket_fd);
-    c.libssh2_session_set_blocking(ssh_session, 0);
-    c.libssh2_channel_set_blocking(channel, 0);
-}
-
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeOpenShell(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, cols: c.jint, rows: c.jint, width_px: c.jint, height_px: c.jint, term: c.jstring) callconv(.c) c.jboolean {
     _ = thiz;
     const session = sessionFromHandle(handle) orelse return c.JNI_FALSE;
@@ -1441,7 +1417,6 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     installChannel(session, channel);
     if (!requestPty(session, channel, term_slice, cols, rows, width_px, height_px)) return c.JNI_FALSE;
     if (!startProcess(session, channel, "shell", null, "Shell")) return c.JNI_FALSE;
-    finishChannelSetup(session, ssh_session, channel);
     return c.JNI_TRUE;
 }
 
@@ -1468,7 +1443,6 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
         return c.JNI_FALSE;
     }
     installChannel(session, channel);
-    finishChannelSetup(session, ssh_session, channel);
     return c.JNI_TRUE;
 }
 
@@ -1493,7 +1467,6 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     installChannel(session, channel);
     if (!requestPty(session, channel, term_slice, cols, rows, width_px, height_px)) return c.JNI_FALSE;
     if (!startProcess(session, channel, "exec", command_slice, "Exec")) return c.JNI_FALSE;
-    finishChannelSetup(session, ssh_session, channel);
     return c.JNI_TRUE;
 }
 

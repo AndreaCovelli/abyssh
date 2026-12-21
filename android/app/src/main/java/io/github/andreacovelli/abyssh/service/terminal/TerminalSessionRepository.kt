@@ -108,6 +108,7 @@ class TerminalSessionRepository private constructor(application: Application) {
 
     private val _tabs = MutableStateFlow<List<TabSession>>(emptyList())
     val tabs: StateFlow<List<TabSession>> = _tabs.asStateFlow()
+    internal val reconnectPassphrases = ReconnectPassphrases { _tabs.value }
 
     private val _activeTabId = MutableStateFlow<String?>(null)
     val activeTabId: StateFlow<String?> = _activeTabId.asStateFlow()
@@ -405,9 +406,9 @@ class TerminalSessionRepository private constructor(application: Application) {
     }
 
     /** Reconnects tabs after [applyHostUpdate], picking a multiplexer session where needed. */
-    fun reconnectTabs(tabs: List<TabSession>) {
+    fun reconnectTabs(tabs: List<TabSession>) = reconnectPassphrases.whenReady(tabs) { ready ->
         // The tabs of one tmux control session share its connection.
-        tabs.distinctBy { it.engine.tmuxControl ?: it }.forEach { tab ->
+        ready.distinctBy { it.engine.tmuxControl ?: it }.forEach { tab ->
             val spec = tab.spec
             if (!spec.usesRuntimeMultiplexer || !spec.multiplexerSessionName.isNullOrBlank()) {
                 reopenOrReconnect(tab)
@@ -437,6 +438,7 @@ class TerminalSessionRepository private constructor(application: Application) {
 
     /** Closes every tab, any multiplexer check that is waiting on the user, and the logins the checks left idle. */
     fun disconnect() {
+        reconnectPassphrases.cancel()
         preflight.cancel()
         IdleSshLogins.shared.closeAll()
         tmuxTabs.endAll()

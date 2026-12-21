@@ -174,12 +174,13 @@ internal class SessionConnection(
     private suspend fun preconditionFailure(spec: TabSpec): UiText? {
         val bridge = emulator.bridge
         val remote = spec.transport != Transport.LocalShell
+        val loginError = spec.loginError()
         return when {
             !bridge.isLoaded() -> UiText.Resource(R.string.error_native_terminal_unavailable, bridge.nativeStatus())
 
             transports.unavailableReason(spec.transport) != null -> transports.unavailableReason(spec.transport)
 
-            remote && spec.username.isBlank() -> UiText.Resource(R.string.error_username_required)
+            loginError != null -> loginError
 
             // Checked before the multiplexer probe, which already connects to the host.
             remote && localNetwork != null && scope.offSessionThread { localNetwork.blocks(spec.dialedHost) } ->
@@ -384,10 +385,8 @@ internal class SessionConnection(
     // feed the retry loop or final error state.
     @Suppress("TooGenericExceptionCaught")
     private suspend fun reconnectOnce(spec: TabSpec, attempt: Int): Boolean {
-        if (spec.transport != Transport.LocalShell && spec.username.isBlank()) {
-            state.update {
-                it.copy(status = SessionStatus.Error, error = UiText.Resource(R.string.error_username_required))
-            }
+        spec.loginError()?.let { error ->
+            state.update { it.copy(status = SessionStatus.Error, error = error) }
             return true
         }
         return try {

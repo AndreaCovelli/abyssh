@@ -120,9 +120,8 @@ class NativeSshService(
 
     /**
      * Cancels the connection: a TCP connect, handshake, or channel open that is waiting
-     * fails at once with "Connection cancelled". Authentication, which libssh2 runs in
-     * blocking mode, and host name lookup still run to the end. Safe to call from any
-     * thread, and does nothing when no connection was started.
+     * fails at once with "Connection cancelled". Host name lookup still runs to the end.
+     * Safe to call from any thread, and does nothing when no connection was started.
      */
     fun cancelConnect() = cancellation.cancel()
 
