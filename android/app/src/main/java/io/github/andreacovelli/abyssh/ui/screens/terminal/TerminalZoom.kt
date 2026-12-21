@@ -30,17 +30,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
 import io.github.andreacovelli.abyssh.ui.terminal.TerminalGestureConfig
 import io.github.andreacovelli.abyssh.ui.terminal.rememberTerminalGestureConfig
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.pow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -50,6 +57,18 @@ private const val MAX_ZOOM = 6f
 
 /** How far zoom mode magnifies when it starts, and when a double tap zooms in. */
 private const val FOCUS_ZOOM = 2f
+
+/** How far Ctrl with plus or minus steps the scale. */
+private const val KEY_ZOOM_STEP = 0.5f
+
+/** Leeway for a scale that is already on a step, so Ctrl+plus doesn't skip the next one. */
+private const val KEY_ZOOM_SLACK = 0.01f
+
+/** How much Ctrl with one mouse wheel notch magnifies or shrinks. */
+private const val WHEEL_ZOOM_PER_NOTCH = 1.2f
+
+/** How far one mouse wheel notch pans, as Compose's scrollable lists scroll. */
+private val WHEEL_PAN_PER_NOTCH = 64.dp
 
 /**
  * Zoom mode: magnifies the drawn terminal without changing its font size, so the grid
@@ -71,6 +90,9 @@ internal class TerminalZoomState {
 
     // Set by [toggle] until the frame knows its size and zooms in on the cursor.
     private var pendingFocus = false
+
+    // The frame's size, from [fit], for the keys, which don't come with one.
+    private var frame = Size.Zero
 
     fun toggle() {
         if (active) {
@@ -101,11 +123,23 @@ internal class TerminalZoomState {
      */
     fun transform(centroid: Offset, pan: Offset, zoom: Float, size: Size): Boolean {
         val before = scale to offset
-        val newScale = (scale * zoom).coerceIn(1f, MAX_ZOOM)
-        // Keeps the point under the fingers under them while the scale changes.
-        place(newScale, centroid - (centroid - offset) * (newScale / scale) + pan, size)
+        scaleAround(centroid, scale * zoom, pan, size)
         return (scale to offset) != before
     }
+
+    /**
+     * Ctrl with plus or minus: moves the scale [steps] steps of [KEY_ZOOM_STEP] around the
+     * middle of the frame. A scale a pinch left between steps goes to the nearest step
+     * that way.
+     */
+    fun stepScale(steps: Int) {
+        val current = scale / KEY_ZOOM_STEP
+        val step = if (steps > 0) floor(current + KEY_ZOOM_SLACK) else ceil(current - KEY_ZOOM_SLACK)
+        scaleAround(frame.center, (step + steps) * KEY_ZOOM_STEP, Offset.Zero, frame)
+    }
+
+    /** Ctrl+0: shows the whole terminal again, staying in zoom mode. */
+    fun resetScale() = place(1f, Offset.Zero, frame)
 
     /** A double tap: zooms in on [focus], or back out to the whole terminal. */
     fun toggleFocus(focus: Offset, size: Size) {
@@ -113,11 +147,20 @@ internal class TerminalZoomState {
     }
 
     /** Keeps the canvas covering a frame that changed size. */
-    fun fit(size: Size) = place(scale, offset, size)
+    fun fit(size: Size) {
+        frame = size
+        place(scale, offset, size)
+    }
 
     /** Magnifies [focus], given in unzoomed canvas pixels, and centers it. */
     private fun zoomOn(focus: Offset, size: Size) {
         place(FOCUS_ZOOM, size.center - focus * FOCUS_ZOOM, size)
+    }
+
+    /** Scales to [newScale] keeping [centroid] in place, then moves by [pan]. */
+    private fun scaleAround(centroid: Offset, newScale: Float, pan: Offset, size: Size) {
+        val clamped = newScale.coerceIn(1f, MAX_ZOOM)
+        place(clamped, centroid - (centroid - offset) * (clamped / scale) + pan, size)
     }
 
     private fun place(newScale: Float, newOffset: Offset, size: Size) {
@@ -153,6 +196,10 @@ private class ZoomPanFling(
     /** Whether the touch going on, or the last one, stopped a fling; it isn't a tap then. */
     var stoppedFling = false
         private set
+
+    fun stop() {
+        job?.cancel()
+    }
 
     suspend fun PointerInputScope.track(size: () -> Size) = coroutineScope {
         val flingScope = this
@@ -194,10 +241,37 @@ private class ZoomPanFling(
 }
 
 /**
+ * Mouse wheel and touchpad scrolling in zoom mode: with Ctrl, it zooms around the
+ * pointer; without, it pans, sideways with Shift on a wheel that only turns one way.
+ */
+private suspend fun PointerInputScope.trackWheel(zoom: TerminalZoomState, fling: ZoomPanFling, size: () -> Size) {
+    val panPerNotch = WHEEL_PAN_PER_NOTCH.toPx()
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull()
+            if (event.type != PointerEventType.Scroll || change == null) continue
+            fling.stop()
+            val delta = change.scrollDelta
+            val mods = event.keyboardModifiers
+            if (mods.isCtrlPressed) {
+                // The wheel turned away from the user, a negative delta, zooms in.
+                zoom.transform(change.position, Offset.Zero, WHEEL_ZOOM_PER_NOTCH.pow(-delta.y), size())
+            } else {
+                val sideways = mods.isShiftPressed && delta.x == 0f
+                val pan = if (sideways) Offset(delta.y, 0f) else delta
+                zoom.transform(Offset.Zero, -pan * panPerNotch, 1f, size())
+            }
+            change.consume()
+        }
+    }
+}
+
+/**
  * Draws [content] at [zoom]'s scale and offset. While zoom mode is on, a pinch zooms,
  * a drag pans and flings on when lifted, a double tap zooms in or out, a tap calls
- * [onTap], and back leaves zoom mode; the terminal underneath gets none of these
- * touches.
+ * [onTap], the mouse wheel pans or, with Ctrl, zooms, and back leaves zoom mode; the
+ * terminal underneath gets none of this input.
  */
 @Composable
 internal fun TerminalZoomFrame(
@@ -235,6 +309,7 @@ internal fun TerminalZoomFrame(
                 modifier = Modifier
                     .matchParentSize()
                     .pointerInput(fling) { with(fling) { track { size } } }
+                    .pointerInput(fling) { trackWheel(zoom, fling) { size } }
                     .pointerInput(zoom) {
                         detectTransformGestures { centroid, pan, gestureZoom, _ ->
                             zoom.transform(centroid, pan, gestureZoom, size)

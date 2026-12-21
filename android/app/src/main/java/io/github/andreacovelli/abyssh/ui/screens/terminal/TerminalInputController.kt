@@ -328,7 +328,7 @@ internal class TerminalInputController(
         val promptJump = promptJumpShortcut(key, mods)
         // Without a screen yet, keys reach the program, as on the alternate screen.
         val alternateScreen = vm.activeTab.value?.sessionState?.value?.snapshot?.alternateScreen != false
-        val viewKey = terminalViewKey(key, mods, alternateScreen)
+        val viewKey = terminalViewKey(key, codepoint, mods, alternateScreen)
         when {
             viewKey != null -> if (action != GhosttyKeyAction.Release) onViewKey(viewKey)
 

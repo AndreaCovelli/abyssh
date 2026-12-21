@@ -400,17 +400,25 @@ private fun BoxScope.TerminalLayers(
     var pinchZoomSteps by remember { mutableIntStateOf(0) }
     SideEffect {
         input.onViewKey = { viewKey ->
+            val zoom = host.overlay.zoom
             when (viewKey) {
                 is TerminalViewKey.ScrollPages -> vm.input.scrollPages(viewKey.pages)
 
-                is TerminalViewKey.FontSize ->
+                // Zoom mode leaves the font size alone, so the keys step its scale instead.
+                is TerminalViewKey.FontSize -> if (zoom.active) {
+                    zoom.stepScale(viewKey.step)
+                } else {
                     host.onFontSizeChange((host.fontSizeSp.roundToInt() + viewKey.step).toFloat())
+                }
 
-                TerminalViewKey.ResetFontSize ->
+                TerminalViewKey.ResetFontSize -> if (zoom.active) {
+                    zoom.resetScale()
+                } else {
                     host.onFontSizeChange(SettingsRepository.DEFAULT_TERMINAL_FONT_SIZE)
+                }
             }
-            // Shows the new size, as pinch zoom does.
-            if (viewKey !is TerminalViewKey.ScrollPages) pinchZoomSteps++
+            // Shows the new size, as pinch zoom does; zoom mode shows its own scale.
+            if (viewKey !is TerminalViewKey.ScrollPages && !zoom.active) pinchZoomSteps++
         }
     }
     TerminalZoomFrame(zoom = host.overlay.zoom, snapshot = snapshot, onTap = input::requestFocus) {
