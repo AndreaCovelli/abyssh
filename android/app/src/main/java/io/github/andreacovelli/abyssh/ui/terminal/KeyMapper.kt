@@ -181,6 +181,17 @@ object KeyMapper {
 
             KeyEvent.KEYCODE_SLASH -> MappedKey(key = GhosttyKey.slash, codepoint = 0, mods = mods)
 
+            in NUMPAD_DIGITS -> {
+                // Without Num Lock these keys move the cursor: unhandled, Android sends
+                // their fallback key, such as an arrow for 8.
+                if (metaState and KeyEvent.META_NUM_LOCK_ON == 0) return null
+                numpadKey(keyCode, mods)
+            }
+
+            // Mapped here rather than by what they type, which Android leaves empty while
+            // Ctrl is held, so Ctrl with them reaches the terminal too.
+            in NUMPAD_KEYS -> numpadKey(keyCode, mods)
+
             else -> {
                 if (codepoint == 0) return null
                 MappedKey(key = 0, codepoint = codepoint, mods = mods)
@@ -273,6 +284,38 @@ object KeyMapper {
         if (unicodeChar == plainUnicodeChar) return null
         return StringBuilder().appendCodePoint(unicodeChar).toString()
     }
+
+    private fun numpadKey(keyCode: Int, mods: Int): MappedKey {
+        val (key, char) = NUMPAD_KEYS.getValue(keyCode)
+        return MappedKey(key = key, codepoint = char.code, mods = mods)
+    }
+
+    /** Number pad keys, as Ghostty's own number pad keys and the character each types. */
+    private val NUMPAD_KEYS = mapOf(
+        KeyEvent.KEYCODE_NUMPAD_0 to (GhosttyKey.numpad0 to '0'),
+        KeyEvent.KEYCODE_NUMPAD_1 to (GhosttyKey.numpad1 to '1'),
+        KeyEvent.KEYCODE_NUMPAD_2 to (GhosttyKey.numpad2 to '2'),
+        KeyEvent.KEYCODE_NUMPAD_3 to (GhosttyKey.numpad3 to '3'),
+        KeyEvent.KEYCODE_NUMPAD_4 to (GhosttyKey.numpad4 to '4'),
+        KeyEvent.KEYCODE_NUMPAD_5 to (GhosttyKey.numpad5 to '5'),
+        KeyEvent.KEYCODE_NUMPAD_6 to (GhosttyKey.numpad6 to '6'),
+        KeyEvent.KEYCODE_NUMPAD_7 to (GhosttyKey.numpad7 to '7'),
+        KeyEvent.KEYCODE_NUMPAD_8 to (GhosttyKey.numpad8 to '8'),
+        KeyEvent.KEYCODE_NUMPAD_9 to (GhosttyKey.numpad9 to '9'),
+        KeyEvent.KEYCODE_NUMPAD_DOT to (GhosttyKey.numpadDecimal to '.'),
+        KeyEvent.KEYCODE_NUMPAD_ADD to (GhosttyKey.numpadAdd to '+'),
+        KeyEvent.KEYCODE_NUMPAD_SUBTRACT to (GhosttyKey.numpadSubtract to '-'),
+        KeyEvent.KEYCODE_NUMPAD_MULTIPLY to (GhosttyKey.numpadMultiply to '*'),
+        KeyEvent.KEYCODE_NUMPAD_DIVIDE to (GhosttyKey.numpadDivide to '/'),
+        KeyEvent.KEYCODE_NUMPAD_EQUALS to (GhosttyKey.numpadEqual to '='),
+        KeyEvent.KEYCODE_NUMPAD_COMMA to (GhosttyKey.numpadComma to ','),
+        KeyEvent.KEYCODE_NUMPAD_LEFT_PAREN to (GhosttyKey.numpadParenLeft to '('),
+        KeyEvent.KEYCODE_NUMPAD_RIGHT_PAREN to (GhosttyKey.numpadParenRight to ')'),
+    )
+
+    /** The number pad keys that type only with Num Lock on. */
+    private val NUMPAD_DIGITS =
+        (KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9).toSet() + KeyEvent.KEYCODE_NUMPAD_DOT
 
     private fun translateMods(metaState: Int): Int {
         var mods = 0
