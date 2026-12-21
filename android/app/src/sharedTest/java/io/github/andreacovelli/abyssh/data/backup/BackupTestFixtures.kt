@@ -15,6 +15,9 @@ internal const val V5_FIELDS_SIZE = Int.SIZE_BYTES
 // What payload v6 added after v5's fields, when empty: the group and the favourite flag.
 internal const val V6_FIELDS_SIZE = Int.SIZE_BYTES + ENCODED_BOOLEAN_SIZE
 
+// What payload v7 added after v6's fields, for a host with no jump host.
+internal const val V7_FIELDS_SIZE = ENCODED_BOOLEAN_SIZE
+
 internal fun samplePayload(
     tmuxControlMode: Boolean = false,
     chooseSessionOnConnect: Boolean = false,

@@ -529,7 +529,7 @@ class AbysshBackupCoreTest {
             samplePayload(chooseSessionOnConnect = true, keepaliveIntervalSeconds = 0),
         )
         writeIntAt(v5, offset = Int.SIZE_BYTES, value = 4)
-        val v4 = v5.copyOf(v5.size - V6_FIELDS_SIZE - V5_FIELDS_SIZE)
+        val v4 = v5.copyOf(v5.size - V7_FIELDS_SIZE - V6_FIELDS_SIZE - V5_FIELDS_SIZE)
 
         val decoded = AbysshBackupCodec.decodePayload(v4)
 
@@ -540,7 +540,7 @@ class AbysshBackupCoreTest {
     @Test
     fun payloadDecodeRejectsNegativeKeepaliveInterval() {
         val bytes = AbysshBackupCodec.encodePayload(samplePayload())
-        writeIntAt(bytes, offset = bytes.size - V6_FIELDS_SIZE - Int.SIZE_BYTES, value = -1)
+        writeIntAt(bytes, offset = bytes.size - V7_FIELDS_SIZE - V6_FIELDS_SIZE - Int.SIZE_BYTES, value = -1)
 
         assertThrows(BackupFormatException::class.java) {
             AbysshBackupCodec.decodePayload(bytes)
@@ -551,7 +551,7 @@ class AbysshBackupCoreTest {
     fun payloadV3DefaultsChooseSessionOnConnectToOff() {
         val v5 = AbysshBackupCodec.encodePayload(samplePayload(tmuxControlMode = true, chooseSessionOnConnect = true))
         writeIntAt(v5, offset = Int.SIZE_BYTES, value = 3)
-        val v3 = v5.copyOf(v5.size - V6_FIELDS_SIZE - V5_FIELDS_SIZE - ENCODED_BOOLEAN_SIZE)
+        val v3 = v5.copyOf(v5.size - V7_FIELDS_SIZE - V6_FIELDS_SIZE - V5_FIELDS_SIZE - ENCODED_BOOLEAN_SIZE)
 
         val decoded = AbysshBackupCodec.decodePayload(v3)
 
@@ -563,7 +563,7 @@ class AbysshBackupCoreTest {
     fun payloadV2DefaultsTmuxControlModeToOff() {
         val v5 = AbysshBackupCodec.encodePayload(samplePayload(tmuxControlMode = true))
         writeIntAt(v5, offset = Int.SIZE_BYTES, value = 2)
-        val v2 = v5.copyOf(v5.size - V6_FIELDS_SIZE - V5_FIELDS_SIZE - 2 * ENCODED_BOOLEAN_SIZE)
+        val v2 = v5.copyOf(v5.size - V7_FIELDS_SIZE - V6_FIELDS_SIZE - V5_FIELDS_SIZE - 2 * ENCODED_BOOLEAN_SIZE)
 
         val decoded = AbysshBackupCodec.decodePayload(v2)
 
@@ -576,7 +576,7 @@ class AbysshBackupCoreTest {
         val v5 = AbysshBackupCodec.encodePayload(samplePayload())
         writeIntAt(v5, offset = Int.SIZE_BYTES, value = 1)
         val v1 = v5.copyOf(
-            v5.size - V6_FIELDS_SIZE - V5_FIELDS_SIZE - 2 * ENCODED_BOOLEAN_SIZE -
+            v5.size - V7_FIELDS_SIZE - V6_FIELDS_SIZE - V5_FIELDS_SIZE - 2 * ENCODED_BOOLEAN_SIZE -
                 encodedNullableStringSize(MultiplexerType.Tmux.id),
         )
 
@@ -665,7 +665,7 @@ class AbysshBackupCoreTest {
     private fun asVersion(version: Int, payload: BackupPayload): ByteArray {
         val encoded = AbysshBackupCodec.encodePayload(payload)
         writeIntAt(encoded, offset = Int.SIZE_BYTES, value = version)
-        return encoded.copyOf(encoded.size - V6_FIELDS_SIZE)
+        return encoded.copyOf(encoded.size - V7_FIELDS_SIZE - V6_FIELDS_SIZE)
     }
 
     private fun encodedNullableStringSize(value: String): Int =

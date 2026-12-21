@@ -47,6 +47,7 @@ is a fork of [jossephus/chuchu](https://github.com/jossephus/chuchu).
 - An SFTP file browser that streams transfers of any size, resumes them after a failure,
   and creates and renames folders
 - Host groups, favourites, and sorting by last connected
+- Jump hosts: connect through another saved host, like `ProxyJump` in OpenSSH
 - Quick connect from `user@host:port`, and import of hosts from an `ssh_config` file
 - Ed25519 key generation, and import of existing keys
 - Encrypted export and import of hosts and keys

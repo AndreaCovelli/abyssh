@@ -52,9 +52,15 @@ internal class HostKeyVerifier(private val store: HostKeyStore) : HostKeyPolicy 
 
     override fun trustedAlgorithms(host: String, port: Int): List<String> = store.storedAlgorithms(host, port)
 
+    override fun isTrusted(host: String, port: Int, algorithm: String, keyBytes: ByteArray): Boolean =
+        store.check(host, port, algorithm, keyBytes) is HostKeyCheck.Match
+
     fun respond(accepted: Boolean) {
-        decision?.complete(accepted)
+        // Cleared first: accepting a jump host's key lets the session go on to ask about the
+        // target's, and that prompt must stay.
+        val answered = decision
         clear()
+        answered?.complete(accepted)
     }
 
     fun cancel() {

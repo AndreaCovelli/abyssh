@@ -8,13 +8,19 @@ import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "host_profiles",
-    indices = [Index(value = ["name"]), Index(value = ["keyId"])],
+    indices = [Index(value = ["name"]), Index(value = ["keyId"]), Index(value = ["jumpHostId"])],
     foreignKeys = [
         ForeignKey(
             entity = SshKey::class,
             parentColumns = ["id"],
             childColumns = ["keyId"],
             onDelete = ForeignKey.SET_NULL,
+        ),
+        // No action on delete, so a host that others connect through can't be deleted.
+        ForeignKey(
+            entity = HostProfile::class,
+            parentColumns = ["id"],
+            childColumns = ["jumpHostId"],
         ),
     ],
 )
@@ -53,6 +59,10 @@ data class HostProfile(
     // When a session on this host last connected, or 0 for never.
     @ColumnInfo(defaultValue = "0")
     val lastConnectedAtEpochMs: Long = 0L,
+    // The saved host to connect through, or null to connect directly. That host connects
+    // directly itself; see canBeJumpHost.
+    @ColumnInfo(defaultValue = "NULL")
+    val jumpHostId: Long? = null,
 ) {
     // Leaves out the password and key passphrase, so logging a host can't leak them.
     override fun toString(): String =
@@ -66,6 +76,14 @@ data class HostProfile(
  */
 val HostProfile.needsSetup: Boolean
     get() = username.isBlank() || (authMethod.usesKey && keyId == null)
+
+/** Whether other hosts can connect through this one: a connection goes through one jump host at most. */
+val HostProfile.canBeJumpHost: Boolean
+    get() = jumpHostId == null && transport != Transport.LocalShell
+
+/** Whether connecting asks the user to verify first, for this host or for [jumpHost], which it connects through. */
+fun HostProfile.requiresAuthThrough(jumpHost: HostProfile?): Boolean =
+    requireAuthOnConnect || jumpHost?.requireAuthOnConnect == true
 
 const val DEFAULT_KEEPALIVE_INTERVAL_SECONDS = 30
 

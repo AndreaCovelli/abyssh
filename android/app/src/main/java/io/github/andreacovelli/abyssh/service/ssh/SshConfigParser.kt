@@ -10,13 +10,15 @@ data class SshConfigHost(
     /** Null when the file names no user for this host. */
     val user: String?,
     val hasIdentityFile: Boolean,
+    /** The `ProxyJump` value as written, or null when the host connects directly. */
+    val proxyJump: String? = null,
 )
 
 data class SshConfig(
     val hosts: List<SshConfigHost>,
     /** The directives left out, as written: wildcard hosts, `Include`, `Match`, and invalid hosts. */
     val skipped: List<String>,
-    /** The names of the options nothing reads, such as `ProxyJump`, each once. */
+    /** The names of the options nothing reads, such as `ForwardAgent`, each once. */
     val ignoredOptions: List<String>,
 )
 
@@ -32,6 +34,7 @@ object SshConfigParser {
         var portInvalid = false
         var user: String? = null
         var identity: Boolean? = null
+        var proxyJump: String? = null
     }
 
     private class Parse {
@@ -81,6 +84,8 @@ object SshConfigParser {
                 }
             }
 
+            "proxyjump" -> applyOption(parse, args) { value -> if (proxyJump == null) proxyJump = value }
+
             else -> if (parse.current.isNotEmpty()) parse.ignored.putIfAbsent(keyword.lowercase(), keyword)
         }
     }
@@ -115,6 +120,7 @@ object SshConfigParser {
             port = global.port ?: builder.port ?: DEFAULT_PORT,
             user = (global.user ?: builder.user)?.takeUnless { '%' in it },
             hasIdentityFile = (global.identity ?: false) || (builder.identity ?: false),
+            proxyJump = (global.proxyJump ?: builder.proxyJump)?.takeUnless { it.equals("none", ignoreCase = true) },
         )
     }
 

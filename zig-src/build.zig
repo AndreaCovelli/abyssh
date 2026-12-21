@@ -252,10 +252,10 @@ pub fn build(b: *std.Build) void {
 
     // Zig tests that need no JNI or NDK, on the host: the backup container format, the
     // fling cap for full-screen programs, how a paused SSH channel is read, when an SSH
-    // connection that hears nothing counts as lost, the scaling of oversized Kitty
+    // connection that hears nothing counts as lost, the relay behind a jump host, the scaling of oversized Kitty
     // images, the Kitty image cache, which runs Ghostty's terminal, and the key encoding
     // options, checked against Ghostty's encoder.
-    const test_step = b.step("test", "Run the backup, scroll, output pause, keepalive, SFTP path, Kitty image, and key encoding tests on the host");
+    const test_step = b.step("test", "Run the backup, scroll, output pause, keepalive, SFTP path, jump host relay, Kitty image, and key encoding tests on the host");
     const host = b.graph.host;
     const backup_tests = b.addTest(.{
         .name = "backup-tests",
@@ -300,6 +300,15 @@ pub fn build(b: *std.Build) void {
         }),
     });
     test_step.dependOn(&b.addRunArtifact(sftp_paths_tests).step);
+    const jump_relay_tests = b.addTest(.{
+        .name = "ssh-jump-relay-tests",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/bridge/ssh_jump_relay.zig"),
+            .target = host,
+            .link_libc = true,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(jump_relay_tests).step);
     const downscale_module = b.createModule(.{
         .root_source_file = b.path("src/bridge/image_downscale.zig"),
         .target = host,

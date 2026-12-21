@@ -1,7 +1,13 @@
 package io.github.andreacovelli.abyssh.data.db
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import io.github.andreacovelli.abyssh.data.backup.AbysshBackupRepository
+import io.github.andreacovelli.abyssh.data.backup.BackupHostProfile
+import io.github.andreacovelli.abyssh.data.backup.BackupPayload
+import io.github.andreacovelli.abyssh.data.repository.HostRepository
+import io.github.andreacovelli.abyssh.data.repository.SshConfigImportPlan
 import io.github.andreacovelli.abyssh.data.secure.SecretBox
 import io.github.andreacovelli.abyssh.model.AuthMethod
 import io.github.andreacovelli.abyssh.model.HostProfile
@@ -192,5 +198,69 @@ class SealedDaoTest {
         )
         db.sshKeyDao().deleteById(keyId)
         assertNull(db.hostProfileDao().getById(hostId)!!.keyId)
+    }
+
+    @Test
+    fun `saving a jump host keeps the hosts that connect through it, and it can't be deleted`() = runTest {
+        val dao = db.hostProfileDao()
+        val jumpId = dao.insert(HostProfile(name = "bastion", host = "b", username = "me"))
+        val id = dao.insert(HostProfile(name = "inner", host = "10.0.0.1", username = "me", jumpHostId = jumpId))
+
+        // Saving replaces the row, which must not clear the reference to it.
+        dao.insert(dao.getById(jumpId)!!.copy(name = "gateway"))
+        assertEquals(jumpId, dao.getById(id)!!.jumpHostId)
+        assertEquals(listOf("inner"), HostRepository(dao).namesConnectingThrough(jumpId))
+
+        val refused = runCatching { dao.delete(dao.getById(jumpId)!!) }.exceptionOrNull()
+        assertTrue(refused is SQLiteConstraintException)
+        dao.delete(dao.getById(id)!!)
+        dao.delete(dao.getById(jumpId)!!)
+        assertTrue(dao.getAll().isEmpty())
+    }
+
+    @Test
+    fun `an ssh_config import saves the links between its hosts`() = runTest {
+        val dao = db.hostProfileDao()
+        val savedId = dao.insert(HostProfile(name = "saved", host = "s", username = "me"))
+        HostRepository(dao).insertForImport(
+            SshConfigImportPlan(
+                hosts = listOf(
+                    HostProfile(name = "bastion", host = "b", username = "me"),
+                    HostProfile(name = "a", host = "10.0.0.1", username = "me"),
+                    HostProfile(name = "b", host = "10.0.0.2", username = "me", jumpHostId = savedId),
+                ),
+                alreadySaved = 0,
+                skipped = emptyList(),
+                ignoredOptions = emptyList(),
+                newJumpHosts = mapOf(1 to 0),
+            ),
+        )
+        val hosts = dao.getAll().associateBy { it.name }
+        assertEquals(hosts.getValue("bastion").id, hosts.getValue("a").jumpHostId)
+        assertEquals(savedId, hosts.getValue("b").jumpHostId)
+    }
+
+    @Test
+    fun `a backup restores jump hosts once, whichever order it lists them in`() = runTest {
+        val payload = BackupPayload(
+            keys = emptyList(),
+            hosts = listOf(
+                HostProfile(id = 5, name = "inner", host = "10.0.0.1", username = "me", jumpHostId = 9),
+                HostProfile(id = 9, name = "bastion", host = "b", username = "me"),
+            ).map(BackupHostProfile::fromEntity),
+        )
+        val backups = AbysshBackupRepository(db)
+        assertEquals(2, backups.importPayload(payload).importedHosts)
+        assertEquals(2, backups.importPayload(payload).skippedHosts)
+
+        val hosts = db.hostProfileDao().getAll().associateBy { it.name }
+        assertEquals(2, hosts.size)
+        assertEquals(hosts.getValue("bastion").id, hosts.getValue("inner").jumpHostId)
+
+        // A host added later still finds the jump host saved before.
+        val added = payload.hosts.first().copy(id = 6, name = "second", host = "10.0.0.2")
+        backups.importPayload(payload.copy(hosts = payload.hosts + added))
+        val second = db.hostProfileDao().getAll().single { it.name == "second" }
+        assertEquals(hosts.getValue("bastion").id, second.jumpHostId)
     }
 }

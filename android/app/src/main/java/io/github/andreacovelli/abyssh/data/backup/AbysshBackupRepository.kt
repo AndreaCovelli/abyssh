@@ -48,12 +48,14 @@ class AbysshBackupRepository(private val db: AppDatabase) {
         }
 
         var importedHosts = 0
+        val insertedHostIds = mutableMapOf<Long, Long>()
         plan.hostActions.forEach { action ->
             check(action.host.id == 0L) { "Imported hosts must not preserve exported ids" }
             val localKeyId = action.keyActionIndex?.let { insertedKeyIdsByActionIndex[it] }
                 ?: action.host.keyId
-            val host = action.host.copy(keyId = localKeyId)
-            db.hostProfileDao().insertForImport(host)
+            val jumpHostId = action.newJumpHostExportedId?.let(insertedHostIds::getValue) ?: action.host.jumpHostId
+            val host = action.host.copy(keyId = localKeyId, jumpHostId = jumpHostId)
+            insertedHostIds[action.exportedId] = db.hostProfileDao().insertForImport(host)
             importedHosts += 1
         }
 

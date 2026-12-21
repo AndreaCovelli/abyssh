@@ -28,6 +28,12 @@
     <string name="server_username_label">Username</string>
     <string name="server_section_transport">Transport</string>
     <string name="server_tailscale_hint">Connects through the Tailscale network. Use the host\'s Tailscale IP (100.x.x.x) or MagicDNS name.</string>
+    <string name="server_section_jump_host">Connect through</string>
+    <string name="server_jump_host_none">No jump host</string>
+    <string name="server_jump_host_hint">A jump host is a saved server that relays the connection to one this device can\'t reach.</string>
+    <string name="server_jump_host_change">Choose a jump host</string>
+    <string name="server_jump_host_in_use">Other servers connect through this one, so it can\'t use a jump host itself.</string>
+    <string name="server_test_jump_host_passphrase">Save the key passphrase of jump host %1$s to test this connection</string>
     <string name="server_section_authentication">Authentication</string>
     <string name="auth_password">Password</string>
     <string name="auth_ssh_key">SSH key</string>
@@ -314,6 +320,7 @@
     <string name="terminal_current_host">Current host</string>
     <string name="terminal_input_label">Terminal input</string>
     <string name="terminal_key_passphrase_title">Key passphrase</string>
+    <string name="terminal_key_passphrase_jump_host">For the key of jump host %1$s</string>
     <string name="action_connect">Connect</string>
     <string name="terminal_files_unsupported_local">Files are not supported for local shell</string>
     <string name="terminal_connection_failed">Connection failed</string>
@@ -423,6 +430,7 @@
         <item quantity="one">%1$d host is already saved.</item>
         <item quantity="other">%1$d hosts are already saved.</item>
     </plurals>
+    <string name="ssh_config_import_unresolved_jumps">These connect directly, because ProxyJump doesn\'t name exactly one host that is saved or in this file and connects directly itself:</string>
     <string name="ssh_config_import_skipped">Left out:</string>
     <string name="ssh_config_import_ignored">Options Abyssh doesn\'t use:</string>
     <string name="ssh_config_read_failed">Cannot read this file</string>
@@ -434,6 +442,7 @@
     <string name="server_list_delete_title">Delete %1$s?</string>
     <string name="server_list_delete_body">This removes the saved host. Its keys stay in the key list.</string>
     <string name="server_list_disconnect_before_delete">Disconnect before deleting this host</string>
+    <string name="server_list_delete_jump_host">These hosts connect through it, so change them first: %1$s</string>
     <string name="server_list_add">Add server</string>
     <string name="server_list_disconnect_title">Disconnect %1$s?</string>
     <string name="server_list_disconnect_confirm">Disconnect</string>
@@ -640,6 +649,7 @@
     <string name="error_connection_cancelled">Connection cancelled</string>
     <string name="error_reconnect_timeout">Timed out waiting for the session to reconnect</string>
     <string name="error_session_not_connected">The session is not connected</string>
+    <string name="error_jump_host">Jump host %1$s: %2$s</string>
     <string name="error_host_key_rejected">Host key rejected</string>
     <string name="error_ssh_password_auth_disabled">%1$s. The server may not allow password sign-in for this address, for example with Tailscale SSH or sshd Match rules for tailnet addresses.</string>
     <string name="error_ssh_key_passphrase">Encrypted key authentication failed. Check that you entered the key passphrase, not the server account password.</string>

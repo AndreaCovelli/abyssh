@@ -26,8 +26,9 @@ import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyStore
 import io.github.andreacovelli.abyssh.service.terminal.HostKeyPrompt
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
-import io.github.andreacovelli.abyssh.service.terminal.TabSpec
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
+import io.github.andreacovelli.abyssh.service.terminal.loadJumpHost
+import io.github.andreacovelli.abyssh.service.terminal.loadTabSpec
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -82,7 +83,9 @@ class AddServerViewModel(
     /** Whether [form] holds the server it edits or copies yet. */
     val load: StateFlow<FormLoad> = _load.asStateFlow()
 
-    private val tester = ConnectionTester(viewModelScope, hostKeyStore, localNetwork)
+    private val tester = ConnectionTester(viewModelScope, hostKeyStore, localNetwork) { id ->
+        loadJumpHost(id, hostRepository, sshKeyRepository)
+    }
     val testState: StateFlow<ConnectionTestState> = tester.state
     val hostKeyPrompt: StateFlow<HostKeyPrompt?> = tester.hostKeyPrompt
 
@@ -94,11 +97,15 @@ class AddServerViewModel(
     private val _keys = MutableStateFlow<List<SshKey>>(emptyList())
     val keys: StateFlow<List<SshKey>> = _keys.asStateFlow()
 
+    private val savedHosts = MutableStateFlow<List<HostProfile>>(emptyList())
+    val jumpHosts = JumpHostPicker(_form, savedHosts.asStateFlow())
+
     private val _errorMessage = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
     val errorMessage: SharedFlow<UiText> = _errorMessage.asSharedFlow()
 
     init {
         viewModelScope.launch { sshKeyRepository.observeAll().collect { _keys.value = it } }
+        viewModelScope.launch { hostRepository.observeAll().collect { savedHosts.value = it } }
         // A test result describes the form it ran on, so any edit clears it.
         viewModelScope.launch { _form.drop(1).collect { tester.reset() } }
         if (hostId != null) {
@@ -141,6 +148,7 @@ class AddServerViewModel(
                         chooseSessionOnConnect = profile.chooseSessionOnConnect,
                         keepaliveInterval = profile.keepaliveIntervalSeconds.toString(),
                         groupName = profile.groupName,
+                        jumpHostId = profile.jumpHostId,
                         unreadableSecrets = hostRepository.unreadableSecrets(hostId),
                     )
                 _load.value = FormLoad.Ready
@@ -303,6 +311,7 @@ class AddServerViewModel(
                     chooseSessionOnConnect = current.chooseSessionOnConnect,
                     keepaliveIntervalSeconds = current.keepaliveIntervalSeconds,
                     groupName = current.groupName.trim(),
+                    jumpHostId = current.jumpHostId,
                     favorite = stored?.favorite ?: false,
                     lastConnectedAtEpochMs = stored?.lastConnectedAtEpochMs ?: 0L,
                 )
@@ -322,7 +331,7 @@ class AddServerViewModel(
             val stale = if (current.id !=
                 null
             ) {
-                sessionRepository.applyToOpenTabs(savedProfile, sshKeyRepository)
+                sessionRepository.applyToOpenTabs(savedProfile, hostRepository, sshKeyRepository)
             } else {
                 emptyList()
             }
@@ -352,20 +361,18 @@ class AddServerViewModel(
     }
 }
 
-/** Gives this host's open tabs the saved [profile], and returns those that must reconnect to use it. */
+/**
+ * Gives the saved [profile] to its open tabs and to those of the hosts that connect through
+ * it, and returns the tabs that must reconnect to use it.
+ */
 private suspend fun TerminalSessionRepository.applyToOpenTabs(
     profile: HostProfile,
+    hosts: HostRepository,
     keys: SshKeyRepository,
-): List<TabSession> {
-    if (tabsForHost(profile.id).isEmpty()) return emptyList()
-    val key = profile.keyId?.let { keys.getById(it) }
-    val spec = TabSpec.fromHostProfile(
-        host = profile,
-        publicKeyOpenSsh = key?.publicKeyOpenSsh.orEmpty(),
-        privateKeyPem = key?.privateKeyPem.orEmpty(),
-    )
-    return applyHostUpdate(spec)
-}
+): List<TabSession> = hosts.getAll()
+    .filter { it.id == profile.id || it.jumpHostId == profile.id }
+    .filter { tabsForHost(it.id).isNotEmpty() }
+    .flatMap { applyHostUpdate(loadTabSpec(it, hosts, keys)) }
 
 /** Loading until the server being edited or copied is read; Missing when it is gone. */
 enum class FormLoad { Loading, Missing, Ready }
@@ -391,6 +398,7 @@ data class AddServerForm(
     val chooseSessionOnConnect: Boolean = false,
     val keepaliveInterval: String = DEFAULT_KEEPALIVE_INTERVAL_SECONDS.toString(),
     val groupName: String = "",
+    val jumpHostId: Long? = null,
     // The empty password and keyPassphrase above don't mean the host has none of these.
     val unreadableSecrets: SavedSecrets = SavedSecrets(),
     val clearedSecrets: SavedSecrets = SavedSecrets(),

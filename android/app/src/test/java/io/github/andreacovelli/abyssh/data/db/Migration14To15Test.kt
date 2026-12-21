@@ -64,7 +64,9 @@ class Migration14To15Test {
                 it.moveToFirst()
                 assertTrue(it.getString(0).startsWith("v2:"))
             }
-            raw.query("PRAGMA foreign_key_list(host_profiles)").use { assertEquals(1, it.count) }
+            raw.query("SELECT 1 FROM pragma_foreign_key_list('host_profiles') WHERE \"from\" = 'keyId'").use {
+                assertEquals(1, it.count)
+            }
 
             db.sshKeyDao().deleteById(1)
             assertNull(hosts.getById(1)!!.keyId)

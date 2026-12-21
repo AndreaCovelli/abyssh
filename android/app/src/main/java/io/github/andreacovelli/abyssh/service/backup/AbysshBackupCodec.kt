@@ -20,7 +20,7 @@ import java.text.Normalizer
  * format, key derivation and cipher are described in `abyssh_backup.zig`.
  */
 object AbysshBackupCodec {
-    const val PAYLOAD_VERSION: Int = 6
+    const val PAYLOAD_VERSION: Int = 7
     const val MAX_BACKUP_SIZE_BYTES: Int = 32 * 1024 * 1024
 
     /** Version 1 containers keyed the passphrase as typed; later ones key its NFC form. */
@@ -117,6 +117,7 @@ object AbysshBackupCodec {
             writer.writeInt(host.keepaliveIntervalSeconds)
             writeStringField(host.groupName, "group")
             writer.writeBoolean(host.favorite)
+            writer.writeNullableLong(host.jumpHostId)
         }
 
         val encoded = writer.toByteArray()
@@ -202,6 +203,7 @@ object AbysshBackupCodec {
                 }
                 val groupName = if (version >= 6) readStringField("group") else ""
                 val favorite = version >= 6 && reader.readBoolean()
+                val jumpHostId = if (version >= 7) reader.readNullableLong() else null
                 if (transport != Transport.LocalShell) {
                     add(
                         BackupHostProfile(
@@ -223,6 +225,7 @@ object AbysshBackupCodec {
                             keepaliveIntervalSeconds = keepaliveIntervalSeconds,
                             groupName = groupName,
                             favorite = favorite,
+                            jumpHostId = jumpHostId,
                         ),
                     )
                 }

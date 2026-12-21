@@ -57,7 +57,10 @@ class ServerListViewModel(application: Application) : AndroidViewModel(applicati
 
     private val searchQuery = MutableStateFlow("")
 
-    val hosts: StateFlow<List<HostProfile>> = hostRepository.observeAll()
+    private val allHosts: StateFlow<List<HostProfile>> = hostRepository.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val hosts: StateFlow<List<HostProfile>> = allHosts
         .combine(searchQuery) { hosts, query ->
             val trimmed = query.trim()
             if (trimmed.isEmpty()) return@combine hosts
@@ -114,7 +117,7 @@ class ServerListViewModel(application: Application) : AndroidViewModel(applicati
         val plan = _sshConfigImport.value ?: return
         _sshConfigImport.value = null
         viewModelScope.launch {
-            db.withTransaction { plan.hosts.forEach { hostRepository.insertForImport(it) } }
+            db.withTransaction { hostRepository.insertForImport(plan) }
             _messages.tryEmit(UiText.Plural(R.plurals.ssh_config_imported, plan.hosts.size))
         }
     }
@@ -170,8 +173,25 @@ class ServerListViewModel(application: Application) : AndroidViewModel(applicati
         sessionRepository.disconnectTabs(sessionRepository.tabs.value.filter(predicate).map { it.id })
     }
 
+    /** The host [host] connects through, even when the search leaves it out, or null. */
+    fun jumpHostOf(host: HostProfile): HostProfile? =
+        host.jumpHostId?.let { id -> allHosts.value.firstOrNull { it.id == id } }
+
+    /** Runs [onAllowed], unless other hosts connect through host [id]: then tells the user which. */
+    fun checkDelete(id: Long, onAllowed: () -> Unit) {
+        viewModelScope.launch { if (!refuseDeleteOfJumpHost(id)) onAllowed() }
+    }
+
+    private suspend fun refuseDeleteOfJumpHost(id: Long): Boolean {
+        val names = hostRepository.namesConnectingThrough(id)
+        if (names.isEmpty()) return false
+        _messages.tryEmit(UiText.Resource(R.string.server_list_delete_jump_host, names.joinToString(", ")))
+        return true
+    }
+
     fun deleteServer(id: Long) {
         viewModelScope.launch {
+            if (refuseDeleteOfJumpHost(id)) return@launch
             val host = hostRepository.getById(id) ?: return@launch
             withContext(NonCancellable + Dispatchers.IO) {
                 hostRepository.delete(host)

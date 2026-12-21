@@ -17,7 +17,6 @@ class SshLogin internal constructor(private val bridge: NativeSshBridge, handle:
     override fun close() {
         val session = take()
         if (session == 0L) return
-        bridge.nativeClose(session)
-        bridge.nativeDestroySession(session)
+        bridge.destroy(session)
     }
 }

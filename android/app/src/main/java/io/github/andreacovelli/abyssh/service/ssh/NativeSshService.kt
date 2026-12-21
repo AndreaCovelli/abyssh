@@ -17,17 +17,6 @@ internal const val MAX_PENDING_WRITE_BYTES = 16L * 1024 * 1024
 internal class HostKeyRejectedException :
     UiTextException(UiText.Resource(R.string.error_host_key_rejected), "Host key rejected")
 
-private fun passwordAuthFailure(nativeError: String?): Exception = when {
-    nativeError.isNullOrBlank() -> IllegalStateException("Native SSH password auth failed")
-
-    nativeError.contains("Keyboard-interactive auth failed", ignoreCase = true) -> UiTextException(
-        UiText.Resource(R.string.error_ssh_password_auth_disabled, nativeError),
-        nativeError,
-    )
-
-    else -> IllegalStateException(nativeError)
-}
-
 class NativeSshService(
     private val bridge: NativeSshBridge = NativeSshBridge(),
     private val hostKeyPolicy: HostKeyPolicy,
@@ -65,6 +54,7 @@ class NativeSshService(
             return "$user@${key.toHexString()}"
         }
 
+    /** Connects and logs in to [host], over a login to [jumpHost] when there is one. */
     fun connect(
         host: String,
         port: Int,
@@ -74,87 +64,32 @@ class NativeSshService(
         publicKeyOpenSsh: String = "",
         privateKeyPem: String = "",
         keyPassphrase: String = "",
+        jumpHost: SshJumpHost? = null,
     ) {
         require(bridge.isLoaded()) { "Native SSH unavailable: ${bridge.nativeStatus()}" }
         close()
+        val hostKeyTypes = hostKeyPolicy.trustedAlgorithms(host, port).joinToString(",")
+        val cancelFd = cancellation.open()
+        val jumpHandle = jumpHost?.let { bridge.loginToJumpHost(it, hostKeyPolicy, cancellation, cancelFd) }
         handle = bridge.nativeCreateSession()
-        check(handle != 0L) { "Failed to create native SSH session" }
-        bridge.nativeSetCancelFd(handle, cancellation.open())
-
-        val preferredHostKeyTypes = hostKeyPolicy.trustedAlgorithms(host, port).joinToString(",")
-        if (!bridge.nativeConnect(handle, host, port, username, preferredHostKeyTypes)) {
-            bridge.connectFailure(handle, cancellation, "Native SSH connect failed")
+        if (handle == 0L) {
+            jumpHandle?.let(bridge::destroy)
+            error("Failed to create native SSH session")
         }
+        bridge.nativeSetCancelFd(handle, cancelFd)
 
-        val algorithm =
-            bridge.nativeGetHostKeyAlgorithm(handle)
-                ?: error("Missing server host key algorithm")
-        val keyBytes =
-            bridge.nativeGetHostKey(handle)
-                ?: error("Missing server host key")
-        if (!hostKeyPolicy.verify(host, port, algorithm, keyBytes)) {
-            throw HostKeyRejectedException()
-        }
-
-        when (authMethod) {
-            AuthMethod.None -> {
-                if (!bridge.nativeAuthenticateNone(handle)) {
-                    error(
-                        bridge.nativeGetLastError(handle)
-                            ?: "Server did not accept none authentication",
-                    )
-                }
+        val connected =
+            if (jumpHandle == null) {
+                bridge.nativeConnect(handle, host, port, username, hostKeyTypes)
+            } else {
+                bridge.nativeConnectViaJump(handle, jumpHandle, host, port, username, hostKeyTypes)
             }
-
-            AuthMethod.Password -> {
-                if (!bridge.nativeAuthenticatePassword(handle, password)) {
-                    throw passwordAuthFailure(bridge.nativeGetLastError(handle))
-                }
-            }
-
-            AuthMethod.Key -> {
-                check(privateKeyPem.isNotBlank()) { "Missing in-app private key for key auth" }
-                val ok =
-                    bridge.nativeAuthenticatePublicKeyMemory(
-                        handle,
-                        publicKeyOpenSsh.ifBlank { null },
-                        privateKeyPem,
-                        null,
-                    )
-                if (!ok) {
-                    error(
-                        bridge.nativeGetLastError(handle) ?: "Native SSH public key auth failed",
-                    )
-                }
-            }
-
-            AuthMethod.KeyWithPassphrase -> {
-                check(privateKeyPem.isNotBlank()) { "Missing in-app private key for key auth" }
-                check(keyPassphrase.isNotBlank()) {
-                    "Missing key passphrase for encrypted private key"
-                }
-                val ok =
-                    bridge.nativeAuthenticatePublicKeyMemory(
-                        handle,
-                        publicKeyOpenSsh.ifBlank { null },
-                        privateKeyPem,
-                        keyPassphrase,
-                    )
-                if (!ok) {
-                    val nativeError = bridge.nativeGetLastError(handle)
-                    val wrongPassphrase =
-                        nativeError?.contains("Callback returned error", ignoreCase = true) == true ||
-                            nativeError?.contains("Public key memory auth failed", ignoreCase = true) == true
-                    if (wrongPassphrase) {
-                        throw UiTextException(
-                            UiText.Resource(R.string.error_ssh_key_passphrase),
-                            "Encrypted key authentication failed: $nativeError",
-                        )
-                    }
-                    error(nativeError ?: "Native SSH public key auth failed")
-                }
-            }
-        }
+        if (!connected) bridge.connectFailure(handle, cancellation, "Native SSH connect failed")
+        bridge.verifyHostKey(handle, hostKeyPolicy, host, port)
+        bridge.authenticate(
+            handle,
+            SshCredentials(authMethod, password, publicKeyOpenSsh, privateKeyPem, keyPassphrase),
+        )
     }
 
     fun openShell(cols: Int, rows: Int, widthPx: Int, heightPx: Int, term: String = RemoteTerm.SSH) {
@@ -413,19 +348,10 @@ class NativeSshService(
         pendingOffset = 0
         pendingBytes = 0
         if (handle != 0L) {
-            bridge.nativeClose(handle)
-            bridge.nativeDestroySession(handle)
+            bridge.destroy(handle)
             handle = 0L
         }
         // Only after the session is gone, since it polls this descriptor.
         cancellation.close()
     }
-}
-
-/** Throws the native connect error, or "Connection cancelled" when [cancellation] asked for it. */
-private fun NativeSshBridge.connectFailure(handle: Long, cancellation: ConnectionCancel, fallback: String): Nothing {
-    if (cancellation.requested) {
-        throw UiTextException(UiText.Resource(R.string.error_connection_cancelled), "Connection cancelled")
-    }
-    error(nativeGetLastError(handle) ?: fallback)
 }

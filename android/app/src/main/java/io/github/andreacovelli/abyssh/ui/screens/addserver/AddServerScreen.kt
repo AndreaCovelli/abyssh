@@ -2,7 +2,6 @@ package io.github.andreacovelli.abyssh.ui.screens.addserver
 
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,6 +78,7 @@ fun AddServerScreen(
     val withLocalNetworkPermission = rememberLocalNetworkPermissionGate()
     val testState by vm.testState.collectAsStateWithLifecycle()
     val keys by vm.keys.collectAsStateWithLifecycle()
+    val hosts by vm.jumpHosts.hosts.collectAsStateWithLifecycle()
     val pendingReconnect by vm.pendingReconnect.collectAsStateWithLifecycle()
     val hostKeyPrompt by vm.hostKeyPrompt.collectAsStateWithLifecycle()
     val saving by vm.saving.collectAsStateWithLifecycle()
@@ -137,6 +137,11 @@ fun AddServerScreen(
         SectionDivider()
         TransportSection(selected = form.transport, onSelect = vm::updateTransport)
         SectionDivider()
+        val jumpHostChoice = jumpHostChoice(form, hosts)
+        if (jumpHostChoice != JumpHostChoice.None) {
+            JumpHostSection(choice = jumpHostChoice, onSelect = vm.jumpHosts::select)
+            SectionDivider()
+        }
         AuthenticationSection(form = form, keys = keys, vm = vm)
         SectionDivider()
 
@@ -150,11 +155,13 @@ fun AddServerScreen(
         }
         if (showAdditionalSettings) AdditionalSettingsSection(form = form, vm = vm)
 
+        // The phone itself connects only to the jump host, when there is one.
+        val dialedHost = vm.jumpHosts.find(form.jumpHostId)?.host ?: form.host.filterNot { it.isWhitespace() }
         TestAndSaveButtons(
             form = form,
             testState = testState,
             saving = saving,
-            onTest = { withLocalNetworkPermission(form.host.filterNot { it.isWhitespace() }) { vm.testConnection() } },
+            onTest = { withLocalNetworkPermission(dialedHost) { vm.testConnection() } },
             saveLabel = stringResource(
                 if (onSaveAndConnect !=
                     null
@@ -167,7 +174,7 @@ fun AddServerScreen(
             onSave = {
                 if (onSaveAndConnect != null) {
                     withNotificationPermission {
-                        withLocalNetworkPermission(form.host) { vm.save(onSaveAndConnect) }
+                        withLocalNetworkPermission(dialedHost) { vm.save(onSaveAndConnect) }
                     }
                 } else {
                     vm.save { onBack() }
@@ -633,43 +640,15 @@ private fun KeyAuthSection(
         if (pickerExpanded) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 keys.forEach { key ->
-                    val isSelected = form.pendingKey == null && key.id == form.keyId
-                    Row(
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .clickable {
-                                    onSelectKey(key.id)
-                                    pickerExpanded = false
-                                }
-                                .padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(modifier = Modifier.size(18.dp)) {
-                                if (isSelected) {
-                                    Icon(
-                                        painterResource(R.drawable.ic_check),
-                                        contentDescription = null,
-                                        tint = colors.accent,
-                                    )
-                                }
-                            }
-                            AbyssText(
-                                text = key.name,
-                                style = typography.body,
-                                color = if (isSelected) colors.accent else colors.textPrimary,
-                            )
-                        }
-                        AbyssText(
-                            key.algorithm,
-                            style = typography.bodySmall,
-                            color = colors.textMuted,
-                        )
-                    }
+                    PickerRow(
+                        name = key.name,
+                        isSelected = form.pendingKey == null && key.id == form.keyId,
+                        onClick = {
+                            onSelectKey(key.id)
+                            pickerExpanded = false
+                        },
+                        detail = key.algorithm,
+                    )
                 }
             }
         }

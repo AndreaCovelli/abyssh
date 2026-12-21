@@ -100,6 +100,16 @@ class HostKeyVerifierTest {
         assertNull(store.loadKey("h", 22, "ED25519"))
     }
 
+    @Test
+    fun `checking whether a key is trusted never asks`() {
+        store.saveKey("h", 22, "ED25519", trusted)
+
+        assertTrue(verifier.isTrusted("h", 22, "ED25519", trusted))
+        assertFalse(verifier.isTrusted("h", 22, "ED25519", other))
+        assertFalse(verifier.isTrusted("new", 22, "ED25519", trusted))
+        assertNull(verifier.prompt.value)
+    }
+
     private fun verifyInBackground(host: String, port: Int, algorithm: String, key: ByteArray) =
         CompletableFuture.supplyAsync { verifier.verify(host, port, algorithm, key) }
 

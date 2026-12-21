@@ -22,6 +22,7 @@ import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.data.secure.DataResetNotice
 import io.github.andreacovelli.abyssh.model.QuickConnectTarget
+import io.github.andreacovelli.abyssh.model.requiresAuthThrough
 import io.github.andreacovelli.abyssh.ui.screens.addserver.AddServerScreen
 import io.github.andreacovelli.abyssh.ui.screens.addserver.AddServerViewModel
 import io.github.andreacovelli.abyssh.ui.screens.keys.KeysViewModel
@@ -100,7 +101,7 @@ private fun ServersRoute(navController: NavHostController, application: Applicat
             verifySessionAccessThen(
                 context = context,
                 resources = resources,
-                required = requireAuthOnConnect || host.requireAuthOnConnect,
+                required = requireAuthOnConnect || host.requiresAuthThrough(vm.jumpHostOf(host)),
                 onVerified = connect,
             )
         },
@@ -108,7 +109,7 @@ private fun ServersRoute(navController: NavHostController, application: Applicat
             verifySessionAccessThen(
                 context = context,
                 resources = resources,
-                required = requireAuthOnConnect || host.requireAuthOnConnect,
+                required = requireAuthOnConnect || host.requiresAuthThrough(vm.jumpHostOf(host)),
             ) {
                 navController.navigate("terminal/${host.id}?newSession=true")
             }
@@ -196,7 +197,8 @@ private fun NavGraphBuilder.serverEditorRoutes(navController: NavHostController,
                     verifySessionAccessThen(
                         context = context,
                         resources = resources,
-                        required = requireAuthOnConnect.value || host.requireAuthOnConnect,
+                        required =
+                            requireAuthOnConnect.value || host.requiresAuthThrough(vm.jumpHosts.find(host.jumpHostId)),
                     ) {
                         navController.navigate("terminal/${host.id}")
                     }

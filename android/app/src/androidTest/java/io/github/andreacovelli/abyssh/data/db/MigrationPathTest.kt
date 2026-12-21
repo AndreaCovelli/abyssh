@@ -49,6 +49,7 @@ class MigrationPathTest {
         helper.runMigrationsAndValidate(name, 15, true, Migration14To15 { box }).close()
         helper.runMigrationsAndValidate(name, 16, true).close()
         helper.runMigrationsAndValidate(name, 17, true).close()
+        helper.runMigrationsAndValidate(name, 18, true).close()
     }
 
     @Test
@@ -81,6 +82,7 @@ class MigrationPathTest {
             assertEquals("", host.groupName)
             assertFalse(host.favorite)
             assertEquals(0L, host.lastConnectedAtEpochMs)
+            assertNull(host.jumpHostId)
 
             assertEquals("pem", db.sshKeyDao().getById(1)!!.privateKeyPem)
             // Version 15 adds the foreign key, so a dangling keyId is cleared.
