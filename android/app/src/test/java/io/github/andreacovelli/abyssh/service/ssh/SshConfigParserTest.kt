@@ -111,7 +111,7 @@ class SshConfigParserTest {
               User me
             Match host other
               User someone
-              ProxyJump bastion
+              ForwardAgent yes
             """.trimIndent(),
         )
         assertEquals("me", config.hosts.single().user)
@@ -122,11 +122,20 @@ class SshConfigParserTest {
 
     @Test
     fun `unsupported options are listed once by name`() {
-        val config = SshConfigParser.parse("Host a\n  ProxyJump x\n  ForwardAgent yes\nHost b\n  proxyjump y")
+        val config = SshConfigParser.parse("Host a\n  Compression x\n  ForwardAgent yes\nHost b\n  compression y")
         assertEquals(
-            listOf("ForwardAgent", "proxyjump").map(String::lowercase),
+            listOf("compression", "ForwardAgent").map(String::lowercase),
             config.ignoredOptions.map(String::lowercase),
         )
+    }
+
+    @Test
+    fun `ProxyJump is kept as written unless it is none`() {
+        val config = SshConfigParser.parse(
+            "Host a\n  ProxyJump me@bastion:2222\n  ProxyJump other\nHost b\n  proxyjump None\nHost c",
+        )
+        assertEquals(listOf("me@bastion:2222", null, null), config.hosts.map { it.proxyJump })
+        assertTrue(config.ignoredOptions.isEmpty())
     }
 
     @Test

@@ -67,7 +67,10 @@ data class BackupHostProfile(
     val keepaliveIntervalSeconds: Int = DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
     val groupName: String = "",
     val favorite: Boolean = false,
+    /** The host in the same backup this one connects through, by its exported id. */
+    val jumpHostId: Long? = null,
 ) {
+    /** The host to save, without its jump host, whose id only the backup knows. */
     fun toEntity(idOverride: Long = id, keyIdOverride: Long? = keyId): HostProfile = HostProfile(
         id = idOverride,
         name = name,
@@ -114,6 +117,7 @@ data class BackupHostProfile(
             keepaliveIntervalSeconds = host.keepaliveIntervalSeconds,
             groupName = host.groupName,
             favorite = host.favorite,
+            jumpHostId = host.jumpHostId,
         )
     }
 }

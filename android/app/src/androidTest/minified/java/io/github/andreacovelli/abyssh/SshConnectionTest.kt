@@ -87,6 +87,37 @@ class SshConnectionTest {
         }
     }
 
+    // The server is its own jump host: it opens the second connection to itself.
+    @Test
+    fun aShellRunsOverAJumpHost() = session { handle ->
+        connectThroughJumpHost(handle, args.required("sshPort").toInt())
+        logIn(handle, String(Base64.decode(args.required("sshKey"), Base64.DEFAULT)))
+        runCommandInShell(handle)
+        // More than the relay reads at once.
+        val data = bridge.nativeRunSideCommand(handle, "head -c 60000 /dev/zero | tr '\\0' x", TIMEOUT_MS)
+        assertEquals(failure(handle), 60_000, data?.size)
+    }
+
+    @Test
+    fun aJumpHostThatCannotReachTheTargetSaysSo() = session { handle ->
+        val refused = runCatching { connectThroughJumpHost(handle, port = 1) }
+        assertTrue(refused.isFailure)
+        assertTrue(failure(handle), "Jump host could not connect" in failure(handle))
+    }
+
+    private fun connectThroughJumpHost(handle: Long, port: Int) {
+        val jump = bridge.nativeCreateSession()
+        assertNotEquals(0L, jump)
+        connect(jump)
+        logIn(jump, String(Base64.decode(args.required("sshKey"), Base64.DEFAULT)))
+        val user = args.required("sshUser")
+        // From here on the session owns the jump host's, whether or not this works.
+        val connected = bridge.nativeConnectViaJump(handle, jump, "127.0.0.1", port, user, "ED25519")
+        assertTrue(failure(handle), connected)
+        val hostKey = Base64.decode(args.required("sshHostKey"), Base64.DEFAULT)
+        assertArrayEquals("The server sent another host key", hostKey, bridge.nativeGetHostKey(handle))
+    }
+
     private fun session(block: (handle: Long) -> Unit) {
         val handle = bridge.nativeCreateSession()
         assertNotEquals(0L, handle)

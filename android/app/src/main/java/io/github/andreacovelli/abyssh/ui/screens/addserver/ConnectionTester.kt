@@ -8,6 +8,7 @@ import io.github.andreacovelli.abyssh.model.toUiText
 import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyStore
 import io.github.andreacovelli.abyssh.service.ssh.NativeSshService
+import io.github.andreacovelli.abyssh.service.ssh.SshJumpHost
 import io.github.andreacovelli.abyssh.service.terminal.HostKeyPrompt
 import io.github.andreacovelli.abyssh.service.terminal.HostKeyVerifier
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +28,7 @@ internal class ConnectionTester(
     private val scope: CoroutineScope,
     hostKeyStore: HostKeyStore,
     private val localNetwork: LocalNetworkAccess,
+    private val loadJumpHost: suspend (id: Long) -> SshJumpHost,
 ) {
     private val _state = MutableStateFlow(ConnectionTestState())
     val state: StateFlow<ConnectionTestState> = _state.asStateFlow()
@@ -44,7 +46,9 @@ internal class ConnectionTester(
         if (_state.value.status == ConnectionTestStatus.Running) return
         _state.value = ConnectionTestState(status = ConnectionTestStatus.Running)
         job = scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { connect(form, host, port, username) } }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { connect(form, host, port, username, form.jumpHostId?.let { loadJumpHost(it) }) }
+            }
             _state.value =
                 if (result.isSuccess) {
                     ConnectionTestState(status = ConnectionTestStatus.Success)
@@ -72,8 +76,14 @@ internal class ConnectionTester(
     /** Unblocks a test waiting on the host key prompt, for when the editor closes. */
     fun close() = hostKeys.cancel()
 
-    private fun connect(form: AddServerForm, host: String, port: Int, username: String) {
-        if (localNetwork.blocks(host)) {
+    private fun connect(form: AddServerForm, host: String, port: Int, username: String, jumpHost: SshJumpHost?) {
+        if (jumpHost?.needsPassphrase == true) {
+            throw UiTextException(
+                UiText.Resource(R.string.server_test_jump_host_passphrase, jumpHost.name),
+                "Jump host passphrase not saved",
+            )
+        }
+        if (localNetwork.blocks(jumpHost?.host ?: host)) {
             throw UiTextException(UiText.Resource(R.string.error_local_network_denied), "Local network access denied")
         }
         NativeSshService(hostKeyPolicy = hostKeys).use { nativeSsh ->
@@ -89,6 +99,7 @@ internal class ConnectionTester(
                 publicKeyOpenSsh = form.publicKeyOpenSsh,
                 privateKeyPem = form.privateKeyPem,
                 keyPassphrase = form.keyPassphrase,
+                jumpHost = jumpHost,
             )
         }
     }

@@ -66,7 +66,7 @@ internal class IdleSshLogins<L : Closeable>(
      * toString can't print the credentials.
      */
     private class LoginKey(spec: TabSpec) {
-        private val fields: List<Any> =
+        private val fields: List<Any?> =
             with(spec) {
                 listOf(
                     transport,
@@ -78,6 +78,7 @@ internal class IdleSshLogins<L : Closeable>(
                     publicKeyOpenSsh,
                     privateKeyPem,
                     keyPassphrase,
+                    jumpHost,
                 )
             }
 

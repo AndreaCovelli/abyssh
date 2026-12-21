@@ -8,6 +8,7 @@ const wake = @import("abyssh_wake.zig");
 const output_pause = @import("output_pause.zig");
 const keepalive = @import("keepalive.zig");
 const sftp_paths = @import("sftp_paths.zig");
+const jump_relay = @import("ssh_jump_relay.zig");
 
 const allocator = std.heap.c_allocator;
 const log = android_log.scoped("AbyssKittySSH");
@@ -63,6 +64,41 @@ const NativeSshSession = struct {
     keepalive: keepalive.State = .{},
     // The password keyboard-interactive auth answers with, while that auth runs.
     keyboard_auth: ?*KeyboardAuthContext = null,
+    // The logged-in session of the jump host this one connects through, which it owns, and
+    // the relay that carries this session over it. While the relay runs, only its thread
+    // may use the jump session's libssh2 session.
+    jump: ?*NativeSshSession = null,
+    relay: ?*JumpRelay = null,
+};
+
+const JumpRelay = jump_relay.Relay(JumpChannel);
+
+/// The direct-tcpip channel to the target on a jump host's session, for the relay.
+const JumpChannel = struct {
+    fd: c_int,
+    session: *c.LIBSSH2_SESSION,
+    channel: *c.LIBSSH2_CHANNEL,
+
+    pub fn pump(self: JumpChannel) bool {
+        return c.ssh2ext_channel_pump(self.channel) >= 0;
+    }
+
+    pub fn read(self: JumpChannel, buffer: []u8) jump_relay.Io {
+        const rc = c.libssh2_channel_read_ex(self.channel, 0, buffer.ptr, buffer.len);
+        if (rc > 0) return .{ .bytes = @intCast(rc) };
+        if (rc == c.LIBSSH2_ERROR_EAGAIN) return .blocked;
+        return if (rc == 0 and c.libssh2_channel_eof(self.channel) == 0) .blocked else .closed;
+    }
+
+    pub fn write(self: JumpChannel, bytes: []const u8) jump_relay.Io {
+        const rc = c.libssh2_channel_write_ex(self.channel, 0, bytes.ptr, bytes.len);
+        if (rc > 0) return .{ .bytes = @intCast(rc) };
+        return if (rc == 0 or rc == c.LIBSSH2_ERROR_EAGAIN) .blocked else .closed;
+    }
+
+    pub fn wantsWrite(self: JumpChannel) bool {
+        return (c.libssh2_session_block_directions(self.session) & c.LIBSSH2_SESSION_BLOCK_OUTBOUND) != 0;
+    }
 };
 
 /// The session that `nativeConnect` gave libssh2 as the session's abstract pointer.
@@ -354,6 +390,8 @@ fn nowMs() i64 {
 
 // How long closing a channel or session waits for the socket to take its last packets.
 const teardown_wait_ms = 2_000;
+// The least time the jump host's session gets to say goodbye, after the target's.
+const jump_teardown_wait_ms = 250;
 
 /// Repeats a libssh2 teardown call while it returns EAGAIN, until `deadline_ms`.
 fn retryTeardown(session: *NativeSshSession, deadline_ms: i64, call: anytype, args: anytype) c_int {
@@ -392,7 +430,10 @@ fn freeSession(session: *NativeSshSession, ssh_session: *c.LIBSSH2_SESSION, dead
 }
 
 fn closeSessionResources(session: *NativeSshSession) void {
-    const deadline_ms = nowMs() + teardown_wait_ms;
+    closeSessionResourcesBy(session, nowMs() + teardown_wait_ms);
+}
+
+fn closeSessionResourcesBy(session: *NativeSshSession, deadline_ms: i64) void {
     // Best-effort SFTP teardown: even if it stalls (e.g. the peer is gone), we
     // must still free the channel, session, and socket below. libssh2_session_free
     // releases any remaining SFTP state, so a stalled shutdown is not fatal here.
@@ -419,6 +460,22 @@ fn closeSessionResources(session: *NativeSshSession) void {
     }
     closeSocket(session.socket_fd);
     session.socket_fd = -1;
+    releaseJump(session, deadline_ms);
+}
+
+/// Stops the relay and logs out of the jump host. The session's own socket must be closed,
+/// which is what makes the relay stop.
+fn releaseJump(session: *NativeSshSession, deadline_ms: i64) void {
+    if (session.relay) |relay| {
+        relay.finish(allocator);
+        session.relay = null;
+    }
+    if (session.jump) |jump| {
+        session.jump = null;
+        // Freeing the session frees the channel to the target with it.
+        closeSessionResourcesBy(jump, @max(deadline_ms, nowMs() + jump_teardown_wait_ms));
+        destroyNativeSshSession(jump);
+    }
 }
 
 fn destroyNativeSshSession(session: *NativeSshSession) void {
@@ -831,61 +888,66 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     _ = thiz;
     const session = sessionFromHandle(handle) orelse return;
     session.cancel_fd = if (fd >= 0) fd else -1;
+    if (session.jump) |jump| jump.cancel_fd = session.cancel_fd;
 }
 
-export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeConnect(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, host: c.jstring, port: c.jint, username: c.jstring, preferred_hostkey_types: c.jstring) callconv(.c) c.jboolean {
-    _ = thiz;
-    const session = sessionFromHandle(handle) orelse return c.JNI_FALSE;
-    const host_slice = jniDupString(env, host) orelse {
-        setError(session, "Missing host", .{});
-        return c.JNI_FALSE;
-    };
-    defer allocator.free(host_slice);
-    const host_z = dupSentinel(host_slice) orelse {
-        setError(session, "Host alloc failed", .{});
-        return c.JNI_FALSE;
-    };
-    defer allocator.free(host_z);
-    const username_slice = jniDupString(env, username) orelse {
-        setError(session, "Missing username", .{});
-        return c.JNI_FALSE;
-    };
-    defer allocator.free(username_slice);
-    const preferred_types = jniDupString(env, preferred_hostkey_types) orelse allocator.dupe(u8, "") catch {
-        setError(session, "Host key type alloc failed", .{});
-        return c.JNI_FALSE;
-    };
-    defer allocator.free(preferred_types);
+/// What `nativeConnect` and `nativeConnectViaJump` connect to, copied from Kotlin.
+const ConnectTarget = struct {
+    host: [:0]u8,
+    port: u16,
+    preferred_hostkey_types: []u8,
 
-    logInfo("nativeConnect host={s} port={} user={s}", .{ host_slice, port, username_slice });
+    fn deinit(self: ConnectTarget) void {
+        allocator.free(self.host);
+        allocator.free(self.preferred_hostkey_types);
+    }
+};
 
+/// Copies the connection's arguments and keeps the username in the session. Sets the
+/// session's error and returns null when it fails.
+fn beginConnect(session: *NativeSshSession, env: *c.JNIEnv, host: c.jstring, port: c.jint, username: c.jstring, preferred_hostkey_types: c.jstring) ?ConnectTarget {
     session.last_error.clearRetainingCapacity();
     clearHostKeyCopy(session);
+    const host_slice = jniDupString(env, host) orelse {
+        setError(session, "Missing host", .{});
+        return null;
+    };
+    defer allocator.free(host_slice);
+    const username_slice = jniDupString(env, username) orelse {
+        setError(session, "Missing username", .{});
+        return null;
+    };
     if (session.username) |old| allocator.free(old);
-    session.username = allocator.dupe(u8, username_slice) catch {
-        setError(session, "Username alloc failed", .{});
-        return c.JNI_FALSE;
+    session.username = username_slice;
+    const preferred_types = jniDupString(env, preferred_hostkey_types) orelse allocator.dupe(u8, "") catch {
+        setError(session, "Host key type alloc failed", .{});
+        return null;
     };
+    const host_z = dupSentinel(host_slice) orelse {
+        allocator.free(preferred_types);
+        setError(session, "Host alloc failed", .{});
+        return null;
+    };
+    return .{
+        .host = host_z,
+        .port = @intCast(std.math.clamp(port, 0, std.math.maxInt(u16))),
+        .preferred_hostkey_types = preferred_types,
+    };
+}
 
-    const fd = connectSocket(session, host_z, @intCast(@max(port, 0))) catch {
-        logInfo("Socket connect failed host={s} port={}", .{ host_slice, port });
-        setError(session, "Socket connect failed host={s} port={}", .{ host_slice, port });
-        return c.JNI_FALSE;
-    };
-    logInfo("Socket connected fd={}", .{fd});
+/// Runs the SSH handshake over `fd`, which the session owns from here on, and copies the
+/// server's host key. Sets the session's error and returns false when it fails.
+fn handshake(session: *NativeSshSession, fd: c_int, preferred_types: []const u8) bool {
     session.socket_fd = fd;
-
     const ssh_session = c.libssh2_session_init_ex(null, null, null, session) orelse {
         setError(session, "libssh2_session_init_ex failed", .{});
-        closeSocket(fd);
-        session.socket_fd = -1;
-        return c.JNI_FALSE;
+        return false;
     };
     session.session = ssh_session;
     session.keepalive = .{};
     _ = c.libssh2_session_callback_set2(ssh_session, c.LIBSSH2_CALLBACK_RECV, @ptrCast(&recvHook));
     c.libssh2_session_set_blocking(ssh_session, 0);
-    if (!applyMethodPrefs(session, ssh_session, preferred_types)) return c.JNI_FALSE;
+    if (!applyMethodPrefs(session, ssh_session, preferred_types)) return false;
     logInfo("Starting SSH handshake...", .{});
     while (true) {
         const handshake_rc = c.libssh2_session_handshake(ssh_session, fd);
@@ -893,12 +955,12 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
         if (handshake_rc != c.LIBSSH2_ERROR_EAGAIN) {
             log.err("SSH handshake failed rc={}", .{handshake_rc});
             setLibssh2Error(session, "SSH handshake failed", handshake_rc);
-            return c.JNI_FALSE;
+            return false;
         }
         if (!waitSocket(session, setup_wait_timeout_ms)) {
             log.err("SSH handshake timed out", .{});
             setError(session, "SSH handshake timed out", .{});
-            return c.JNI_FALSE;
+            return false;
         }
     }
     logInfo("SSH handshake completed", .{});
@@ -907,15 +969,98 @@ export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_native
     const hostkey_ptr = c.libssh2_session_hostkey(ssh_session, &hostkey_len, &session.hostkey_type);
     if (hostkey_ptr == null or hostkey_len == 0) {
         setError(session, "Missing server host key", .{});
-        return c.JNI_FALSE;
+        return false;
     }
-    const hostkey_copy = allocator.alloc(u8, hostkey_len) catch {
+    session.hostkey_copy = allocator.dupe(u8, hostkey_ptr[0..hostkey_len]) catch {
         setError(session, "Host key copy alloc failed", .{});
+        return false;
+    };
+    return true;
+}
+
+export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeConnect(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, host: c.jstring, port: c.jint, username: c.jstring, preferred_hostkey_types: c.jstring) callconv(.c) c.jboolean {
+    _ = thiz;
+    const session = sessionFromHandle(handle) orelse return c.JNI_FALSE;
+    const target = beginConnect(session, env, host, port, username, preferred_hostkey_types) orelse return c.JNI_FALSE;
+    defer target.deinit();
+    logInfo("nativeConnect host={s} port={}", .{ target.host, target.port });
+
+    const fd = connectSocket(session, target.host, target.port) catch {
+        logInfo("Socket connect failed host={s} port={}", .{ target.host, target.port });
+        setError(session, "Socket connect failed host={s} port={}", .{ target.host, target.port });
         return c.JNI_FALSE;
     };
-    @memcpy(hostkey_copy, hostkey_ptr[0..hostkey_len]);
-    session.hostkey_copy = hostkey_copy;
-    return c.JNI_TRUE;
+    logInfo("Socket connected fd={}", .{fd});
+    return toJBoolean(handshake(session, fd, target.preferred_hostkey_types));
+}
+
+/// Has the jump host connect to `target`, and returns the channel that carries the
+/// connection. Sets the session's error and returns null when it fails.
+fn openJumpChannel(session: *NativeSshSession, jump: *NativeSshSession, target: ConnectTarget) ?*c.LIBSSH2_CHANNEL {
+    const jump_session = jump.session orelse {
+        setError(session, "Jump host is not connected", .{});
+        return null;
+    };
+    // The jump host's own TCP connect runs meanwhile, so allow it as long as ours.
+    const deadline_ms = nowMs() + tcp_connect_timeout_ms;
+    while (true) {
+        // The last two say where the connection comes from, which servers only log.
+        if (c.libssh2_channel_direct_tcpip_ex(jump_session, target.host.ptr, target.port, "127.0.0.1", 0)) |channel| return channel;
+        const rc = c.libssh2_session_last_errno(jump_session);
+        if (rc != c.LIBSSH2_ERROR_EAGAIN) {
+            setLibssh2Error(jump, "Jump host could not connect", rc);
+            setError(session, "{s} host={s} port={}", .{ jump.last_error.items, target.host, target.port });
+            return null;
+        }
+        const left_ms = deadline_ms - nowMs();
+        if (left_ms <= 0 or !waitSocket(jump, @intCast(left_ms))) {
+            setError(session, "Jump host timed out connecting to host={s} port={}", .{ target.host, target.port });
+            return null;
+        }
+    }
+}
+
+/// Starts the relay over `channel` and returns the socket for the session's own handshake.
+/// Sets the session's error and returns null when it fails.
+fn startJumpRelay(session: *NativeSshSession, jump: *NativeSshSession, channel: *c.LIBSSH2_CHANNEL) ?c_int {
+    var fds: [2]c_int = undefined;
+    // CLOEXEC keeps the pair out of local shells, which would hold the session open.
+    if (c.socketpair(c.AF_UNIX, c.SOCK_STREAM | c.SOCK_CLOEXEC, 0, &fds) != 0) {
+        setError(session, "Jump host relay failed: socketpair errno={}", .{c.__errno().*});
+        return null;
+    }
+    setSocketNonBlocking(jump.socket_fd);
+    setSocketNonBlocking(fds[1]);
+    const jump_channel: JumpChannel = .{ .fd = jump.socket_fd, .session = jump.session.?, .channel = channel };
+    session.relay = JumpRelay.start(allocator, jump_channel, fds[1]) catch |err| {
+        setError(session, "Jump host relay failed: {s}", .{@errorName(err)});
+        closeSocket(fds[0]);
+        closeSocket(fds[1]);
+        return null;
+    };
+    return fds[0];
+}
+
+/// Like `nativeConnect`, but over a connection that the jump host makes. `jump_handle` is a
+/// session logged in to the jump host; this session owns it from here on, even when this
+/// fails, and closes and destroys it with itself.
+export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeConnectViaJump(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, jump_handle: c.jlong, host: c.jstring, port: c.jint, username: c.jstring, preferred_hostkey_types: c.jstring) callconv(.c) c.jboolean {
+    _ = thiz;
+    if (handle == jump_handle) return c.JNI_FALSE;
+    const jump = sessionFromHandle(jump_handle) orelse return c.JNI_FALSE;
+    const session = sessionFromHandle(handle) orelse {
+        destroyNativeSshSession(jump);
+        return c.JNI_FALSE;
+    };
+    // A session that connected before may still hold a socket and an earlier jump host.
+    closeSessionResources(session);
+    session.jump = jump;
+
+    const target = beginConnect(session, env, host, port, username, preferred_hostkey_types) orelse return c.JNI_FALSE;
+    defer target.deinit();
+    const channel = openJumpChannel(session, jump, target) orelse return c.JNI_FALSE;
+    const fd = startJumpRelay(session, jump, channel) orelse return c.JNI_FALSE;
+    return toJBoolean(handshake(session, fd, target.preferred_hostkey_types));
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_ssh_NativeSshBridge_nativeAuthenticateNone(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jboolean {

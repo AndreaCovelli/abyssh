@@ -7,6 +7,7 @@ import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.MultiplexerType
 import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.model.UiText
+import io.github.andreacovelli.abyssh.service.ssh.SshJumpHost
 
 data class TabSpec(
     val hostId: Long? = null,
@@ -31,7 +32,12 @@ data class TabSpec(
     val chooseSessionOnConnect: Boolean = false,
     /** Seconds between SSH keepalives, 0 for none. */
     val keepaliveIntervalSeconds: Int = DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
+    /** The host the connection goes through, or null to connect directly. */
+    val jumpHost: SshJumpHost? = null,
 ) {
+    /** The host this device itself connects to: the jump host when there is one. */
+    val dialedHost: String get() = jumpHost?.host ?: host
+
     /**
      * The same for every tab to one host: a saved host, the local shell, or an unsaved
      * target. Tabs that share it are numbered apart; see [sessionLabel].
@@ -86,27 +92,32 @@ data class TabSpec(
         "multiplexer=$multiplexer, multiplexerSessionName=$multiplexerSessionName)"
 
     companion object {
-        fun fromHostProfile(host: HostProfile, publicKeyOpenSsh: String = "", privateKeyPem: String = ""): TabSpec =
-            TabSpec(
-                hostId = host.id,
-                displayName = host.name,
-                host = host.host,
-                port = host.port,
-                username = host.username,
-                password = host.password,
-                authMethod = host.authMethod,
-                publicKeyOpenSsh = publicKeyOpenSsh,
-                privateKeyPem = privateKeyPem,
-                keyPassphrase = host.keyPassphrase,
-                transport = host.transport,
-                postConnectCommand = host.postConnectCommand,
-                multiplexer = host.multiplexer?.takeIf {
-                    it.runtimeSupported && host.transport != Transport.LocalShell
-                },
-                tmuxControlMode = host.tmuxControlMode,
-                chooseSessionOnConnect = host.chooseSessionOnConnect,
-                keepaliveIntervalSeconds = host.keepaliveIntervalSeconds,
-            )
+        fun fromHostProfile(
+            host: HostProfile,
+            publicKeyOpenSsh: String = "",
+            privateKeyPem: String = "",
+            jumpHost: SshJumpHost? = null,
+        ): TabSpec = TabSpec(
+            hostId = host.id,
+            displayName = host.name,
+            host = host.host,
+            port = host.port,
+            username = host.username,
+            password = host.password,
+            authMethod = host.authMethod,
+            publicKeyOpenSsh = publicKeyOpenSsh,
+            privateKeyPem = privateKeyPem,
+            keyPassphrase = host.keyPassphrase,
+            transport = host.transport,
+            postConnectCommand = host.postConnectCommand,
+            multiplexer = host.multiplexer?.takeIf {
+                it.runtimeSupported && host.transport != Transport.LocalShell
+            },
+            tmuxControlMode = host.tmuxControlMode,
+            chooseSessionOnConnect = host.chooseSessionOnConnect,
+            keepaliveIntervalSeconds = host.keepaliveIntervalSeconds,
+            jumpHost = jumpHost,
+        )
     }
 }
 
@@ -115,7 +126,7 @@ data class TabSpec(
  * so it lacks the multiplexer session the tab attached to at connect time; keep that
  * while the multiplexer is the same. A saved key passphrase wins. Without one, a passphrase
  * typed when the tab opened stays while the key does, but a saved one that was cleared
- * is cleared for the tab too.
+ * is cleared for the tab too. The jump host's passphrase follows the same rules.
  */
 internal fun TabSpec.withHostUpdate(updated: TabSpec): TabSpec {
     val sameMultiplexer = updated.multiplexer != null && updated.multiplexer == multiplexer
@@ -124,9 +135,16 @@ internal fun TabSpec.withHostUpdate(updated: TabSpec): TabSpec {
     return updated.copy(
         keyPassphrase = if (keepTyped) keyPassphrase else updated.keyPassphrase,
         keyPassphraseTyped = keepTyped,
+        jumpHost = updated.jumpHost?.keepingTypedPassphrase(jumpHost),
         multiplexerSessionName = if (sameMultiplexer) multiplexerSessionName else null,
         multiplexerCreateIfMissing = if (sameMultiplexer) multiplexerCreateIfMissing else true,
     )
+}
+
+private fun SshJumpHost.keepingTypedPassphrase(current: SshJumpHost?): SshJumpHost {
+    val keepTyped = current != null && current.keyPassphraseTyped && needsPassphrase &&
+        privateKeyPem == current.privateKeyPem
+    return if (keepTyped) copy(keyPassphrase = current.keyPassphrase, keyPassphraseTyped = true) else this
 }
 
 /**
@@ -142,7 +160,7 @@ internal fun TabSpec.forRetry(updated: TabSpec): TabSpec = updated.copy(
 )
 
 /**
- * Whether a running session would connect differently with [other]. The name doesn't
+ * Whether a running session would connect differently with [other]. The names don't
  * count, nor does choosing a session on connect, which only applies to new tabs, nor
  * whether the passphrase was typed or saved.
  */
@@ -150,4 +168,6 @@ internal fun TabSpec.connectsDifferentlyThan(other: TabSpec): Boolean = copy(
     displayName = other.displayName,
     chooseSessionOnConnect = other.chooseSessionOnConnect,
     keyPassphraseTyped = other.keyPassphraseTyped,
+    jumpHost = other.jumpHost?.let { jumpHost?.copy(name = it.name, keyPassphraseTyped = it.keyPassphraseTyped) }
+        ?: jumpHost,
 ) != other

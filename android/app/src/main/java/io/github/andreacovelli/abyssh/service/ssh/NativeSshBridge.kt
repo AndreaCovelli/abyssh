@@ -33,6 +33,20 @@ class NativeSshBridge {
         preferredHostKeyTypes: String,
     ): Boolean
 
+    /**
+     * Like [nativeConnect], but over a connection that a jump host makes to [host].
+     * [jumpHandle] is a session logged in to the jump host. [handle] owns it from here on,
+     * even when this fails, and closes and destroys it with itself.
+     */
+    external fun nativeConnectViaJump(
+        handle: Long,
+        jumpHandle: Long,
+        host: String,
+        port: Int,
+        username: String,
+        preferredHostKeyTypes: String,
+    ): Boolean
+
     external fun nativeGetLastError(handle: Long): String?
 
     /** Whether the last error is a status the SFTP server sent back, such as permission denied. */

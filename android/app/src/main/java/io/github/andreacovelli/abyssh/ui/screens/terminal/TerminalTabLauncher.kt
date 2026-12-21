@@ -21,6 +21,7 @@ import io.github.andreacovelli.abyssh.model.AuthMethod
 import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.service.terminal.TabSpec
 import io.github.andreacovelli.abyssh.ui.components.AbyssDialog
+import io.github.andreacovelli.abyssh.ui.components.AbyssText
 import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
 import io.github.andreacovelli.abyssh.ui.screens.files.ConnectionTab
 import io.github.andreacovelli.abyssh.ui.security.verifySessionAccessThen
@@ -41,9 +42,13 @@ internal class TerminalTabLauncher(
     private val lifecycle: Lifecycle,
     private val scope: CoroutineScope,
 ) {
-    /** The tab waiting for its key passphrase, or null when no prompt shows. */
+    /** The tab waiting for a key passphrase, or null when no prompt shows. */
     var pendingSpec by mutableStateOf<TabSpec?>(null)
         private set
+
+    /** The jump host whose passphrase the prompt asks for, or null when it asks for the host's own. */
+    val pendingJumpHost: String? get() = pendingSpec?.jumpHost?.takeIf { it.needsPassphrase }?.name
+
     var passphrase by mutableStateOf("")
 
     // Whether cancelling the prompt leaves the screen: true for the tab the route opens.
@@ -101,8 +106,21 @@ internal class TerminalTabLauncher(
         val spec = pendingSpec
         val typed = passphrase
         val fresh = newSession
+        val leave = leaveOnCancel
+        val jumpHost = spec?.jumpHost?.takeIf { it.needsPassphrase }
         reset()
-        if (spec != null) launch(spec.copy(keyPassphrase = typed, keyPassphraseTyped = true), fresh)
+        when {
+            spec == null -> Unit
+
+            jumpHost == null -> launch(spec.copy(keyPassphrase = typed, keyPassphraseTyped = true), fresh)
+
+            // The host itself may need one too.
+            else -> openOrPrompt(
+                spec.copy(jumpHost = jumpHost.copy(keyPassphrase = typed, keyPassphraseTyped = true)),
+                leave,
+                fresh,
+            )
+        }
     }
 
     fun dismiss(onBack: () -> Unit) {
@@ -119,7 +137,8 @@ internal class TerminalTabLauncher(
     }
 
     private fun openOrPrompt(spec: TabSpec, leaveOnCancel: Boolean, newSession: Boolean) {
-        if (spec.authMethod == AuthMethod.KeyWithPassphrase && spec.keyPassphrase.isBlank()) {
+        val needsPassphrase = spec.authMethod == AuthMethod.KeyWithPassphrase && spec.keyPassphrase.isBlank()
+        if (needsPassphrase || spec.jumpHost?.needsPassphrase == true) {
             this.leaveOnCancel = leaveOnCancel
             this.newSession = newSession
             pendingSpec = spec
@@ -163,6 +182,9 @@ internal fun TerminalPassphraseDialog(launcher: TerminalTabLauncher, onBack: () 
         onConfirm = launcher::confirm,
         onDismiss = { launcher.dismiss(onBack) },
     ) {
+        launcher.pendingJumpHost?.let { name ->
+            AbyssText(stringResource(R.string.terminal_key_passphrase_jump_host, name))
+        }
         AbyssTextField(
             value = launcher.passphrase,
             onValueChange = { launcher.passphrase = it },

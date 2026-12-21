@@ -13,12 +13,14 @@ import io.github.andreacovelli.abyssh.data.repository.SshKeyRepository
 import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.model.UiText
+import io.github.andreacovelli.abyssh.model.requiresAuthThrough
 import io.github.andreacovelli.abyssh.service.terminal.HostKeyPrompt
 import io.github.andreacovelli.abyssh.service.terminal.SessionState
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
 import io.github.andreacovelli.abyssh.service.terminal.TabSpec
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
 import io.github.andreacovelli.abyssh.service.terminal.TmuxWindowAction
+import io.github.andreacovelli.abyssh.service.terminal.loadTabSpec
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -85,14 +87,10 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     suspend fun prepareTabOpenForHost(hostId: Long): PreparedTabOpen? {
         val host = hostRepository.getById(hostId) ?: return null
-        val key = host.keyId?.let { sshKeyRepository.getById(it) }
-        val spec = TabSpec.fromHostProfile(
-            host = host,
-            publicKeyOpenSsh = key?.publicKeyOpenSsh.orEmpty(),
-            privateKeyPem = key?.privateKeyPem.orEmpty(),
-        )
+        val spec = loadTabSpec(host, hostRepository, sshKeyRepository)
+        val jumpHost = host.jumpHostId?.let { hostRepository.getById(it) }
         val requiresVerification =
-            settingsRepository.requireAuthOnConnect.value || host.requireAuthOnConnect
+            settingsRepository.requireAuthOnConnect.value || host.requiresAuthThrough(jumpHost)
         return PreparedTabOpen(spec = spec, requiresVerification = requiresVerification)
     }
 

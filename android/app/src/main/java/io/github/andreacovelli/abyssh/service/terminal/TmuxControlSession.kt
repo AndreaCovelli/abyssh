@@ -345,7 +345,7 @@ internal class TmuxControlSession(
 
             spec.username.isBlank() -> UiText.Resource(R.string.error_username_required)
 
-            localNetwork?.blocks(spec.host) == true -> UiText.Resource(R.string.error_local_network_denied)
+            localNetwork?.blocks(spec.dialedHost) == true -> UiText.Resource(R.string.error_local_network_denied)
 
             else -> {
                 // Once tmux has attached, a reconnect must find the same session: creating it

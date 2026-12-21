@@ -211,6 +211,14 @@ internal fun SshConfigImportDialog(plan: SshConfigImportPlan, onConfirm: () -> U
                 color = colors.textMuted,
             )
         }
+        if (plan.unresolvedJumps.isNotEmpty()) {
+            AbyssText(
+                stringResource(R.string.ssh_config_import_unresolved_jumps),
+                style = typography.bodySmall,
+                color = colors.warning,
+            )
+            plan.unresolvedJumps.forEach { AbyssText(it, style = typography.codeSmall, color = colors.textMuted) }
+        }
         if (plan.skipped.isNotEmpty()) {
             AbyssText(
                 stringResource(R.string.ssh_config_import_skipped),

@@ -3,6 +3,7 @@ package io.github.andreacovelli.abyssh.service.terminal
 import io.github.andreacovelli.abyssh.model.AuthMethod
 import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.MultiplexerType
+import io.github.andreacovelli.abyssh.service.ssh.SshJumpHost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -126,5 +127,45 @@ class TabSpecHostUpdateTest {
             authMethod = AuthMethod.KeyWithPassphrase,
         )
         assertEquals("saved", TabSpec.fromHostProfile(profile, privateKeyPem = "KEY").keyPassphrase)
+    }
+
+    private val jump = SshJumpHost(
+        name = "bastion",
+        host = "bastion.example.org",
+        port = 22,
+        username = "me",
+        authMethod = AuthMethod.KeyWithPassphrase,
+        privateKeyPem = "JUMP KEY",
+    )
+
+    @Test
+    fun `another jump host asks for a reconnect, but a renamed one doesn't`() {
+        val current = saved.copy(jumpHost = jump)
+        assertTrue(saved.connectsDifferentlyThan(current))
+        assertTrue(current.connectsDifferentlyThan(saved))
+        assertTrue(current.connectsDifferentlyThan(saved.copy(jumpHost = jump.copy(port = 2222))))
+        assertFalse(current.connectsDifferentlyThan(saved.copy(jumpHost = jump.copy(name = "gateway"))))
+    }
+
+    @Test
+    fun `a jump host's typed passphrase stays while its key does`() {
+        val current = saved.copy(jumpHost = jump.copy(keyPassphrase = "typed", keyPassphraseTyped = true))
+        assertEquals("typed", current.withHostUpdate(saved.copy(jumpHost = jump)).jumpHost?.keyPassphrase)
+        val otherKey = saved.copy(jumpHost = jump.copy(privateKeyPem = "NEW"))
+        assertEquals("", current.withHostUpdate(otherKey).jumpHost?.keyPassphrase)
+        assertNull(current.withHostUpdate(saved).jumpHost)
+    }
+
+    @Test
+    fun `the phone dials the jump host`() {
+        assertEquals("10.0.0.2", saved.dialedHost)
+        assertEquals("bastion.example.org", saved.copy(jumpHost = jump).dialedHost)
+    }
+
+    @Test
+    fun `a spec with a jump host prints none of its secrets`() {
+        val secrets = jump.copy(password = "hunter2", keyPassphrase = "correct horse")
+        val text = "$secrets ${saved.copy(jumpHost = secrets)}"
+        listOf("hunter2", "correct horse", "JUMP KEY").forEach { assertFalse(it in text) }
     }
 }

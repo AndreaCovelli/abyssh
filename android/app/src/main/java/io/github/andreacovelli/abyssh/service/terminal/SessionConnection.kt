@@ -182,7 +182,7 @@ internal class SessionConnection(
             remote && spec.username.isBlank() -> UiText.Resource(R.string.error_username_required)
 
             // Checked before the multiplexer probe, which already connects to the host.
-            remote && localNetwork != null && scope.offSessionThread { localNetwork.blocks(spec.host) } ->
+            remote && localNetwork != null && scope.offSessionThread { localNetwork.blocks(spec.dialedHost) } ->
                 UiText.Resource(R.string.error_local_network_denied)
 
             else -> scope.offSessionThread { multiplexers.availability(spec) }.errorMessage(spec.multiplexer)

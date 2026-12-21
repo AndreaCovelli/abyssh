@@ -1,7 +1,9 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
+import io.github.andreacovelli.abyssh.model.AuthMethod
 import io.github.andreacovelli.abyssh.model.MultiplexerType
 import io.github.andreacovelli.abyssh.model.Transport
+import io.github.andreacovelli.abyssh.service.ssh.SshJumpHost
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,6 +12,7 @@ class MultiplexerAvailabilityCacheTest {
     private var now = 0L
     private val cache = MultiplexerAvailabilityCache(clock = { now }, ttlMs = 1_000)
     private val spec = TabSpec(host = "example.com", username = "me")
+    private val jumpHost = SshJumpHost("bastion", "bastion.example.com", 22, "me", AuthMethod.Password)
 
     @Test
     fun remembersAFoundMultiplexerUntilItExpires() {
@@ -31,6 +34,7 @@ class MultiplexerAvailabilityCacheTest {
         assertFalse(cache.isAvailable(spec.copy(port = 2222), MultiplexerType.Tmux))
         assertFalse(cache.isAvailable(spec.copy(username = "root"), MultiplexerType.Tmux))
         assertFalse(cache.isAvailable(spec.copy(transport = Transport.TailscaleSSH), MultiplexerType.Tmux))
+        assertFalse(cache.isAvailable(spec.copy(jumpHost = jumpHost), MultiplexerType.Tmux))
         assertTrue(cache.isAvailable(spec.copy(displayName = "renamed"), MultiplexerType.Tmux))
     }
 }

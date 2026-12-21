@@ -58,30 +58,46 @@ object AbysshBackupImportPlanner {
             val key = host.keyId?.let(existingKeysById::get) ?: return false
             return key.sameContentAs(backupKeysById.getValue(backupKeyId))
         }
+        val existingHostsById = existingHosts.associateBy { it.id }
+        val backupHostsById = importableHosts.associateBy { it.id }
+
+        // Hosts at one address behind different jump hosts are different hosts. A jump host
+        // connects directly itself, so comparing the two needs no further step.
+        fun sameJumpHost(backupHost: BackupHostProfile, host: HostProfile): Boolean {
+            val backupJumpId = backupHost.jumpHostId ?: return host.jumpHostId == null
+            val jumpHost = host.jumpHostId?.let(existingHostsById::get) ?: return false
+            val backupJump = backupHostsById.getValue(backupJumpId)
+            return jumpHost.sameAs(backupJump) && sameKey(backupJump, jumpHost)
+        }
         // Importing the same backup twice shouldn't list every host twice, and each saved
         // host stands for one backup host at most. Which copy each backup key reuses doesn't
         // change which hosts are saved, so every host an import added is found again.
-        val alreadySaved = importableHosts.zip(matchHosts(importableHosts, existingHosts, sameKey = ::sameKey).asList())
+        val matches = matchHosts(importableHosts, existingHosts) { backupHost, host ->
+            sameKey(backupHost, host) && sameJumpHost(backupHost, host)
+        }
+        val alreadySaved = importableHosts.zip(matches.asList())
             .filter { (_, existing) -> existing >= 0 }
-            .mapTo(mutableSetOf()) { (host, _) -> host.id }
+            .associate { (host, existing) -> host.id to existingHosts[existing].id }
         val hostActions = importableHosts.filterNot { it.id in alreadySaved }.map { backupHost ->
             val localKeyId = localKeyId(backupHost)
             val importName = uniqueName(backupHost.name, usedHostNames)
             val importHost = backupHost.toEntity(
                 idOverride = 0L,
                 keyIdOverride = localKeyId,
-            ).copy(name = importName)
+            ).copy(name = importName, jumpHostId = backupHost.jumpHostId?.let(alreadySaved::get))
             HostImportAction(
                 exportedId = backupHost.id,
                 host = importHost,
                 keyActionIndex = backupHost.keyId?.let { (keyRefs[it] as? KeyReference.Insert)?.actionIndex },
                 renamed = importName != backupHost.name,
+                newJumpHostExportedId = backupHost.jumpHostId?.takeIf { it !in alreadySaved },
             )
         }
 
         return BackupImportPlan(
             keyActions = keyActions,
-            hostActions = hostActions,
+            // Jump hosts come before the hosts that refer to them.
+            hostActions = hostActions.sortedBy { it.newJumpHostExportedId != null },
             skippedHostCount = alreadySaved.size,
         )
     }
@@ -107,6 +123,13 @@ object AbysshBackupImportPlanner {
             if (host.keyId != null && host.keyId !in keyIds) {
                 throw BackupFormatException("Host references a missing SSH key")
             }
+        }
+        val hostsById = importableHosts.associateBy { it.id }
+        importableHosts.forEach { host ->
+            val jumpHostId = host.jumpHostId ?: return@forEach
+            val jumpHost = hostsById[jumpHostId] ?: throw BackupFormatException("Host references a missing jump host")
+            // This also rules out a host that is its own jump host.
+            if (jumpHost.jumpHostId != null) throw BackupFormatException("Jump host has a jump host itself")
         }
     }
 
@@ -189,8 +212,8 @@ object AbysshBackupImportPlanner {
         createdAtEpochMs == backupKey.createdAtEpochMs
 
     /**
-     * Whether this host connects the way [backupHost] does, but for the key, which the caller
-     * compares. Where the list shows a host and when it last connected don't make it another
+     * Whether this host connects the way [backupHost] does, but for the key and the jump host,
+     * which the caller compares. Where the list shows a host and when it last connected don't make it another
      * host, nor does the `-2` an earlier import of [backupHost] added to its name.
      */
     private fun HostProfile.sameAs(backupHost: BackupHostProfile): Boolean = isNameOrCopyOf(name, backupHost.name) &&
@@ -207,7 +230,7 @@ object AbysshBackupImportPlanner {
     }
 
     private fun HostProfile.withoutKeyOrOrganization(): HostProfile =
-        copy(keyId = null, groupName = "", favorite = false, lastConnectedAtEpochMs = 0L)
+        copy(keyId = null, jumpHostId = null, groupName = "", favorite = false, lastConnectedAtEpochMs = 0L)
 }
 
 data class BackupImportPlan(
@@ -235,6 +258,8 @@ data class HostImportAction(
     val host: HostProfile,
     val keyActionIndex: Int?,
     val renamed: Boolean,
+    /** The jump host this import adds too, by exported id; [host] already names one that was saved before. */
+    val newJumpHostExportedId: Long? = null,
 )
 
 private sealed interface KeyReference {

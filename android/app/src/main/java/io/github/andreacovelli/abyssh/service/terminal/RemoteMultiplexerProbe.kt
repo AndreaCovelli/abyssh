@@ -62,8 +62,13 @@ internal class RemoteMultiplexerProbe(
         val pinned = object : HostKeyPolicy {
             override fun trustedAlgorithms(host: String, port: Int) = hostKeyPolicy.trustedAlgorithms(host, port)
 
+            // A new login through a jump host verifies the jump host's key here first.
             override fun verify(host: String, port: Int, algorithm: String, keyBytes: ByteArray) =
-                key.contentEquals(keyBytes)
+                if (host == spec.host && port == spec.port) {
+                    key.contentEquals(keyBytes)
+                } else {
+                    hostKeyPolicy.isTrusted(host, port, algorithm, keyBytes)
+                }
         }
         val result = runCommand(spec, command, policy = pinned, timeoutMs = 1_500L, maxBytes = IMAGE_QUERY_LIMIT) {
             check(key.contentEquals(it.serverKey))
@@ -302,6 +307,7 @@ internal fun NativeSshService.connect(spec: TabSpec) = connect(
     publicKeyOpenSsh = spec.publicKeyOpenSsh,
     privateKeyPem = spec.privateKeyPem,
     keyPassphrase = spec.keyPassphrase,
+    jumpHost = spec.jumpHost,
 )
 
 /** The command that starts a tab's multiplexer session, or null when it has none. */

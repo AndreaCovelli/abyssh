@@ -19,6 +19,8 @@ internal class MultiplexerAvailabilityCache(
         val username: String,
         val transport: Transport,
         val type: MultiplexerType,
+        // The same address behind another jump host is another machine.
+        val jumpAddress: String?,
     )
 
     private val foundAt = ConcurrentHashMap<Key, Long>()
@@ -35,7 +37,8 @@ internal class MultiplexerAvailabilityCache(
         foundAt[spec.key(type)] = clock()
     }
 
-    private fun TabSpec.key(type: MultiplexerType) = Key(host, port, username, transport, type)
+    private fun TabSpec.key(type: MultiplexerType) =
+        Key(host, port, username, transport, type, jumpHost?.let { "${it.host}:${it.port}" })
 
     companion object {
         const val TTL_MS = 5 * 60_000L

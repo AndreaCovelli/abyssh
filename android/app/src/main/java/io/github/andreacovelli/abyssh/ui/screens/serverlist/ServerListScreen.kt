@@ -105,7 +105,7 @@ fun ServerListScreen(
     ServerListMessages(vm)
 
     val withPermissions = { host: HostProfile, open: (HostProfile) -> Unit ->
-        withNotificationPermission { withLocalNetworkPermission(host.host) { open(host) } }
+        withNotificationPermission { withLocalNetworkPermission((vm.jumpHostOf(host) ?: host).host) { open(host) } }
     }
     val colors = AbyssColors.current
     Box(modifier = modifier.fillMaxSize().background(colors.background)) {
@@ -164,7 +164,7 @@ fun ServerListScreen(
                                     val message = resources.getString(R.string.server_list_disconnect_before_delete)
                                     Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                                 } else {
-                                    pendingDeleteHostId = host.id
+                                    vm.checkDelete(host.id) { pendingDeleteHostId = host.id }
                                 }
                             },
                             onEdit = { onEditServer(host.id) },
