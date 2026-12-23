@@ -50,6 +50,26 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual(suites.mise_changes(before, after), expected)
         self.assertEqual(suites.mise_changes({}, {"tasks": {"native": {}}}), suites.NATIVE)
 
+    def test_emulator_library_inputs(self):
+        config = {"tools": {"zig": "1"}, "tasks": {"native": {"run": "zig build jni"}}}
+        lock = {"tools": {"zig": [{"checksum": "abc"}]}}
+        key = suites.native_mise_hash(config, lock)
+        config["tools"]["github:rvben/rumdl"] = "2"
+        lock["tools"]["github:rvben/rumdl"] = [{"checksum": "def"}]
+        config["tasks"]["check:android"] = {"run": "./gradlew check"}
+        self.assertEqual(suites.native_mise_hash(config, lock), key)
+
+        for change in (
+            {"tools": {"zig": "2"}},
+            {"tools": {"zig": "1", "unknown": "1"}},
+            {"tasks": {"native": {"run": "zig build -Doptimize=ReleaseFast jni"}}},
+            {"settings": {"lockfile": True}},
+        ):
+            with self.subTest(change=change):
+                self.assertNotEqual(suites.native_mise_hash(config | change, lock), key)
+        lock["tools"]["zig"][0]["checksum"] = "updated"
+        self.assertNotEqual(suites.native_mise_hash(config, lock), key)
+
 
 class DeviceTest(unittest.TestCase):
     def test_reports(self):

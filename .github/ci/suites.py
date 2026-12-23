@@ -1,5 +1,6 @@
 """Select suites from the checkout GitHub will test, including both sides of renames."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -10,6 +11,18 @@ DEVICES = {"debug", "minified"}
 ANDROID = {"android"} | DEVICES
 NATIVE = {"native"} | DEVICES
 ALL = ANDROID | NATIVE | {"docs", "actions"}
+MISE_SUITES = {
+    "github:rvben/rumdl": {"docs"},
+    "github:kjanat/actionlint": {"actions"},
+    "gitleaks": set(),  # Secrets always runs.
+    "java": ANDROID | NATIVE,
+    "zig": NATIVE,
+    "native": NATIVE,
+    "deps:zig": {"native"},
+    "check:android": {"android"},
+    "check:actions": {"actions"},
+    "check:docs": {"docs"},
+}
 
 
 def git(*args):
@@ -27,19 +40,24 @@ def mise_changes(before, after):
             return ALL
         for key in old.keys() | new.keys():
             if old.get(key) != new.get(key):
-                changed |= {
-                    "github:rvben/rumdl": {"docs"},
-                    "github:kjanat/actionlint": {"actions"},
-                    "gitleaks": set(),  # Secrets always runs.
-                    "java": ANDROID | NATIVE,
-                    "zig": NATIVE,
-                    "native": NATIVE,
-                    "deps:zig": {"native"},
-                    "check:android": {"android"},
-                    "check:actions": {"actions"},
-                    "check:docs": {"docs"},
-                }.get(key, ALL)
+                changed |= MISE_SUITES.get(key, ALL)
     return changed
+
+
+def native_mise_hash(config, lock):
+    """Keep global settings and unknown inputs. Ignore tools and tasks unrelated to devices."""
+    inputs = []
+    for data in (config, lock):
+        filtered = data.copy()
+        for section in ("tools", "tasks"):
+            if section in data:
+                filtered[section] = {
+                    key: value
+                    for key, value in data[section].items()
+                    if MISE_SUITES.get(key, ALL) & DEVICES
+                }
+        inputs.append(filtered)
+    return hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
 
 
 def affected(path, base):
@@ -117,3 +135,10 @@ if __name__ == "__main__":
             print(f"{suite}={str(suite in suites).lower()}", file=out)
         print(f"devices={json.dumps(sorted(suites & DEVICES))}", file=out)
         print("zig_tree=" + git("rev-parse", "HEAD:zig-src").decode().strip(), file=out)
+        if suites & DEVICES:
+            try:
+                config = tomllib.loads(Path("mise.toml").read_text())
+                lock = tomllib.loads(Path("mise.lock").read_text())
+                print("native_mise=" + native_mise_hash(config, lock), file=out)
+            except (OSError, ValueError, TypeError):
+                print("::warning::Cannot read native build inputs. Skipping the library cache.")

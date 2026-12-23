@@ -34,6 +34,7 @@ jobs:
       native: ${{ steps.select.outputs.native }}
       devices: ${{ steps.select.outputs.devices }}
       zig_tree: ${{ steps.select.outputs.zig_tree }}
+      native_mise: ${{ steps.select.outputs.native_mise }}
     steps:
       # Compare the actual checkout with its base. This avoids API file limits.
       - name: Checkout
@@ -138,6 +139,7 @@ jobs:
     timeout-minutes: 15
     env:
       NDK_VERSION: 28.2.13676358
+      JNI_TARGET: x86_64-linux-android
       LIBRARY: android/app/src/main/jniLibs/x86_64/libabyssh_jni.so
     steps:
       - name: Checkout
@@ -145,17 +147,19 @@ jobs:
         with:
           persist-credentials: false
 
-      # The Git tree includes file names and nested manifests. There is no
-      # fallback for a compiled library. Reused pushes only need to seed it.
+      # Keep build flags in mise's native task so they invalidate this exact
+      # key. The Zig tree covers file names and nested manifests.
       - name: Restore emulator library
         id: library
-        if: github.event_name != 'workflow_dispatch' && !github.event.forced
+        if: >-
+          github.event_name != 'workflow_dispatch' && !github.event.forced &&
+          needs.changes.outputs.zig_tree != '' && needs.changes.outputs.native_mise != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.LIBRARY }}
           key: >-
-            jni-x86_64-${{ runner.os }}-${{ runner.arch }}-${{ env.NDK_VERSION }}-${{ needs.changes.outputs.zig_tree }}-${{
-            hashFiles('mise.toml', 'mise.lock', '.github/workflows/ci.yml', '.gitattributes') }}
+            jni-${{ env.JNI_TARGET }}-${{ runner.os }}-${{ runner.arch }}-${{ env.NDK_VERSION }}-${{
+            needs.changes.outputs.zig_tree }}-${{ needs.changes.outputs.native_mise }}-${{ hashFiles('.gitattributes') }}
           lookup-only: ${{ needs.changes.outputs.validated == 'true' }}
 
       - name: Set up locked tools
@@ -178,7 +182,7 @@ jobs:
         if: steps.library.outputs.cache-hit != 'true'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
-          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" mise run native -Dtarget=x86_64-linux-android
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" mise run native "-Dtarget=$JNI_TARGET"
 
       - name: Save emulator library on main
         if: github.event_name == 'push' && steps.library.outcome == 'success' && steps.library.outputs.cache-hit != 'true'
