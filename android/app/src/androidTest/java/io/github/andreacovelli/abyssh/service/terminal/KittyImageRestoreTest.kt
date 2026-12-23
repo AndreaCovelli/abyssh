@@ -146,7 +146,7 @@ class KittyImageRestoreTest {
     }
 
     @Test
-    fun aSlowCheckHidesOverlaysAndKeepsNewTransmissionsOnlyForTheSameOwner() = runBlocking {
+    fun aCheckKeepsVerifiedImagesOnScreenAndGivesNewOnesToTheWindowItFinds() = runBlocking {
         val store = KittyImageStore(folder.root) { SecretBox(SecretKeySpec(ByteArray(32), "AES")) }
         val state = MutableStateFlow(SessionState())
         val terminal = TerminalEmulator(
@@ -181,15 +181,18 @@ class KittyImageRestoreTest {
             terminal.identifyTmux(notes)
             val red = snapshot().images.single()
             assertEquals(Color.RED, red.firstPixel())
+
+            // Scrolling redraws the cells, and each redraw starts a check.
             terminal.identifyTmux(waiting)
             send("\u001b[H$PLACEHOLDER_CELL")
-            assertEquals(0, snapshot().images.size)
+            assertEquals(red.generation, snapshot().images.single().generation)
             terminal.identifyTmux(notes)
             assertEquals(red.generation, snapshot().images.single().generation)
 
-            // After a miss, new images stay in memory and text still advances.
+            // After a miss, images hide at once, new ones stay in memory and text still advances.
             terminal.identifyTmux(waiting)
             terminal.identifyTmux(State.Uncertain)
+            assertEquals(0, snapshot().images.size)
             transmit("AAD//w==")
             send("\u001b[2;1HX")
             assertEquals('X'.code, snapshot().rowData[1].codepoints[0])
@@ -197,13 +200,23 @@ class KittyImageRestoreTest {
             terminal.identifyTmux(notes)
             assertEquals(Color.BLUE, snapshot().images.single().firstPixel())
 
-            // An unverified replacement cannot leak into either session.
+            // The first image sent after a switch belongs to the new window, on disk too.
             terminal.identifyTmux(waiting)
             transmit("AP8A/w==")
+            assertEquals(Color.GREEN, snapshot().images.single().firstPixel())
             terminal.identifyTmux(other)
-            assertEquals(0, snapshot().images.size)
+            assertEquals(Color.GREEN, snapshot().images.single().firstPixel())
             terminal.identifyTmux(waiting)
             terminal.identifyTmux(notes)
+            assertEquals(Color.BLUE, snapshot().images.single().firstPixel())
+            terminal.identifyTmux(waiting)
+            terminal.identifyTmux(other)
+            assertEquals(Color.GREEN, snapshot().images.single().firstPixel())
+
+            // When one check saw several windows, a new image reaches none of them.
+            terminal.identifyTmux(waiting)
+            transmit("/wAA/w==")
+            terminal.identifyTmux(notes.copy(mixed = true))
             assertEquals(Color.BLUE, snapshot().images.single().firstPixel())
             terminal.identifyTmux(State.Shell(null))
             send("\u001b[H$PLACEHOLDER_CELL")

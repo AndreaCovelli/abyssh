@@ -665,6 +665,20 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     t.image_cache.clearImages(&t.terminal);
 }
 
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeImageStamp(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jlong {
+    _ = env;
+    _ = thiz;
+    const t = abysshFromHandle(handle) orelse return 0;
+    return @bitCast(kitty_image_cache.ImageCache.imageStamp(&t.terminal));
+}
+
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeClearOlderImages(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, stamp: c.jlong) callconv(.c) void {
+    _ = env;
+    _ = thiz;
+    const t = abysshFromHandle(handle) orelse return;
+    t.image_cache.clearOlderImages(&t.terminal, @bitCast(stamp));
+}
+
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeWriteRemote(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, data: c.jbyteArray) callconv(.c) c.jboolean {
     _ = thiz;
     const t = abysshFromHandle(handle) orelse return c.JNI_FALSE;

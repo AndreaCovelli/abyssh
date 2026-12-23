@@ -30,6 +30,10 @@ class GhosttyBridge {
     external fun nativeSetDisplaySide(side: Int)
     external fun nativeClearImages(handle: Long)
 
+    // Clears the images stored up to a stamp taken earlier, and keeps the later ones.
+    external fun nativeImageStamp(handle: Long): Long
+    external fun nativeClearOlderImages(handle: Long, stamp: Long)
+
     /** True when the stream contained a Kitty delete or full terminal reset. */
     external fun nativeWriteRemote(handle: Long, data: ByteArray): Boolean
     external fun nativeResize(handle: Long, cols: Int, rows: Int, cellW: Int, cellH: Int)
