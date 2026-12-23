@@ -137,7 +137,9 @@ internal class TerminalEmulator(
             imageBitmaps = emptyMap()
         }
         persistence?.identify(handle, result)
-        if (result is PlainTmuxImages.State.Verified) requestSnapshot(force = true)
+        if (result is PlainTmuxImages.State.Verified || result is PlainTmuxImages.State.Uncertain) {
+            requestSnapshot(force = true)
+        }
     }
 
     val imagePrefix: String? get() = persistence?.prefix
@@ -289,9 +291,7 @@ internal class TerminalEmulator(
             // Advance animations first, so the image snapshot below shows the frame due now.
             animationFrames.advance()
             val raw = trace("Terminal.nativeSnapshot") { bridge.nativeSnapshot(handle, previous == null) }
-            // The grid keeps moving during a plain tmux check. No overlay can be
-            // matched to the new cells until the reply covers their redraw.
-            val images = if (persistence?.checking == true) {
+            val images = if (persistence?.hidden == true) {
                 emptyList()
             } else {
                 trace("Terminal.snapshotImages") { imageReader.read(handle, imageBitmaps) }

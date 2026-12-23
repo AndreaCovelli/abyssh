@@ -223,8 +223,18 @@ internal class KittyImagePersistence(private val store: KittyImageStore, private
         private set
     private var pendingDelete = false
     private var verificationFailed = false
+
+    // Images stored after this arrived since the owner was last verified.
+    private var verifiedStamp = 0L
     private var revisions = emptyMap<Long, Revision>()
     private var touched = 0L
+
+    /**
+     * Whether to leave images out of snapshots. Every redraw of a placeholder starts a
+     * check, so a verified window keeps its images meanwhile, or scrolling would make
+     * them blink. After a window switch they may show under the new window until the reply.
+     */
+    val hidden: Boolean get() = checking && (prefix == null || verificationFailed)
 
     fun attach(handle: Long, target: String?, carried: Boolean, unverified: ImageScope? = null) {
         prefix = target
@@ -245,6 +255,8 @@ internal class KittyImagePersistence(private val store: KittyImageStore, private
             }
 
             is State.Checking -> {
+                // A check that follows a failed one still covers everything since the last reply.
+                if (!checking) verifiedStamp = bridge.nativeImageStamp(handle)
                 checking = true
                 uncertain = state.uncertainty
             }
@@ -262,27 +274,39 @@ internal class KittyImagePersistence(private val store: KittyImageStore, private
         checking = false
         verificationFailed = false
         when {
-            owner.mixed || (prefix != null && prefix != owner.prefix) -> {
-                // A switch can race several commands in one burst. Never migrate
-                // the old window's pixels or its provisional writes to the new one.
+            owner.mixed -> {
+                // Several windows showed during one check, so nothing tells whose
+                // images arrived. Never give one window's pixels to another.
                 detach()
                 bridge.nativeClearImages(handle)
                 attach(handle, owner.prefix, carried = false)
             }
 
             prefix == null -> {
-                // First attach. Live transmissions during login win over older
-                // records. Native import rejects a duplicate ID on the same screen.
                 if (pendingDelete) store.invalidate(owner.prefix, "-plain-")
-                prefix = owner.prefix
-                saveChanges(handle)
-                attach(handle, owner.prefix, carried = false)
+                adopt(handle, owner.prefix)
+            }
+
+            prefix != owner.prefix -> {
+                // Nothing reports a switch to a window without images, so the first
+                // image sent there starts the check that finds the new window.
+                detach()
+                bridge.nativeClearOlderImages(handle, verifiedStamp)
+                adopt(handle, owner.prefix)
             }
 
             else -> saveChanges(handle)
         }
         pendingDelete = false
         uncertain = null
+    }
+
+    // Live transmissions win over older records: native import rejects a duplicate ID
+    // on the same screen.
+    private fun adopt(handle: Long, owner: String) {
+        prefix = owner
+        saveChanges(handle)
+        attach(handle, owner, carried = false)
     }
 
     private fun invalidatePending() {

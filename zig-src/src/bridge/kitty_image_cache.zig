@@ -358,6 +358,66 @@ pub const ImageCache = struct {
         }
     }
 
+    /// A stamp no lower than any image stored so far, and lower than every later one.
+    pub fn imageStamp(terminal: *Terminal) u64 {
+        var stamp: u64 = 0;
+        for (std.enums.values(ghostty.ScreenSet.Key)) |key| {
+            const screen = terminal.screens.get(key) orelse continue;
+            stamp = @max(stamp, screen.kitty_images.generation);
+        }
+        return stamp;
+    }
+
+    /// Like `clearImages`, but keeps the images stored after `stamp` was taken, and a
+    /// transmission still arriving, since those came from the new owner.
+    pub fn clearOlderImages(self: *ImageCache, terminal: *Terminal, stamp: u64) void {
+        var entries = self.entries.iterator();
+        while (entries.next()) |kv| {
+            if (kv.value_ptr.image.transmission <= stamp) self.remove(kv.key_ptr.*);
+        }
+        for (std.enums.values(ghostty.ScreenSet.Key)) |key| {
+            const screen = terminal.screens.get(key) orelse continue;
+            const storage = &screen.kitty_images;
+            var removed = false;
+            var images = storage.images.iterator();
+            while (images.next()) |kv| {
+                if (kv.value_ptr.transmission > stamp) continue;
+                var image = kv.value_ptr.*;
+                storage.images.removeByPtr(kv.key_ptr);
+                storage.total_bytes -= image.storageSize();
+                image.deinit(self.alloc);
+                removed = true;
+            }
+            if (!removed) continue;
+            removeStrayPlacements(screen);
+            storage.markMutated(terminal.io());
+        }
+    }
+
+    /// Removes the placements whose image is gone, and the ones relative to them, which
+    /// can form a chain.
+    fn removeStrayPlacements(screen: *ghostty.Screen) void {
+        const storage = &screen.kitty_images;
+        var removed = true;
+        while (removed) {
+            removed = false;
+            var placements = storage.placements.iterator();
+            while (placements.next()) |kv| {
+                const image = storage.images.getPtr(kv.key_ptr.image_id);
+                if (image) |kept| {
+                    switch (kv.value_ptr.location) {
+                        .relative => |relative| if (storage.placements.contains(relative.parent)) continue,
+                        .pin, .virtual => continue,
+                    }
+                    kept.metadata.placement_count -= 1;
+                }
+                kv.value_ptr.deinit(screen);
+                storage.placements.removeByPtr(kv.key_ptr);
+                removed = true;
+            }
+        }
+    }
+
     fn clear(self: *ImageCache) void {
         self.freePending();
         var it = self.entries.valueIterator();
@@ -1237,4 +1297,46 @@ test "switching image owners clears both screens without resetting the terminal"
     t.cache.invalidated = false;
     t.stream.nextSlice("\x1bc");
     try testing.expect(t.cache.invalidated);
+}
+
+test "switching image owners keeps what was sent after the stamp" {
+    const t = try TestTerminal.create(test_alloc, 100_000, true);
+    defer t.destroy();
+    try t.sendPng("t=d,i=1,f=100", 42);
+    t.stream.nextSlice("\x1b[?1049h");
+    try t.sendPng("t=d,i=1,f=100", 43);
+    try t.sendPng("t=d,i=2,f=100", 44);
+    try t.send("a=p,i=1,U=1,p=1,c=1,r=1", "");
+    try t.send("a=p,i=2,p=1,c=1,r=1", "");
+    const stamp = ImageCache.imageStamp(&t.terminal);
+
+    // The new owner reuses ID 1, sends ID 3, and hangs one placement off an old image.
+    try t.sendPng("t=d,i=1,f=100", 45);
+    try t.send("a=p,i=1,U=1,p=2,c=1,r=1", "");
+    try t.sendPng("t=d,i=3,f=100", 46);
+    try t.send("a=p,i=3,U=1,p=1,c=1,r=1", "");
+    try t.send("a=p,i=3,p=2,P=2,Q=1", "");
+    try testing.expectEqual(2, t.storage().imageById(3).?.metadata.placement_count);
+    const generation = t.storage().imageById(3).?.generation;
+    // A chunked transmission is under way when the owner becomes known.
+    const png = try makePng(test_alloc, 20, 10, 47);
+    defer test_alloc.free(png);
+    const half = png.len / 2 / 3 * 3;
+    try t.send("a=t,t=d,i=4,f=100,m=1", png[0..half]);
+
+    t.cache.clearOlderImages(&t.terminal, stamp);
+    try testing.expectEqual(45, t.pixel(1));
+    try testing.expectEqual(null, t.pixel(2));
+    try testing.expectEqual(46, t.pixel(3));
+    try testing.expectEqual(generation, t.storage().imageById(3).?.generation);
+    try testing.expectEqual(2, t.storage().placements.count());
+    try testing.expectEqual(1, t.storage().imageById(3).?.metadata.placement_count);
+    try t.send("m=0", png[half..]);
+    try testing.expectEqual(47, t.pixel(4));
+    try testing.expectEqual(3 * 800, t.storage().total_bytes);
+    // The old owner's PNGs are gone too, so placing an old ID brings nothing back.
+    try t.placeAndExpectNotFound("a=p,i=2");
+    try testing.expectEqual(3, t.cache.entries.count());
+    t.stream.nextSlice("\x1b[?1049l");
+    try testing.expectEqual(null, t.pixel(1));
 }
