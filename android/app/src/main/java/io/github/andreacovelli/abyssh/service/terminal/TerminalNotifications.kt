@@ -1,6 +1,7 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,6 +19,17 @@ import java.nio.ByteBuffer
 /** A text notification a terminal program asked for through OSC 9 or OSC 777. */
 internal data class TerminalNotification(val title: String, val body: String)
 
+/** The OSC 9;4 progress of a tab: state codes match [GhosttyBridge.nativePollProgress]. */
+internal data class TerminalProgress(val state: Int, val percent: Int) {
+    companion object {
+        const val REMOVE = 0
+        const val SET = 1
+        const val ERROR = 2
+        const val INDETERMINATE = 3
+        const val PAUSE = 4
+    }
+}
+
 /**
  * Posts the notifications terminal programs ask for the moment they arrive, as a
  * heads-up banner over whatever is on screen — the same way desktop terminals do.
@@ -29,22 +41,12 @@ internal class TerminalNotifier private constructor(private val context: Context
         for (notification in notifications) postOne(tabTitle, notification)
     }
 
+    // canPost() has just checked POST_NOTIFICATIONS; lint cannot see through the helper.
+    @SuppressLint("MissingPermission")
     private fun postOne(tabTitle: String?, notification: TerminalNotification) {
         val manager = NotificationManagerCompat.from(context)
-        val notificationPermissionGranted =
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
-        if (!notificationPermissionGranted || !manager.areNotificationsEnabled()) return
+        if (!canPost(manager)) return
         ensureChannel(manager)
-        val tapIntent = PendingIntent.getActivity(
-            context,
-            0,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
         // OSC 9 carries only a message: it becomes the title, with no description.
         // OSC 777 brings a title and a body, which are shown as they are.
         val title = when {
@@ -59,13 +61,79 @@ internal class TerminalNotifier private constructor(private val context: Context
             .setContentTitle(title)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
-            .setContentIntent(tapIntent)
+            .setContentIntent(tapIntent())
         if (body != null) {
             builder.setContentText(body)
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
         }
         manager.notify(nextNotificationId.getAndIncrement(), builder.build())
     }
+
+    /**
+     * Mirrors a tab's OSC 9;4 progress as a quiet notification that updates in
+     * place: progress ticks must not banner or chime. [TerminalProgress.REMOVE]
+     * takes the notification down.
+     */
+    // canPost() has just checked POST_NOTIFICATIONS; lint cannot see through the helper.
+    @SuppressLint("MissingPermission")
+    @Synchronized
+    fun postProgress(tabId: String, tabTitle: String?, progress: TerminalProgress) {
+        val manager = NotificationManagerCompat.from(context)
+        if (!canPost(manager)) return
+        ensureProgressChannel(manager)
+        val id = progressId(tabId)
+        if (progress.state == TerminalProgress.REMOVE) {
+            lastProgressPercent.remove(id)
+            manager.cancel(id)
+            return
+        }
+        if (progress.state == TerminalProgress.SET && progress.percent >= 0) {
+            lastProgressPercent[id] = progress.percent
+        }
+        val title = tabTitle?.takeIf { it.isNotBlank() } ?: context.getString(R.string.app_name)
+        val text = when (progress.state) {
+            TerminalProgress.SET -> context.getString(
+                R.string.notification_progress_percent,
+                lastProgressPercent[id] ?: 0,
+            )
+
+            TerminalProgress.ERROR -> context.getString(R.string.notification_progress_error)
+
+            TerminalProgress.PAUSE -> context.getString(R.string.notification_progress_paused)
+
+            else -> context.getString(R.string.notification_progress_running)
+        }
+        val builder = NotificationCompat.Builder(context, PROGRESS_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setContentIntent(tapIntent())
+        when (progress.state) {
+            TerminalProgress.INDETERMINATE -> builder.setProgress(0, 0, true)
+            else -> builder.setProgress(100, lastProgressPercent[id] ?: 0, false)
+        }
+        manager.notify(id, builder.build())
+    }
+
+    private fun canPost(manager: NotificationManagerCompat): Boolean {
+        val permissionGranted =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        return permissionGranted && manager.areNotificationsEnabled()
+    }
+
+    private fun tapIntent(): PendingIntent = PendingIntent.getActivity(
+        context,
+        0,
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     private fun ensureChannel(manager: NotificationManagerCompat) {
         // The system freezes a channel's importance at creation, so a new id is
@@ -81,9 +149,25 @@ internal class TerminalNotifier private constructor(private val context: Context
         manager.createNotificationChannel(channel)
     }
 
+    private fun ensureProgressChannel(manager: NotificationManagerCompat) {
+        if (manager.getNotificationChannel(PROGRESS_CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            PROGRESS_CHANNEL_ID,
+            context.getString(R.string.notification_channel_terminal_progress),
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        channel.description = context.getString(R.string.notification_channel_terminal_progress_description)
+        manager.createNotificationChannel(channel)
+    }
+
+    private val lastProgressPercent = mutableMapOf<Int, Int>()
+
+    private fun progressId(tabId: String): Int = -(tabId.hashCode() and 0x7fffffff) - 1
+
     companion object {
         private const val CHANNEL_ID = "terminal_notifications_v2"
         private const val CHANNEL_ID_V1 = "terminal_notifications"
+        private const val PROGRESS_CHANNEL_ID = "terminal_progress_v1"
         private val nextNotificationId = java.util.concurrent.atomic.AtomicInteger(1)
 
         @Volatile private var instance: TerminalNotifier? = null

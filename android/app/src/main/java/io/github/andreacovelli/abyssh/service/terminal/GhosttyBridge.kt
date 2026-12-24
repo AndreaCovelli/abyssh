@@ -53,6 +53,10 @@ class GhosttyBridge {
 
     // Big-endian: count, then per notification the length-prefixed UTF-8 title and body. Null means none.
     external fun nativeDrainNotifications(handle: Long): ByteArray?
+
+    // The latest OSC 9;4 progress: [state, percent]. States: 0 remove, 1 set, 2 error, 3 indeterminate, 4 pause;
+    // percent is -1 when the state has none. Null means nothing changed since the last call.
+    external fun nativePollProgress(handle: Long): IntArray?
     external fun nativeSetColorScheme(handle: Long, scheme: Int)
     external fun nativeSetDefaultColors(
         handle: Long,

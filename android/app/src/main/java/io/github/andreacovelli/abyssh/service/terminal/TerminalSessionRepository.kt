@@ -282,6 +282,15 @@ class TerminalSessionRepository private constructor(application: Application) {
                         notifications,
                     )
                 },
+                publishProgress = { progress ->
+                    notifier.postProgress(
+                        id,
+                        _tabs.value.firstOrNull {
+                            it.id == id
+                        }?.engine?.state?.value?.title,
+                        progress,
+                    )
+                },
                 kittyImages = kittyImages,
                 scrollbackLimitBytes = {
                     settingsRepository.terminalScrollbackMb.value * SettingsRepository.BYTES_PER_MB

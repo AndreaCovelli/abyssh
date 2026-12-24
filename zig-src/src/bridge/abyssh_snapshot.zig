@@ -156,6 +156,10 @@ const SnapshotColors = struct {
 /// One pending desktop notification (OSC 9/777); the strings are bridge-owned copies.
 const AbysshNotification = struct { title: []u8, body: []u8 };
 
+/// The latest OSC 9;4 progress report: state code (0 remove, 1 set, 2 error,
+/// 3 indeterminate, 4 pause) and 0-100, or -1 when the state has no percent.
+const AbysshProgress = struct { state: u8, progress: i16 };
+
 /// How many undrained notifications a terminal keeps; the oldest drops when full.
 const MAX_NOTIFICATIONS = 8;
 
@@ -188,6 +192,8 @@ const AbysshTerminal = struct {
     notifications: [MAX_NOTIFICATIONS]?AbysshNotification = @splat(null),
     notification_head: usize = 0,
     notification_count: usize = 0,
+    progress: AbysshProgress = .{ .state = 0, .progress = -1 },
+    progress_dirty: bool = false,
     // When the app's current synchronized output hold (mode 2026) began, in
     // monotonic milliseconds. The render state keeps the last finished frame
     // until the hold ends or runs past sync_hold_timeout_ms.
@@ -443,6 +449,25 @@ fn freeNotification(notification: AbysshNotification) void {
     allocator.free(notification.body);
 }
 
+fn abysshProgressReport(
+    handler: *ghostty.TerminalStream.Handler,
+    report: ghostty.osc.Command.ProgressReport,
+) void {
+    const terminal = terminalFromHandler(handler);
+    // Only the latest report matters: percent ticks coalesce into one slot.
+    terminal.progress = .{
+        .state = switch (report.state) {
+            .remove => 0,
+            .set => 1,
+            .@"error" => 2,
+            .indeterminate => 3,
+            .pause => 4,
+        },
+        .progress = if (report.progress) |value| @intCast(value) else -1,
+    };
+    terminal.progress_dirty = true;
+}
+
 fn abysshTitleChanged(handler: *ghostty.TerminalStream.Handler) void {
     updateMetadata(terminalFromHandler(handler));
 }
@@ -601,6 +626,7 @@ fn createTerminal(cols: c.jint, rows: c.jint, max_scrollback_bytes: c.jint) !*Ab
     handler.effects.write_pty = abysshWritePty;
     handler.effects.bell = abysshBell;
     handler.effects.desktop_notification = abysshDesktopNotification;
+    handler.effects.progress_report = abysshProgressReport;
     handler.effects.color_scheme = abysshColorScheme;
     handler.effects.device_attributes = abysshDeviceAttributes;
     handler.effects.size = abysshSize;
@@ -838,6 +864,15 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     const bytes = abyssh_drain_notifications(handle) orelse return null;
     defer allocator.free(bytes);
     return jni_util.newByteArray(env, bytes);
+}
+
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativePollProgress(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jintArray {
+    _ = thiz;
+    const terminal = abysshFromHandle(handle) orelse return null;
+    if (!terminal.progress_dirty) return null;
+    terminal.progress_dirty = false;
+    const state_progress = [_]c.jint{ @intCast(terminal.progress.state), terminal.progress.progress };
+    return jni_util.newIntArray(env, &state_progress);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeSetColorScheme(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, scheme: c.jint) callconv(.c) void {

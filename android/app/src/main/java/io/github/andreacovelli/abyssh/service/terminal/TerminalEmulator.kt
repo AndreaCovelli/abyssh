@@ -49,6 +49,7 @@ internal class TerminalEmulator(
     private val state: MutableStateFlow<SessionState>,
     private val publishClipboardText: (String) -> Unit,
     private val publishNotifications: (List<TerminalNotification>) -> Unit,
+    private val publishProgress: (TerminalProgress) -> Unit,
     private val scrollbackLimitBytes: () -> Int,
     // Runs after each update to [state], as when a tmux pane's terminal feeds its window's view.
     private val onPublished: () -> Unit = {},
@@ -323,12 +324,13 @@ internal class TerminalEmulator(
         }
     }
 
-    /** Reads the title, directory, clipboard, and notifications the output set, and returns the bells since the last call. */
+    /** Reads the title, directory, clipboard, notifications, and progress the output set, and returns the bells since the last call. */
     private fun pollMetadata(): Int {
         bridge.nativePollTitle(handle)?.let { title = it }
         bridge.nativePollPwd(handle)?.let { pwd = it }
         bridge.nativePollClipboard(handle)?.let { publishClipboard(it.toString(Charsets.UTF_8)) }
         bridge.nativeDrainNotifications(handle)?.let { publishNotifications(decodeTerminalNotifications(it)) }
+        bridge.nativePollProgress(handle)?.let { publishProgress(TerminalProgress(it[0], it[1])) }
         return bridge.nativeDrainBellCount(handle)
     }
 
