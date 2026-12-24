@@ -1,15 +1,16 @@
 package io.github.andreacovelli.abyssh.ui.screens.serverlist
 
 import android.app.Application
+import android.content.ContentResolver
 import android.net.Uri
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.room.withTransaction
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
+import io.github.andreacovelli.abyssh.data.repository.HostListSettings
 import io.github.andreacovelli.abyssh.data.repository.HostRepository
 import io.github.andreacovelli.abyssh.data.repository.HostSort
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
@@ -47,14 +48,12 @@ import kotlinx.coroutines.withContext
 private const val MAX_SSH_CONFIG_BYTES = 1024 * 1024
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class ServerListViewModel(application: Application) : AndroidViewModel(application) {
-    private val db = AppDatabase.getInstance(application)
-    private val hostRepository = HostRepository(db.hostProfileDao())
-    private val hostOrganization = db.hostOrganizationDao()
-    private val sessionRepository = TerminalSessionRepository.getInstance(application)
-
-    private val hostListSettings = SettingsRepository.getInstance(application).hostList
-
+class ServerListViewModel(
+    private val hostRepository: HostRepository,
+    private val sessionRepository: TerminalSessionRepository,
+    private val hostListSettings: HostListSettings,
+    private val contentResolver: ContentResolver,
+) : ViewModel() {
     private val searchQuery = MutableStateFlow("")
 
     private val allHosts: StateFlow<List<HostProfile>> = hostRepository.observeAll()
@@ -97,13 +96,13 @@ class ServerListViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleSection(key: String) = hostListSettings.toggleSection(key)
 
     fun setFavorite(id: Long, favorite: Boolean) {
-        viewModelScope.launch { hostOrganization.setFavorite(id, favorite) }
+        viewModelScope.launch { hostRepository.setFavorite(id, favorite) }
     }
 
     /** Reads the `ssh_config` file at [uri] and plans the import for the user to confirm. */
     fun readSshConfig(uri: Uri) {
         viewModelScope.launch {
-            val text = withContext(Dispatchers.IO) { readTextFile(getApplication(), uri, MAX_SSH_CONFIG_BYTES) }
+            val text = withContext(Dispatchers.IO) { readTextFile(contentResolver, uri, MAX_SSH_CONFIG_BYTES) }
             if (text == null) {
                 _messages.tryEmit(UiText.Resource(R.string.ssh_config_read_failed))
                 return@launch
@@ -117,7 +116,7 @@ class ServerListViewModel(application: Application) : AndroidViewModel(applicati
         val plan = _sshConfigImport.value ?: return
         _sshConfigImport.value = null
         viewModelScope.launch {
-            db.withTransaction { hostRepository.insertForImport(plan) }
+            hostRepository.insertForImport(plan)
             _messages.tryEmit(UiText.Plural(R.plurals.ssh_config_imported, plan.hosts.size))
         }
     }
@@ -204,7 +203,14 @@ class ServerListViewModel(application: Application) : AndroidViewModel(applicati
 
     companion object {
         fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ServerListViewModel(application) }
+            initializer {
+                ServerListViewModel(
+                    hostRepository = HostRepository(AppDatabase.getInstance(application)),
+                    sessionRepository = TerminalSessionRepository.getInstance(application),
+                    hostListSettings = SettingsRepository.getInstance(application).hostList,
+                    contentResolver = application.contentResolver,
+                )
+            }
         }
     }
 }

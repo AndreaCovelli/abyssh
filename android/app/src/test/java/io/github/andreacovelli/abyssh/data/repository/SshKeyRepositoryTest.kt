@@ -1,17 +1,17 @@
 package io.github.andreacovelli.abyssh.data.repository
 
 import android.database.sqlite.SQLiteConstraintException
-import androidx.room.Room
-import androidx.test.core.app.ApplicationProvider
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.data.db.SshKeyDao
-import io.github.andreacovelli.abyssh.data.secure.SecretBox
+import io.github.andreacovelli.abyssh.data.db.inMemoryDatabase
+import io.github.andreacovelli.abyssh.model.AuthMethod
+import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.model.SshKey
-import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -29,12 +29,9 @@ class SshKeyRepositoryTest {
 
     @Before
     fun setUp() {
-        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
-        db.secretBox = SecretBox(SecretKeySpec(ByteArray(32) { 7 }, "AES"))
+        db = inMemoryDatabase()
         dao = db.sshKeyDao()
-        repository = SshKeyRepository(dao)
+        repository = SshKeyRepository(db)
     }
 
     @After
@@ -68,7 +65,7 @@ class SshKeyRepositoryTest {
     @Test
     fun `save retries transient unique constraint failures and succeeds within the attempt limit`() = runTest {
         val retryingDao = RetryingSshKeyDao(db, dao, failuresRemaining = 2)
-        val retryingRepo = SshKeyRepository(retryingDao)
+        val retryingRepo = SshKeyRepository(db, retryingDao)
 
         val saved = retryingRepo.save(sampleKey("box"))
 
@@ -80,7 +77,7 @@ class SshKeyRepositoryTest {
     @Test
     fun `save stops retrying after bounded attempts when constraint errors persist`() = runTest {
         val failingDao = RetryingSshKeyDao(db, dao, failuresRemaining = 10)
-        val failingRepo = SshKeyRepository(failingDao)
+        val failingRepo = SshKeyRepository(db, failingDao)
 
         try {
             failingRepo.save(sampleKey("box"))
@@ -90,6 +87,27 @@ class SshKeyRepositoryTest {
         }
 
         assertEquals(5, failingDao.attempts)
+    }
+
+    @Test
+    fun `deleting a key clears it and its passphrase from the hosts that use it`() = runTest {
+        val keyId = repository.save(sampleKey("box")).id
+        val host = HostProfile(
+            name = "a",
+            host = "h",
+            username = "u",
+            keyId = keyId,
+            keyPassphrase = "secret",
+            authMethod = AuthMethod.KeyWithPassphrase,
+        )
+        val hostId = db.hostProfileDao().insert(host)
+
+        repository.delete(keyId)
+
+        assertNull(dao.getById(keyId))
+        val saved = checkNotNull(db.hostProfileDao().getById(hostId))
+        assertNull(saved.keyId)
+        assertEquals("", saved.keyPassphrase)
     }
 
     private class RetryingSshKeyDao(

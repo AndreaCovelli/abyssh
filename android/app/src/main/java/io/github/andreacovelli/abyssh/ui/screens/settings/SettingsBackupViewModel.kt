@@ -1,8 +1,9 @@
 package io.github.andreacovelli.abyssh.ui.screens.settings
 
 import android.app.Application
+import android.content.ContentResolver
 import android.net.Uri
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -15,6 +16,7 @@ import io.github.andreacovelli.abyssh.data.backup.BackupPayload
 import io.github.andreacovelli.abyssh.data.backup.InvalidBackupPassphraseException
 import io.github.andreacovelli.abyssh.data.backup.UnreadableSecretsException
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
+import io.github.andreacovelli.abyssh.data.repository.SshKeyRepository
 import io.github.andreacovelli.abyssh.model.SshKey
 import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.service.backup.AbysshBackupCodec
@@ -29,15 +31,19 @@ import kotlinx.coroutines.withContext
 
 internal const val BACKUP_MIN_PASSPHRASE_LENGTH = 12
 
-class SettingsBackupViewModel(application: Application) : AndroidViewModel(application) {
+class SettingsBackupViewModel(
+    private val backupRepo: AbysshBackupRepository,
+    private val sshKeyRepository: SshKeyRepository,
+    private val contentResolver: ContentResolver,
+) : ViewModel() {
     companion object {
         fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
-            initializer { SettingsBackupViewModel(application) }
+            initializer {
+                val db = AppDatabase.getInstance(application)
+                SettingsBackupViewModel(AbysshBackupRepository(db), SshKeyRepository(db), application.contentResolver)
+            }
         }
     }
-
-    private val db = AppDatabase.getInstance(application)
-    private val backupRepo = AbysshBackupRepository(db)
 
     private val _keys = MutableStateFlow<List<SshKey>>(emptyList())
     val keys: StateFlow<List<SshKey>> = _keys.asStateFlow()
@@ -70,7 +76,7 @@ class SettingsBackupViewModel(application: Application) : AndroidViewModel(appli
 
     init {
         viewModelScope.launch {
-            db.sshKeyDao().observeAll().collect { _keys.value = it }
+            sshKeyRepository.observeAll().collect { _keys.value = it }
         }
     }
 
@@ -113,8 +119,7 @@ class SettingsBackupViewModel(application: Application) : AndroidViewModel(appli
                     backupRepo.createEncryptedBackup(passphrase)
                 }
                 withContext(Dispatchers.IO) {
-                    val context = getApplication<Application>()
-                    context.contentResolver.openOutputStream(uri)?.use { output ->
+                    contentResolver.openOutputStream(uri)?.use { output ->
                         output.write(encryptedBytes)
                     } ?: throw BackupFormatException("Could not open backup destination")
                 }
@@ -231,24 +236,21 @@ class SettingsBackupViewModel(application: Application) : AndroidViewModel(appli
 
     // ── Private helpers ───────────────────────────────────────────────────────
 
-    private fun readBackupBytes(uri: Uri): ByteArray {
-        val context = getApplication<Application>()
-        return context.contentResolver.openInputStream(uri)?.use { input ->
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var totalBytes = 0
-            while (true) {
-                val read = input.read(buffer)
-                if (read == -1) break
-                totalBytes += read
-                if (totalBytes > AbysshBackupCodec.MAX_BACKUP_SIZE_BYTES) {
-                    throw BackupFormatException("Backup file is too large")
-                }
-                output.write(buffer, 0, read)
+    private fun readBackupBytes(uri: Uri): ByteArray = contentResolver.openInputStream(uri)?.use { input ->
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var totalBytes = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            totalBytes += read
+            if (totalBytes > AbysshBackupCodec.MAX_BACKUP_SIZE_BYTES) {
+                throw BackupFormatException("Backup file is too large")
             }
-            output.toByteArray()
-        } ?: throw BackupFormatException("Could not open backup file")
-    }
+            output.write(buffer, 0, read)
+        }
+        output.toByteArray()
+    } ?: throw BackupFormatException("Could not open backup file")
 
     /** Clear the export passphrase fields when the export step is left. */
     fun clearExportPassphrase() {
