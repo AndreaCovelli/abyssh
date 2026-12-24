@@ -15,6 +15,11 @@ class ShellQuoteTest {
     }
 
     @Test
+    fun keepsBackslashesOutsideTheQuotesWhereFishWouldReadThemAsEscapes() {
+        assertEquals("'a'\\\\'b'\\\\''", shellQuote("a\\b\\"))
+    }
+
+    @Test
     fun leavesShellCharactersQuoted() {
         assertEquals("'\$(rm -rf ~); `x`'", shellQuote("\$(rm -rf ~); `x`"))
     }
