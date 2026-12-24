@@ -18,10 +18,16 @@ private const val WINDOW_FIELDS = 8
  * The TERM tmux records for the control-mode client, as #{client_termname}. A control
  * client never answers XTVERSION, so its #{client_termtype} is empty, and programs in
  * the panes that look for a Kitty graphics terminal, such as render-latex.nvim, read
- * this instead. Only tmux gets it: the shell and the panes keep their own TERM, and
- * control mode needs no terminfo entry for it on the server.
+ * this instead. Only tmux gets it: the shell and the panes keep their own TERM.
  */
 private const val CONTROL_CLIENT_TERM = "xterm-ghostty"
+
+/*
+ * The TERM for the control-mode client on a server without a terminfo entry for
+ * CONTROL_CLIENT_TERM: tmux refuses to start with a TERM it can't look up, even in
+ * control mode.
+ */
+private const val FALLBACK_CLIENT_TERM = "xterm-256color"
 
 /** The seconds of unread output after which tmux pauses a pane, so a slow link can't fall far behind. */
 internal const val TMUX_PAUSE_AFTER_SECONDS = 30
@@ -49,9 +55,20 @@ internal data class TmuxWindow(
 internal object TmuxControlCommands {
     /** The shell command that attaches to [sessionName] in control mode, creating it when [createIfMissing]. */
     fun attach(sessionName: String, createIfMissing: Boolean): String = if (createIfMissing) {
-        "exec env TERM=$CONTROL_CLIENT_TERM tmux -CC new-session -A -s ${shellQuote(sessionName)}"
+        startControlMode("new-session -A -s", sessionName)
     } else {
-        "exec env TERM=$CONTROL_CLIENT_TERM tmux -CC attach-session -t ${shellQuote("=$sessionName")}"
+        startControlMode("attach-session -t", "=$sessionName")
+    }
+
+    /**
+     * Runs `tmux -CC` [command] with [target] as its last argument. The login shell, which
+     * may not be a POSIX one, only starts `sh` with quoted arguments; `sh` picks the TERM.
+     */
+    private fun startControlMode(command: String, target: String): String {
+        val script = "if infocmp $CONTROL_CLIENT_TERM >/dev/null 2>&1; " +
+            "then term=$CONTROL_CLIENT_TERM; else term=$FALLBACK_CLIENT_TERM; fi; " +
+            "exec env TERM=\$term tmux -CC $command \"\$1\""
+        return "exec sh -c ${shellQuote(script)} sh ${shellQuote(target)}"
     }
 
     /**
