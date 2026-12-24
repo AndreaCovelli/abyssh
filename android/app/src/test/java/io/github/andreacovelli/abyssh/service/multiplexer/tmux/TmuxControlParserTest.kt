@@ -215,10 +215,16 @@ class TmuxControlParserTest {
 
     @Test
     fun readsSubscriptionChangesWithSpacedValues() {
-        val events = parse("%subscription-changed focus-events 1\r\n")
+        val events = parse("%subscription-changed focus-events $0 - - - : 1\r\n")
         assertEquals(TmuxControlEvent.SubscriptionChanged("focus-events", "1"), events.single())
 
-        val spaced = parse("%subscription-changed panes 80x24 0,0\r\n")
+        val spaced = parse("%subscription-changed panes $0 - - - : 80x24 0,0\r\n")
         assertEquals(TmuxControlEvent.SubscriptionChanged("panes", "80x24 0,0"), spaced.single())
+    }
+
+    @Test
+    fun readsSessionWindowChanges() {
+        val events = parse("%session-window-changed $0 @7\r\n")
+        assertEquals(TmuxControlEvent.SessionWindowChanged(7), events.single())
     }
 }

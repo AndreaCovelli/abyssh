@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 
 // Re-enables the focus reporting a replaced terminal carried, which tmux doesn't report.
 private val FOCUS_REPORTING_ON = "\u001b[?1004h".toByteArray()
+private val FOCUS_REPORTING_OFF = "\u001b[?1004l".toByteArray()
 
 /**
  * The panes of a tab's tmux window, each with its own terminal at the pane's size,
@@ -80,9 +81,14 @@ internal class TmuxWindowPanes(
         val paneIds = layout.panes.map { it.paneId }.toSet()
         panes.keys.filter { it !in paneIds }.forEach { paneId ->
             val pane = panes.remove(paneId)
-            // An emulator that never opened never heard the program's mode, and its
-            // false would overwrite the one the pane's earlier terminal remembered.
-            if (pane != null && pane.emulator.isOpen) rememberedFocus[paneId] = pane.emulator.isFocusReporting
+            // An emulator that never opened never heard the program's mode. One that is
+            // open may also be older than a switch the app dropped since the pane left,
+            // so a value that is already remembered stays: the newer one wins.
+            if (pane != null &&
+                pane.emulator.isOpen
+            ) {
+                rememberedFocus.getOrPut(paneId) { pane.emulator.isFocusReporting }
+            }
             pane?.emulator?.destroy()
         }
         paneIds.filter { it !in panes }.forEach { paneId -> panes[paneId] = newPane() }
@@ -150,7 +156,11 @@ internal class TmuxWindowPanes(
         emulator.geometry = paneGeometry(state.size)
         emulator.applyGeometry()
         if (!TmuxPaneResize.historyMatches(historyTail, state.historySize, emulator::historyTail)) return false
+        // The kept terminal never heard the switches in the output the resize capture
+        // dropped, and a remembered value is stale once applied: write it and forget it.
+        val remembered = rememberedFocus.remove(paneId)
         emulator.writeRemote(TmuxPaneSeed.redraw(state, normalScreen, screen))
+        remembered?.let { emulator.writeRemote(if (it) FOCUS_REPORTING_ON else FOCUS_REPORTING_OFF) }
         emulator.drainPtyWrites()
         emulator.setMouseEncodingSize()
         emulator.requestSnapshot(force = true)
@@ -160,6 +170,13 @@ internal class TmuxWindowPanes(
     /** Remembers a focus-reporting mode switch the app dropped in [paneId]'s output, for the carry-over to trust. */
     fun rememberFocus(paneId: Int, reporting: Boolean) {
         rememberedFocus[paneId] = reporting
+    }
+
+    /** Parks pane [paneId]'s terminal at [on] focus reporting when its real mode is no longer known. */
+    fun setFocusReporting(paneId: Int, on: Boolean) {
+        val pane = panes[paneId]?.takeIf { it.emulator.isOpen } ?: return
+        pane.emulator.writeRemote(if (on) FOCUS_REPORTING_ON else FOCUS_REPORTING_OFF)
+        pane.emulator.drainPtyWrites()
     }
 
     // The terminal's replies are dropped, since tmux already answered the program.

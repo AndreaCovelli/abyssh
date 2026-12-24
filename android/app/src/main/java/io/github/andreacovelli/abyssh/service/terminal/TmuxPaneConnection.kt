@@ -176,6 +176,10 @@ internal class TmuxPaneConnection(
         onSessionThread { panes.rememberFocus(paneId, reporting) }
     }
 
+    override fun setFocusReporting(paneId: Int, on: Boolean) {
+        onSessionThread { panes.setFocusReporting(paneId, on) }
+    }
+
     // A pane's terminal crosses JNI, which throws many exception types; the failure
     // becomes the tab's error instead of ending the app.
     @Suppress("TooGenericExceptionCaught")

@@ -308,6 +308,12 @@ class TmuxWindowBindingsTest {
 
         assertTrue(view.output.isEmpty())
         assertEquals(listOf(1 to false), view.remembered)
+
+        // The switch was seen in real output, so the capture on its way trusts the
+        // carry-over and lands with the mode the program set.
+        answerCapture(1, TmuxPaneSize(80, 24))
+
+        assertEquals(listOf(1 to true), view.carried)
     }
 
     @Test
@@ -324,15 +330,73 @@ class TmuxWindowBindingsTest {
 
         assertTrue(view.output.isEmpty())
         assertEquals(listOf(2 to true), view.remembered)
+
+        // The switch was seen in real output, so the pane's mode is known again and the
+        // capture the unzoom starts trusts it, where a carry-over alone would not.
+        bindings.layoutChanged(1, "0000,80x24,0,0{44x24,0,0,1,44x24,44,0,2}")
+        answerCapture(1, TmuxPaneSize(44, 24))
+        answerCapture(2, TmuxPaneSize(44, 24))
+
+        assertEquals(listOf(1 to true, 2 to true), view.carried.takeLast(2))
     }
 
     @Test
-    fun theLatestFocusModeSwitchWins() {
-        assertEquals(null, latestFocusMode("hello".toByteArray()))
-        assertEquals(true, latestFocusMode("\u001b[?1004h".toByteArray()))
-        assertEquals(false, latestFocusMode("\u001b[?1004l".toByteArray()))
-        assertEquals(false, latestFocusMode("\u001b[?1004h in \u001b[?1004l out".toByteArray()))
-        assertEquals(true, latestFocusMode("\u001b[?1004l out \u001b[?1004h in".toByteArray()))
+    fun tmuxPausingAPaneZoomedOutClearsTheCarryOver() {
+        val view = FakeView()
+        bindings.attach(view, windowId = null, shown = true)
+        answerWindows(window(1, active = true, pane = 1, layoutText = "0000,80x24,0,0{40x24,0,0,1,40x24,40,0,2}"))
+        answerCapture(1, TmuxPaneSize(80, 24))
+        answerCapture(2, TmuxPaneSize(80, 24))
+        bindings.layoutChanged(1, "0000,80x24,0,0,1")
+
+        // tmux pauses the zoomed-out pane, and what it sent while zoomed is dropped:
+        // the pane's mode is no longer known, so no tab may carry it. No capture seeds
+        // while no layout shows the pane.
+        bindings.paused(2)
+        sink.clear()
+
+        bindings.layoutChanged(1, "0000,80x24,0,0{44x24,0,0,1,44x24,44,0,2}")
+        answerCapture(1, TmuxPaneSize(44, 24))
+        answerCapture(2, TmuxPaneSize(44, 24))
+
+        assertEquals(listOf(1 to true, 2 to false), view.carried.takeLast(2))
+    }
+
+    @Test
+    fun aPaneThatMovedWindowsLosesTheTabItLeftsTrust() {
+        val first = FakeView()
+        bindings.attach(first, windowId = null, shown = true)
+        answerWindows(
+            window(1, active = true, pane = 1, layoutText = "0000,80x24,0,0{40x24,0,0,1,40x24,40,0,2}"),
+            window(2, active = false, pane = 3),
+        )
+        answerCapture(1, TmuxPaneSize(40, 24))
+        answerCapture(2, TmuxPaneSize(40, 24))
+        val second = FakeView()
+        bindings.attach(second, windowId = 2, shown = true)
+        answerCapture(3, TmuxPaneSize(80, 24))
+        sink.clear()
+
+        // break-pane moves pane 2 to window 2 — both windows report layouts — and
+        // join-pane brings it back, at a size that captures it again. The tab it left
+        // can't know its mode since the move.
+        bindings.layoutChanged(1, "0000,80x24,0,0,1")
+        bindings.layoutChanged(2, "0000,80x24,0,0{40x24,0,0,3,40x24,40,0,2}")
+        answerCapture(2, TmuxPaneSize(40, 24))
+        bindings.layoutChanged(1, "0000,80x24,0,0{44x24,0,0,1,44x24,44,0,2}")
+        answerCapture(1, TmuxPaneSize(44, 24))
+        answerCapture(2, TmuxPaneSize(44, 24))
+
+        assertEquals(2 to false, first.carried.last())
+    }
+
+    @Test
+    fun aTabNothingShowsParksItsPanesReporting() {
+        val hidden = FakeView()
+        bindings.attach(hidden, windowId = 1, shown = false)
+        answerWindows(window(1, active = true, pane = 1))
+
+        assertEquals(listOf(1 to false), hidden.parked)
     }
 
     /** A tab showing window 1, an 80x24 pane 1, whose capture is on its way. */
@@ -431,6 +495,8 @@ class TmuxWindowBindingsTest {
     private class FakeView : TmuxPaneView {
         val windows = mutableListOf<Int>()
         val panes = mutableListOf<Pair<Int, TmuxPaneSize>>()
+        val carried = mutableListOf<Pair<Int, Boolean>>()
+        val parked = mutableListOf<Pair<Int, Boolean>>()
         val resized = mutableListOf<Pair<Int, TmuxPaneSize>>()
         val output = mutableListOf<ByteArray>()
         val remembered = mutableListOf<Pair<Int, Boolean>>()
@@ -459,6 +525,7 @@ class TmuxWindowBindingsTest {
 
         override fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray, carryFocus: Boolean) {
             panes += paneId to size
+            carried += paneId to carryFocus
         }
 
         override fun resizePane(
@@ -478,6 +545,10 @@ class TmuxWindowBindingsTest {
 
         override fun rememberFocus(paneId: Int, reporting: Boolean) {
             remembered += paneId to reporting
+        }
+
+        override fun setFocusReporting(paneId: Int, on: Boolean) {
+            parked += paneId to on
         }
     }
 }

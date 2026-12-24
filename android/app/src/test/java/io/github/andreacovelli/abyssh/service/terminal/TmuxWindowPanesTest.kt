@@ -1,6 +1,8 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxLayout
+import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxPaneSize
+import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxPaneState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -86,6 +88,30 @@ class TmuxWindowPanesTest {
 
         panes.showLayout(TmuxLayout.parse("0000,3x2,0,0,1")!!, activePane = 1)
 
+        assertEquals(true, panes.rememberedFocus[2])
+    }
+
+    @Test
+    fun `a resize that cannot follow tmux leaves the remembered focus alone`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val panes = TmuxWindowPanes(
+            scope = backgroundScope,
+            dispatcher = dispatcher,
+            state = MutableStateFlow(SessionState()),
+            newEmulator = { state, onPublished ->
+                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {}, { 0 }, onPublished)
+            },
+            sendKeys = { _, _ -> },
+            selectPane = {},
+        )
+        panes.showLayout(layout, activePane = 1)
+        panes.rememberFocus(2, reporting = true)
+
+        // The JVM emulators never open, so the resize always fails here — and a failed
+        // resize must not consume the value the full capture's carry-over still needs.
+        val followed = panes.resizePane(2, TmuxPaneState(TmuxPaneSize(3, 2)), emptyList(), emptyList(), emptyList())
+
+        assertEquals(false, followed)
         assertEquals(true, panes.rememberedFocus[2])
     }
 }

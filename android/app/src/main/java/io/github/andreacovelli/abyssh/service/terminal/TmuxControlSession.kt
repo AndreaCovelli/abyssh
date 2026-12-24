@@ -82,6 +82,9 @@ internal interface TmuxPaneView {
 
     /** Remembers a focus-reporting mode switch the app dropped in [paneId]'s output, for the carry-over to trust. */
     fun rememberFocus(paneId: Int, reporting: Boolean)
+
+    /** Parks pane [paneId]'s terminal at [on] focus reporting when its real mode is no longer known. */
+    fun setFocusReporting(paneId: Int, on: Boolean)
 }
 
 /** What a control session asks of the tabs around it. Calls arrive on the main thread. */
@@ -165,13 +168,20 @@ internal class TmuxControlSession(
     var imageSession: TmuxImageSession? = null
         private set
 
-    /** Whether tmux reports window switches to panes that turned ?1004 on itself. */
-    @Volatile internal var focusEvents = false
-        private set
+    /** Whether tmux reports window switches to panes that turned ?1004 on themselves. */
+    internal val focusEvents: Boolean
+        get() = windows.focusEvents
 
     /** The window [TmuxWindowBindings.selectFocused] selected last, whose switches tmux reports. */
     internal val selectedWindowId: Int?
         get() = windows.selectedWindowId
+
+    /** The window a select that changes it will make tmux report, while its report is still owed. */
+    internal var pendingSelectWindowId: Int?
+        get() = windows.pendingSelectWindowId
+        set(value) {
+            windows.pendingSelectWindowId = value
+        }
     private var readJob: Job? = null
     private var reconnectJob: Job? = null
     private var resizeJob: Job? = null
@@ -455,7 +465,9 @@ internal class TmuxControlSession(
             is TmuxControlEvent.Pause -> windows.paused(event.paneId)
 
             is TmuxControlEvent.SubscriptionChanged ->
-                if (event.name == "focus-events") focusEvents = event.value == "1"
+                if (event.name == "focus-events") windows.focusEvents = event.value == "1"
+
+            is TmuxControlEvent.SessionWindowChanged -> windows.selectedWindowId = event.windowId
 
             TmuxControlEvent.SessionsChanged -> {
                 if (attached) TmuxImageInventory.check(spec, link, kittyImages)
