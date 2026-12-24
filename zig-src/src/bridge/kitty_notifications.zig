@@ -5,8 +5,8 @@ const ghostty = @import("ghostty-vt");
 /// sequence but drops the command at the stream layer ("unimplemented OSC
 /// callback"), so this bridge-side watcher replays the same bytes through
 /// libghostty's own OSC parser and accumulates the basic subset app-side:
-/// i, d, p (title, body, close, ?), w (auto-expire, forwarded to Android),
-/// e=1 payloads. Chunked title and body
+/// i, d, p (title, body, close, ?, alive), w (auto-expire, forwarded to
+/// Android), e=1 payloads. Chunked title and body
 /// concatenate under one id, a repeat of an id replaces the notification on
 /// the Android side, and a close cancels it.
 ///
@@ -16,6 +16,7 @@ const max_title_bytes = 4096;
 const max_body_bytes = 8192;
 const max_inflight = 32;
 const max_ready = 64;
+const max_active = 256;
 
 const Entry = struct {
     title: std.ArrayList(u8) = .empty,
@@ -52,6 +53,10 @@ pub const KittyNotifications = struct {
     inflight: std.StringHashMapUnmanaged(Entry) = .empty,
     ready: std.ArrayList(Ready) = .empty,
     responses: std.ArrayList(u8) = .empty,
+    /// Kitty ids of the notifications posted and not yet closed, for p=alive
+    /// queries. Tap reports without c=1 never reach us, so a tapped card can
+    /// stay listed until the program closes it or it expires server-side.
+    active: std.StringHashMapUnmanaged(void) = .empty,
 
     pub fn init(allocator: std.mem.Allocator) KittyNotifications {
         return .{ .allocator = allocator, .parser = ghostty.osc.Parser.init(allocator) };
@@ -70,6 +75,9 @@ pub const KittyNotifications = struct {
         for (self.ready.items) |record| freeReady(a, record);
         self.ready.deinit(a);
         self.responses.deinit(a);
+        var active_it = self.active.iterator();
+        while (active_it.next()) |slot| a.free(slot.key_ptr.*);
+        self.active.deinit(a);
     }
 
     /// Feeds remote output bytes; collects completed notifications, close
@@ -218,6 +226,29 @@ pub const KittyNotifications = struct {
                 defer a.free(response);
                 self.responses.appendSlice(a, response) catch {};
             },
+            .alive => {
+                // A reply carries the id list as its payload; ignore it. An
+                // empty alive list also stays silent: an empty reply echoed
+                // back by a tty with echo on looks exactly like this query.
+                if (osc.payload.len != 0) return;
+                if (self.active.count() == 0) return;
+                var list: std.ArrayList(u8) = .empty;
+                defer list.deinit(a);
+                var live = self.active.keyIterator();
+                var first = true;
+                while (live.next()) |slot| {
+                    if (!first) list.append(a, ',') catch return;
+                    list.appendSlice(a, slot.*) catch return;
+                    first = false;
+                }
+                const response = std.fmt.allocPrint(
+                    a,
+                    "\x1b]99;i={s}:p=alive;{s}\x1b\\",
+                    .{ id orelse "0", list.items },
+                ) catch return;
+                defer a.free(response);
+                self.responses.appendSlice(a, response) catch {};
+            },
             .close => if (id) |i| {
                 const rid = a.dupe(u8, i) catch return;
                 const title = a.dupe(u8, "") catch {
@@ -229,12 +260,14 @@ pub const KittyNotifications = struct {
                     a.free(title);
                     return;
                 };
-                // A close also discards chunks still accumulating for the id.
+                // A close also discards chunks still accumulating for the id
+                // and takes it off the alive list.
                 if (self.inflight.fetchRemove(i)) |kv| {
                     var stale = kv.value;
                     a.free(kv.key);
                     freeEntry(a, &stale);
                 }
+                self.untrackActive(i);
                 const record = Ready{ .id = rid, .title = title, .body = body, .close = true, .report = false, .close_report = false };
                 self.pushReady(record) catch freeReady(a, record);
             },
@@ -249,8 +282,8 @@ pub const KittyNotifications = struct {
                 const expire: ?i32 = if (hasOption(osc.metadata, 'w')) osc.readOption(.w) else null;
                 self.appendChunk(kind == .body, id, osc.readOption(.d), report, close_report, expire, text) catch {};
             },
-            // alive, buttons, icon, and unknown payload types: not in the
-            // supported subset, ignored.
+            // buttons, icon, and unknown payload types: not in the supported
+            // subset, ignored.
             else => {},
         }
     }
@@ -317,6 +350,26 @@ pub const KittyNotifications = struct {
         };
         const record = Ready{ .id = id_copy, .title = title, .body = body, .close = false, .report = report, .close_report = close_report, .expire_ms = entry.expire_ms };
         try self.pushReady(record);
+        if (id_copy.len > 0) self.trackActive(id_copy);
+    }
+
+    fn trackActive(self: *KittyNotifications, id: []const u8) void {
+        const a = self.allocator;
+        if (self.active.contains(id)) return;
+        if (self.active.count() >= max_active) {
+            var it = self.active.keyIterator();
+            if (it.next()) |slot| {
+                const victim = slot.*;
+                _ = self.active.remove(victim);
+                a.free(victim);
+            }
+        }
+        const copy = a.dupe(u8, id) catch return;
+        self.active.put(a, copy, {}) catch a.free(copy);
+    }
+
+    fn untrackActive(self: *KittyNotifications, id: []const u8) void {
+        if (self.active.fetchRemove(id)) |kv| self.allocator.free(kv.key);
     }
 
     fn pushReady(self: *KittyNotifications, record: Ready) !void {
@@ -676,4 +729,46 @@ test "realistic script stream: prompts between kitty commands" {
     const response = k.takeResponses().?;
     defer testing.allocator.free(response);
     try testing.expect(std.mem.indexOf(u8, response, "i=probe") != null);
+}
+
+test "alive query lists posted ids and shrinks after a close" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=A1:a=report;One\x1b\\" ++
+        "\x1b]99;i=A2:a=report;Two\x1b\\");
+    if (k.drain()) |bytes| testing.allocator.free(bytes);
+    k.feed("\x1b]99;i=A1:p=close;\x1b\\");
+    if (k.drain()) |bytes| testing.allocator.free(bytes);
+    k.feed("\x1b]99;i=qq:p=alive;\x1b\\");
+    const response = k.takeResponses().?;
+    defer testing.allocator.free(response);
+    try testing.expect(std.mem.indexOf(u8, response, "i=qq:p=alive;A2") != null);
+}
+
+test "alive query with nothing alive stays silent" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=qq:p=alive;\x1b\\");
+    try testing.expect(k.drain() == null);
+    try testing.expect(k.takeResponses() == null);
+}
+
+test "an echoed alive reply is not answered again" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=A1:a=report;One\x1b\\");
+    if (k.drain()) |bytes| testing.allocator.free(bytes);
+    k.feed("\x1b]99;i=qq:p=alive;A1\x1b\\");
+    try testing.expect(k.drain() == null);
+    try testing.expect(k.takeResponses() == null);
+}
+
+test "unnamed notifications never join the alive list" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;;Lonely\x1b\\");
+    if (k.drain()) |bytes| testing.allocator.free(bytes);
+    k.feed("\x1b]99;i=qq:p=alive;\x1b\\");
+    try testing.expect(k.drain() == null);
+    try testing.expect(k.takeResponses() == null);
 }
