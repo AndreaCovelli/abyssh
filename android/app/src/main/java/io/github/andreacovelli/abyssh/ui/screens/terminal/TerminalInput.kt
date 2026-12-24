@@ -196,6 +196,7 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
     }
 
     fun onFocusChanged(focused: Boolean) {
+        if (!focusGate.pass(focused)) return
         activeEngine?.sendFocusEvent(focused)
     }
 
@@ -206,6 +207,9 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
     fun onDefaultColorsChanged(fg: IntArray?, bg: IntArray?, cursor: IntArray?, palette: ByteArray?) {
         sessionRepository.tabs.value.forEach { it.engine.setDefaultColors(fg, bg, cursor, palette) }
     }
+
+    // Reports come from the input view's focus listener and from the window's focus.
+    private val focusGate = FocusGate()
 
     private val activeEngine: TerminalSessionEngine?
         get() = sessionRepository.activeTab.value?.engine
@@ -219,5 +223,20 @@ internal data class CustomActionInput(val text: String, val modifiers: ModifierS
             val enter = if (CustomActionModifier.Enter in decoded.modifiers) "\n" else ""
             return CustomActionInput(decoded.text + enter, modifierStateForCustomAction(decoded.modifiers))
         }
+    }
+}
+
+/**
+ * The terminal-facing focus state: the input view's focus listener and the window's
+ * focus both report, often both for one real change, so only the transitions pass.
+ */
+internal class FocusGate {
+    private var sent: Boolean? = null
+
+    /** Whether [focused] is a transition from the last state passed, which it then becomes. */
+    fun pass(focused: Boolean): Boolean {
+        if (sent == focused) return false
+        sent = focused
+        return true
     }
 }

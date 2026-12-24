@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.view.ViewTreeObserver
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -252,8 +253,10 @@ private fun rememberFilesShortcut(vm: TerminalViewModel, filesSupported: Boolean
  * Shows the keyboard while the terminal pane is on screen, and hides it when the pane
  * leaves for the file browser or another screen. The keyboard would otherwise stay up
  * after its input view is gone, with nothing to type into. The keyboard asked for beside
- * a physical one goes too, even if it never came up. The terminal hears that it has the
- * focus once it is [live].
+ * a physical one goes too, even if it never came up. The terminal hears where the
+ * window's focus went once it is [live]: HOME, another app, the screen off, a system
+ * surface, or a split-screen pane taking the focus blur it, and coming back refocuses
+ * it, the way leaving for the server list and returning already do.
  */
 @Composable
 private fun TerminalKeyboardEffect(vm: TerminalViewModel, input: TerminalInputController, live: Boolean) {
@@ -261,8 +264,18 @@ private fun TerminalKeyboardEffect(vm: TerminalViewModel, input: TerminalInputCo
     // still reaches the window that owns the keyboard.
     val hostView = LocalView.current
     val context = LocalContext.current
+    // The window, not the input view, is what loses the focus: the view keeps it while
+    // the app is backgrounded, so only the window reports HOME and its like.
+    var windowFocused by remember(hostView) { mutableStateOf(hostView.hasWindowFocus()) }
+    DisposableEffect(hostView) {
+        val observer = ViewTreeObserver.OnWindowFocusChangeListener { focused -> windowFocused = focused }
+        hostView.viewTreeObserver.addOnWindowFocusChangeListener(observer)
+        onDispose { hostView.viewTreeObserver.removeOnWindowFocusChangeListener(observer) }
+    }
     LaunchedEffect(input) { input.requestFocus() }
-    LaunchedEffect(input, live) { if (live) vm.input.onFocusChanged(true) }
+    // TerminalInput leaves repeats of one state out, so this never doubles the
+    // reports the input view's focus listener sends.
+    LaunchedEffect(input, live, windowFocused) { if (live) vm.input.onFocusChanged(windowFocused) }
     DisposableEffect(input, hostView, context) {
         onDispose {
             input.hideKeyboard(hostView.windowToken)
