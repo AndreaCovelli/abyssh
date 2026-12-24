@@ -30,16 +30,19 @@ internal data class TerminalProgress(val state: Int, val percent: Int) {
     }
 }
 
-/** A kitty (OSC 99) notification: [close] cancels the earlier one with the same [id]. */
-internal data class KittyNotification(val id: String, val title: String, val body: String, val close: Boolean) {
-    companion object {
-        const val REMOVE = 0
-        const val SET = 1
-        const val ERROR = 2
-        const val INDETERMINATE = 3
-        const val PAUSE = 4
-    }
-}
+/**
+ * A kitty (OSC 99) notification: [close] cancels the earlier one with the same [id];
+ * [report] asks for an activation report when it is tapped; [closeReport] asks for
+ * a close report when it is dismissed.
+ */
+internal data class KittyNotification(
+    val id: String,
+    val title: String,
+    val body: String,
+    val close: Boolean,
+    val report: Boolean = false,
+    val closeReport: Boolean = false,
+)
 
 /**
  * Posts the notifications terminal programs ask for the moment they arrive, as a
@@ -80,10 +83,11 @@ internal class TerminalNotifier private constructor(private val context: Context
         manager.notify(nextNotificationId.getAndIncrement(), builder.build())
     }
 
-    /** Posts kitty notifications: [KittyNotification.close] cancels the id, the rest show as heads-up. */
+    /** Posts kitty notifications: [KittyNotification.close] cancels the id, the rest show as heads-up.
+     *  A tap on a notification posted with a report request tells the program the kitty id. */
     // canPost() has just checked POST_NOTIFICATIONS; lint cannot see through the helper.
     @SuppressLint("MissingPermission")
-    fun postKitty(tabTitle: String?, notifications: List<KittyNotification>) {
+    fun postKitty(tabId: String?, tabTitle: String?, notifications: List<KittyNotification>) {
         val manager = NotificationManagerCompat.from(context)
         if (!canPost(manager)) return
         ensureChannel(manager)
@@ -99,12 +103,32 @@ internal class TerminalNotifier private constructor(private val context: Context
                 notification.body.isNotBlank() -> notification.body
                 else -> tabTitle?.takeIf { it.isNotBlank() } ?: context.getString(R.string.app_name)
             }
+            val generation = KittyReportTracker.next(notification.id)
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setAutoCancel(true)
-                .setContentIntent(tapIntent())
+                .setContentIntent(
+                    if (notification.report) {
+                        reportAndOpenIntent(tabId, notification.id, generation, id)
+                    } else {
+                        tapIntent()
+                    },
+                )
+            if (notification.closeReport) {
+                // Fires on dismissal and on tap (autoCancel); the receiver only
+                // reports the latest generation of the kitty id.
+                builder.setDeleteIntent(
+                    kittyReportPendingIntent(
+                        tabId,
+                        notification.id,
+                        generation,
+                        id,
+                        activation = false,
+                    ),
+                )
+            }
             if (notification.title.isNotBlank() && notification.body.isNotBlank()) {
                 builder.setContentText(notification.body)
                 builder.setStyle(NotificationCompat.BigTextStyle().bigText(notification.body))
@@ -175,12 +199,49 @@ internal class TerminalNotifier private constructor(private val context: Context
         return permissionGranted && manager.areNotificationsEnabled()
     }
 
+    private fun tapActivityIntent(): Intent = Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+
     private fun tapIntent(): PendingIntent = PendingIntent.getActivity(
         context,
         0,
-        Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        },
+        tapActivityIntent(),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /** Opens the app; the activity itself reports the tapped kitty id to the
+     *  program — no receiver trampoline, which Android 12+ blocks. */
+    private fun reportAndOpenIntent(tabId: String?, kittyId: String, generation: Int, id: Int): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            id,
+            tapActivityIntent()
+                .putExtra(KittyReportReceiver.EXTRA_TAB_ID, tabId)
+                .putExtra(KittyReportReceiver.EXTRA_KITTY_ID, kittyId)
+                .putExtra(KittyReportReceiver.EXTRA_GENERATION, generation)
+                .putExtra(KittyReportReceiver.EXTRA_ACTIVATION, true),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun kittyReportIntent(tabId: String?, kittyId: String, generation: Int, activation: Boolean): Intent =
+        Intent(context, KittyReportReceiver::class.java)
+            .setAction(KittyReportReceiver.ACTION_REPORT)
+            .putExtra(KittyReportReceiver.EXTRA_TAB_ID, tabId)
+            .putExtra(KittyReportReceiver.EXTRA_KITTY_ID, kittyId)
+            .putExtra(KittyReportReceiver.EXTRA_GENERATION, generation)
+            .putExtra(KittyReportReceiver.EXTRA_ACTIVATION, activation)
+
+    private fun kittyReportPendingIntent(
+        tabId: String?,
+        kittyId: String,
+        generation: Int,
+        id: Int,
+        activation: Boolean,
+    ): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        id,
+        kittyReportIntent(tabId, kittyId, generation, activation),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
@@ -258,7 +319,8 @@ private fun readLengthPrefixed(buffer: ByteBuffer): String? {
 
 /**
  * Decodes the buffer [GhosttyBridge.nativeDrainKittyNotifications] returns: the count,
- * then per record the close flag and the length-prefixed id, title, and body. A
+ * then per record the flags byte (bit 0 close request, bit 1 activation report,
+ * bit 2 close report request) and the length-prefixed id, title, and body. A
  * malformed tail keeps what decoded before it.
  */
 internal fun decodeKittyNotifications(bytes: ByteArray): List<KittyNotification> {
@@ -268,11 +330,18 @@ internal fun decodeKittyNotifications(bytes: ByteArray): List<KittyNotification>
     val result = ArrayList<KittyNotification>(count)
     repeat(count) {
         if (buffer.remaining() < 1) return result
-        val close = buffer.get().toInt() == 1
+        val flags = buffer.get().toInt()
         val id = readLengthPrefixed(buffer) ?: return result
         val title = readLengthPrefixed(buffer) ?: return result
         val body = readLengthPrefixed(buffer) ?: return result
-        result += KittyNotification(id, title, body, close)
+        result += KittyNotification(
+            id,
+            title,
+            body,
+            close = flags and 1 != 0,
+            report = flags and 2 != 0,
+            closeReport = flags and 4 != 0,
+        )
     }
     return result
 }

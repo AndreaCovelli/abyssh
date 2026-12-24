@@ -1,5 +1,6 @@
 package io.github.andreacovelli.abyssh
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.KeyEvent
@@ -19,6 +20,9 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
+import io.github.andreacovelli.abyssh.service.terminal.KittyReportReceiver
+import io.github.andreacovelli.abyssh.service.terminal.KittyReportTracker
+import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
 import io.github.andreacovelli.abyssh.ui.ApplicationNavController
 import io.github.andreacovelli.abyssh.ui.EscapeKeyBack
 import io.github.andreacovelli.abyssh.ui.LocalEscapeKeyBack
@@ -45,6 +49,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        reportTappedKittyNotification(intent)
         val settings = SettingsRepository.getInstance(this)
         keyboardPolicy.onConfigurationChanged(resources.configuration)
         lifecycleScope.launch { keyboardPolicy.suppressed.collect(::updateSoftInputState) }
@@ -76,6 +81,25 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         keyboardPolicy.endOnDemand()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        reportTappedKittyNotification(intent)
+    }
+
+    /** A tapped reportable kitty notification carries its id here: tell the
+     *  program of the tab that the notification was activated. */
+    private fun reportTappedKittyNotification(intent: Intent?) {
+        val tabId = intent?.getStringExtra(KittyReportReceiver.EXTRA_TAB_ID) ?: return
+        val kittyId = intent.getStringExtra(KittyReportReceiver.EXTRA_KITTY_ID) ?: return
+        val generation = intent.getIntExtra(KittyReportReceiver.EXTRA_GENERATION, Int.MIN_VALUE)
+        if (!KittyReportTracker.isCurrent(kittyId, generation)) return
+        TerminalSessionRepository.getInstance(application).sendKittyReport(
+            tabId,
+            kittyId.ifEmpty { "0" },
+            true,
+        )
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

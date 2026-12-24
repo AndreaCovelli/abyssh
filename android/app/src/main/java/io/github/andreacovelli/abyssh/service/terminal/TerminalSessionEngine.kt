@@ -201,6 +201,11 @@ class TerminalSessionEngine internal constructor(
 
     fun sendFocusEvent(focused: Boolean) = sendEncoded { handle -> bridge.nativeEncodeFocus(handle, focused) }
 
+    /** Reports to the program that its kitty notification was tapped or dismissed. */
+    val sendKittyReport: (kittyId: String, activation: Boolean) -> Unit = { kittyId, activation ->
+        sendEncoded { handle -> bridge.nativeSendKittyReport(handle, kittyId, activation) }
+    }
+
     fun sendMouseEvent(
         action: Int,
         button: Int,

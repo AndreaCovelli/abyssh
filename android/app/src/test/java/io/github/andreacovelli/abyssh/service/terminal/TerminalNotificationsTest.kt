@@ -124,4 +124,20 @@ class TerminalNotificationsTest {
         )
         assertEquals(listOf(KittyNotification("kit", "Kitty", "body", false)), decodeKittyNotifications(golden))
     }
+
+    @Test
+    fun `decodes activation and close report flags`() {
+        // bit 0 close request, bit 1 activation report, bit 2 close report request.
+        val golden = byteArrayOf(
+            0, 0, 0, 1,
+            6,
+            0, 0, 0, 3, 't'.code.toByte(), 'a'.code.toByte(), 'p'.code.toByte(),
+            0, 0, 0, 1, 'T'.code.toByte(),
+            0, 0, 0, 0,
+        )
+        assertEquals(
+            listOf(KittyNotification("tap", "T", "", close = false, report = true, closeReport = true)),
+            decodeKittyNotifications(golden),
+        )
+    }
 }

@@ -293,6 +293,7 @@ class TerminalSessionRepository private constructor(application: Application) {
                 },
                 publishKitty = { notifications ->
                     notifier.postKitty(
+                        id,
                         _tabs.value.firstOrNull { it.id == id }?.engine?.state?.value?.title,
                         notifications,
                     )
@@ -491,6 +492,12 @@ class TerminalSessionRepository private constructor(application: Application) {
             _activeTabId.value == tabId
         if (allowed) clipboard?.setPrimaryClip(plainTextClip("terminal clipboard", text, sensitive = true))
     }
+
+    /** Reports to the program of the tab that its kitty notification was tapped or dismissed. */
+    val sendKittyReport: (tabId: String, kittyId: String, activation: Boolean) -> Unit =
+        { tabId, kittyId, activation ->
+            _tabs.value.firstOrNull { it.id == tabId }?.engine?.sendKittyReport(kittyId, activation)
+        }
 
     companion object {
         @Volatile private var instance: TerminalSessionRepository? = null

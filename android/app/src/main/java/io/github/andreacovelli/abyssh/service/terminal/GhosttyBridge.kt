@@ -58,9 +58,14 @@ class GhosttyBridge {
     // percent is -1 when the state has none. Null means nothing changed since the last call.
     external fun nativePollProgress(handle: Long): IntArray?
 
-    // Big-endian: count, then per record the close flag and length-prefixed id, title, and body.
+    // Big-endian: count, then per record the flags byte (bit 0 close request, bit 1 activation
+    // report, bit 2 close report request) and the length-prefixed id, title, and body.
     // Null means none.
     external fun nativeDrainKittyNotifications(handle: Long): ByteArray?
+
+    // Sends the kitty activation (ESC]99;i=<id>;) or close (ESC]99;i=<id>:p=close;)
+    // report into the terminal for the program to read.
+    external fun nativeSendKittyReport(handle: Long, id: String, activation: Boolean): ByteArray?
     external fun nativeSetColorScheme(handle: Long, scheme: Int)
     external fun nativeSetDefaultColors(
         handle: Long,

@@ -887,6 +887,32 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     return jni_util.newByteArray(env, bytes);
 }
 
+// Tells the program that owns the terminal that a kitty notification was
+// activated (ESC]99;i=<id>;) or closed (ESC]99;i=<id>:p=close;). Returns the
+// report bytes for the caller to send into the pty. Ids came from the
+// terminal and go back into it, but they are still treated as untrusted: the
+// kitty Identifier charset, capped length, empty means i=0.
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeSendKittyReport(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, id_jstring: c.jstring, activation: c.jboolean) callconv(.c) c.jbyteArray {
+    _ = thiz;
+    _ = abysshFromHandle(handle) orelse return null;
+    if (id_jstring == null) return null;
+    const raw_id = jni_string.dupUtf8(env, allocator, id_jstring) orelse return null;
+    defer allocator.free(raw_id);
+    if (raw_id.len > 512) return null;
+    for (raw_id) |ch| {
+        const ok = (ch >= 'a' and ch <= 'z') or (ch >= 'A' and ch <= 'Z') or
+            (ch >= '0' and ch <= '9') or ch == '_' or ch == '-' or ch == '+' or ch == '.';
+        if (!ok) return null;
+    }
+    const id: []const u8 = if (raw_id.len == 0) "0" else raw_id;
+    const formatted = if (activation == c.JNI_TRUE)
+        std.fmt.allocPrint(allocator, "\x1b]99;i={s};\x1b\\", .{id}) catch return null
+    else
+        std.fmt.allocPrint(allocator, "\x1b]99;i={s}:p=close;\x1b\\", .{id}) catch return null;
+    defer allocator.free(formatted);
+    return jni_util.newByteArray(env, formatted);
+}
+
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeSetColorScheme(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, scheme: c.jint) callconv(.c) void {
     _ = env;
     _ = thiz;

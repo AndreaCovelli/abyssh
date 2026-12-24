@@ -26,6 +26,8 @@ const Ready = struct {
     title: []u8,
     body: []u8,
     close: bool,
+    report: bool,
+    close_report: bool,
 };
 
 const Scan = union(enum) {
@@ -143,11 +145,13 @@ pub const KittyNotifications = struct {
         const a = self.allocator;
         const kind = osc.readOption(.p);
         const id = osc.readOption(.i);
+        const report = osc.readOption(.a).report;
+        const close_report = osc.readOption(.c);
         switch (kind) {
             .query => {
                 const response = std.fmt.allocPrint(
                     a,
-                    "\x1b]99;i={s}:p=?;a=focus:p=title,body,close\x1b\\",
+                    "\x1b]99;i={s}:p=?;a=focus,report:c=1:p=title,body,close\x1b\\",
                     .{id orelse "0"},
                 ) catch return;
                 defer a.free(response);
@@ -170,8 +174,8 @@ pub const KittyNotifications = struct {
                     a.free(kv.key);
                     freeEntry(a, &stale);
                 }
-                self.pushReady(.{ .id = rid, .title = title, .body = body, .close = true }) catch
-                    freeReady(a, .{ .id = rid, .title = title, .body = body, .close = true });
+                const record = Ready{ .id = rid, .title = title, .body = body, .close = true, .report = false, .close_report = false };
+                self.pushReady(record) catch freeReady(a, record);
             },
             .title, .body => {
                 var text = osc.payload;
@@ -181,7 +185,7 @@ pub const KittyNotifications = struct {
                     owned = text;
                 }
                 defer if (owned) |decoded| a.free(decoded);
-                self.appendChunk(kind == .body, id, osc.readOption(.d), text) catch {};
+                self.appendChunk(kind == .body, id, osc.readOption(.d), report, close_report, text) catch {};
             },
             // alive, buttons, icon, and unknown payload types: not in the
             // supported subset, ignored.
@@ -189,14 +193,14 @@ pub const KittyNotifications = struct {
         }
     }
 
-    fn appendChunk(self: *KittyNotifications, is_body: bool, id: ?[]const u8, done: bool, text: []const u8) !void {
+    fn appendChunk(self: *KittyNotifications, is_body: bool, id: ?[]const u8, done: bool, report: bool, close_report: bool, text: []const u8) !void {
         const a = self.allocator;
         if (id == null) {
             // Unnamed notifications cannot update: each is its own, done per
             // the d default.
             var entry = Entry{};
             try appendEntryText(a, &entry, is_body, text);
-            try self.pushEntry("", &entry);
+            try self.pushEntry("", &entry, report, close_report);
             return;
         }
         if (!self.inflight.contains(id.?) and self.inflight.count() >= max_inflight) return;
@@ -214,7 +218,7 @@ pub const KittyNotifications = struct {
             const key = slot.key_ptr.*;
             _ = self.inflight.remove(id.?);
             a.free(key);
-            try self.pushEntry(id.?, &entry);
+            try self.pushEntry(id.?, &entry, report, close_report);
         }
     }
 
@@ -227,7 +231,7 @@ pub const KittyNotifications = struct {
     }
 
     /// Moves a finished entry into the ready queue, taking its buffers.
-    fn pushEntry(self: *KittyNotifications, id: []const u8, entry: *Entry) !void {
+    fn pushEntry(self: *KittyNotifications, id: []const u8, entry: *Entry, report: bool, close_report: bool) !void {
         const a = self.allocator;
         if (entry.title.items.len == 0 and entry.body.items.len == 0) {
             freeEntry(a, entry);
@@ -247,7 +251,8 @@ pub const KittyNotifications = struct {
             a.free(body);
             return;
         };
-        try self.pushReady(.{ .id = id_copy, .title = title, .body = body, .close = false });
+        const record = Ready{ .id = id_copy, .title = title, .body = body, .close = false, .report = report, .close_report = close_report };
+        try self.pushReady(record);
     }
 
     fn pushReady(self: *KittyNotifications, record: Ready) !void {
@@ -273,7 +278,11 @@ pub const KittyNotifications = struct {
         var broken = false;
         for (self.ready.items) |record| {
             if (broken) break;
-            out.append(a, if (record.close) 1 else 0) catch {
+            var flags: u8 = 0;
+            if (record.close) flags |= 1;
+            if (record.report) flags |= 2;
+            if (record.close_report) flags |= 4;
+            out.append(a, flags) catch {
                 broken = true;
             };
             if (!broken) appendU32Be(a, &out, @intCast(record.id.len)) catch {
@@ -360,6 +369,7 @@ test "simple one-shot notification becomes title" {
     try testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[0..4], .big));
     // count(4) + flags(1) + idLen(4) + titleLen(4) = 13, then the title.
     try testing.expectEqualStrings("Hello world", bytes[13..][0..11]);
+    try testing.expect(bytes[8] == 0);
 }
 
 test "chunked title and body under one id complete on the default done flag" {
@@ -415,7 +425,7 @@ test "capability query writes a pty response and nothing to drain" {
     const response = k.takeResponses().?;
     defer testing.allocator.free(response);
     try testing.expect(std.mem.indexOf(u8, response, "i=q1") != null);
-    try testing.expect(std.mem.indexOf(u8, response, "p=title,body,close") != null);
+    try testing.expect(std.mem.indexOf(u8, response, "a=focus,report:c=1:p=title,body,close") != null);
 }
 
 test "sequence split across feeds still parses" {
@@ -451,6 +461,17 @@ test "bel terminator works like ST" {
     const bytes = k.drain().?;
     defer testing.allocator.free(bytes);
     try testing.expect(std.mem.indexOf(u8, bytes, "Bell terminated") != null);
+}
+
+test "activation and close-report flags ride the drain flags" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=tap:a=report:c=1;Hello\x1b\\");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    // count(4) + flags(1): bits 1|2 = 6 (activation report + close report).
+    try testing.expect(bytes[4] == 6);
+    try testing.expect(std.mem.indexOf(u8, bytes, "Hello") != null);
 }
 
 test "realistic script stream: prompts between kitty commands" {

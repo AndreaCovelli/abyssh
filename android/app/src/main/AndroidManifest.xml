@@ -33,6 +33,11 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name="io.github.andreacovelli.abyssh.service.terminal.KittyReportReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <service
             android:name="io.github.andreacovelli.abyssh.service.terminal.SessionForegroundService"
             android:enabled="true"
