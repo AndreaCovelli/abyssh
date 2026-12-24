@@ -44,6 +44,7 @@ pub const KittyNotifications = struct {
     allocator: std.mem.Allocator,
     scan: Scan = .ground,
     prefix_seen: usize = 0,
+    raw: std.ArrayList(u8) = .empty, // the kitty OSC body, bytes between "99;" and the terminator
     parser: ghostty.osc.Parser,
     inflight: std.StringHashMapUnmanaged(Entry) = .empty,
     ready: std.ArrayList(Ready) = .empty,
@@ -56,6 +57,7 @@ pub const KittyNotifications = struct {
     pub fn deinit(self: *KittyNotifications) void {
         const a = self.allocator;
         self.parser.deinit();
+        self.raw.deinit(a);
         var it = self.inflight.iterator();
         while (it.next()) |slot| {
             a.free(slot.key_ptr.*);
@@ -84,6 +86,7 @@ pub const KittyNotifications = struct {
                 ']' => {
                     self.parser.reset();
                     self.prefix_seen = 0;
+                    self.raw.clearRetainingCapacity();
                     self.scan = .prefix;
                 },
                 else => self.scan = .ground,
@@ -91,7 +94,7 @@ pub const KittyNotifications = struct {
             .prefix => {
                 const prefix = "99;";
                 if (byte == prefix[self.prefix_seen]) {
-                    self.parser.next(byte);
+                    self.raw.append(self.allocator, byte) catch {};
                     self.prefix_seen += 1;
                     if (self.prefix_seen == prefix.len) self.scan = .kitty;
                 } else {
@@ -111,16 +114,16 @@ pub const KittyNotifications = struct {
             .kitty => switch (byte) {
                 0x07 => self.dispatch(0x07),
                 0x1b => self.scan = .kitty_esc,
-                else => self.parser.next(byte),
+                else => self.raw.append(self.allocator, byte) catch {},
             },
             .kitty_esc => switch (byte) {
                 '\\' => self.dispatch(0x1b),
                 0x1b => {
-                    self.parser.reset();
+                    self.raw.clearRetainingCapacity();
                     self.scan = .esc;
                 },
                 else => {
-                    self.parser.reset();
+                    self.raw.clearRetainingCapacity();
                     self.scan = .ground;
                 },
             },
@@ -131,6 +134,11 @@ pub const KittyNotifications = struct {
     /// kitty notification, dispatch it to the accumulator.
     fn dispatch(self: *KittyNotifications, terminator: u8) void {
         self.scan = .ground;
+        defer self.raw.clearRetainingCapacity();
+        self.parser.reset();
+        const normalized = self.normalizedSequence() orelse return;
+        defer self.allocator.free(normalized);
+        for (normalized) |byte| self.parser.next(byte);
         const cmd = self.parser.end(terminator) orelse return;
         switch (cmd.*) {
             .kitty_desktop_notification => |osc| {
@@ -139,6 +147,47 @@ pub const KittyNotifications = struct {
             },
             else => {},
         }
+    }
+
+    /// libghostty's OSC 99 grammar keeps the metadata in the first
+    /// semicolon-separated field, so `i=ID;a=report;p=title;text` would
+    /// demote every option after the first into the payload. Kitty sends
+    /// options as several semicolon fields; join them into the metadata
+    /// field with colons before handing the sequence to the parser. The
+    /// option section ends at the first field that is not a `key=value`
+    /// pair; everything after it is payload, semicolons included.
+    fn normalizedSequence(self: *KittyNotifications) ?[]u8 {
+        const a = self.allocator;
+        const data = self.raw.items;
+        if (!std.mem.startsWith(u8, data, "99;")) return null;
+        var meta: std.ArrayList(u8) = .empty;
+        var payload: std.ArrayList(u8) = .empty;
+        defer meta.deinit(a);
+        defer payload.deinit(a);
+        var it = std.mem.splitScalar(u8, data[3..], ';');
+        var in_payload = false;
+        while (it.next()) |field| {
+            if (!in_payload and isOptionField(field)) {
+                if (meta.items.len > 0) meta.append(a, ':') catch return null;
+                meta.appendSlice(a, field) catch return null;
+            } else {
+                in_payload = true;
+                if (payload.items.len > 0) payload.append(a, ';') catch return null;
+                payload.appendSlice(a, field) catch return null;
+            }
+        }
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(a);
+        out.appendSlice(a, "99;") catch return null;
+        out.appendSlice(a, meta.items) catch return null;
+        out.append(a, ';') catch return null;
+        out.appendSlice(a, payload.items) catch return null;
+        return out.toOwnedSlice(a) catch null;
+    }
+
+    fn isOptionField(field: []const u8) bool {
+        return field.len >= 2 and field[1] == '=' and
+            std.ascii.isLower(field[0]) and std.ascii.isAlphabetic(field[0]);
     }
 
     fn dispatchNotification(self: *KittyNotifications, osc: ghostty.osc.Command.KittyDesktopNotification) void {
@@ -150,10 +199,14 @@ pub const KittyNotifications = struct {
         switch (kind) {
             .query => {
                 // Our replies carry the capabilities as their payload, and a
-                // tty with echo on returns those bytes to us: answering a
-                // query with a payload would loop forever over SSH, so only
-                // bare queries get a reply.
+                // tty with echo on returns those bytes to us. Normalization
+                // turns the echoed options into metadata with an empty
+                // payload, so besides a non-empty payload the echo is also
+                // recognized by the capability options it now carries:
+                // only a bare query (no a=, no c=) gets a reply.
                 if (osc.payload.len != 0) return;
+                if (osc.readOption(.a).report) return;
+                if (osc.readOption(.c)) return;
                 const response = std.fmt.allocPrint(
                     a,
                     "\x1b]99;i={s}:p=?;a=focus,report:c=1:p=title,body,close\x1b\\",
@@ -474,6 +527,47 @@ test "bel terminator works like ST" {
     const bytes = k.drain().?;
     defer testing.allocator.free(bytes);
     try testing.expect(std.mem.indexOf(u8, bytes, "Bell terminated") != null);
+}
+
+test "kitty-spec semicolon options in one burst assemble a clean notification" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    // One SSH read delivers several sequences; options arrive in the kitty
+    // spec form (semicolon-separated fields), unlike the app dialect where
+    // they are colon-joined into one metadata field.
+    const burst = "\x1b]99;i=LOG1:d=0;p=title;Лог сборки v4.2\x1b\\" ++
+        "\x1b]99;i=LOG1:d=0;p=body;строка 1: компиляция ядра…\x1b\\" ++
+        "\x1b]99;i=LOG1:d=0;p=body;строка 2: линковка модулей…\x1b\\" ++
+        "\x1b]99;i=LOG1;p=body;строка 3: готово, тесты зелёные\x07";
+    k.feed(burst);
+    const bytes = k.drain() orelse return error.TestUnexpectedResult;
+    defer testing.allocator.free(bytes);
+    // count(Be32) + flags(1) + idLen(Be32) + id + titleLen(Be32) + title + bodyLen(Be32) + body
+    const id_len = std.mem.readInt(u32, bytes[5..9], .big);
+    const id = bytes[9 .. 9 + id_len];
+    const tl = std.mem.readInt(u32, bytes[9 + id_len ..][0..4], .big);
+    const title = bytes[13 + id_len ..][0..tl];
+    const bl = std.mem.readInt(u32, bytes[13 + id_len + tl ..][0..4], .big);
+    const body = bytes[17 + id_len + tl ..][0..bl];
+    try testing.expectEqualStrings("LOG1", id);
+    try testing.expectEqualStrings("Лог сборки v4.2", title);
+    try testing.expectEqualStrings(
+        "строка 1: компиляция ядра…строка 2: линковка модулей…строка 3: готово, тесты зелёные",
+        body,
+    );
+}
+
+test "semicolon inside payload stays payload" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=X;p=body;а;б; ещё\x1b\\");
+    const bytes = k.drain() orelse return error.TestUnexpectedResult;
+    defer testing.allocator.free(bytes);
+    const id_len = std.mem.readInt(u32, bytes[5..9], .big);
+    const tl = std.mem.readInt(u32, bytes[9 + id_len ..][0..4], .big);
+    const bl = std.mem.readInt(u32, bytes[13 + id_len + tl ..][0..4], .big);
+    const body = bytes[17 + id_len + tl ..][0..bl];
+    try testing.expectEqualStrings("а;б; ещё", body);
 }
 
 test "activation and close-report flags ride the drain flags" {
