@@ -149,6 +149,11 @@ pub const KittyNotifications = struct {
         const close_report = osc.readOption(.c);
         switch (kind) {
             .query => {
+                // Our replies carry the capabilities as their payload, and a
+                // tty with echo on returns those bytes to us: answering a
+                // query with a payload would loop forever over SSH, so only
+                // bare queries get a reply.
+                if (osc.payload.len != 0) return;
                 const response = std.fmt.allocPrint(
                     a,
                     "\x1b]99;i={s}:p=?;a=focus,report:c=1:p=title,body,close\x1b\\",
@@ -426,6 +431,14 @@ test "capability query writes a pty response and nothing to drain" {
     defer testing.allocator.free(response);
     try testing.expect(std.mem.indexOf(u8, response, "i=q1") != null);
     try testing.expect(std.mem.indexOf(u8, response, "a=focus,report:c=1:p=title,body,close") != null);
+}
+
+test "an echoed reply is not answered again" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=q1:p=?;a=focus,report:c=1:p=title,body,close\x1b\\");
+    try testing.expect(k.drain() == null);
+    try testing.expect(k.takeResponses() == null);
 }
 
 test "sequence split across feeds still parses" {
