@@ -83,8 +83,8 @@
 
 - Add every new job in `ci.yml` to the `needs` of `Validate`, the only check that `main`
   requires. A failure in a job missing there doesn't block a merge.
-- `.github/ci/suites.py` maps changed paths to jobs, and a path it doesn't know runs
-  none. Map new top-level files and directories there.
+- The `paths` lists in `ci.yml` map changed files to jobs, and a path in no list runs
+  none. Add new top-level files and directories there.
 
 ## Git and releases
 
