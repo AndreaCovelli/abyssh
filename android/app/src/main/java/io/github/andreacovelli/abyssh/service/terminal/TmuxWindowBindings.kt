@@ -45,7 +45,6 @@ internal class TmuxWindowBinding(val view: TmuxPaneView, var shown: Boolean) {
     // The panes whose output reached the terminal without a pause or a reconnect since
     // the capture that filled it, the only modes a fresh capture can trust.
     val continuous = mutableSetOf<Int>()
-
     fun shows(paneId: Int): Boolean = layout?.pane(paneId) != null
 
     /** Labels the tab with [window]'s number and name, and has [tabs] give it that number, when they changed. */
@@ -93,6 +92,11 @@ internal class TmuxWindowBindings(
     // The view whose tab is the app's active one, if it belongs to this session.
     private var focused: TmuxPaneView? = null
 
+    // The tab each pane belongs to, kept from the layouts the tabs were shown: a pane a
+    // zoom hides has no layout of its own, but the output tmux sends for it still
+    // belongs to its tab.
+    private val owners = mutableMapOf<Int, TmuxPaneView>()
+
     // The order the tabs were last put in.
     private var order: List<TmuxPaneView> = emptyList()
 
@@ -130,6 +134,7 @@ internal class TmuxWindowBindings(
             resume(binding, binding.paused)
         }
         if (focused === view) focused = null
+        owners.values.removeAll { it === view }
     }
 
     /** [view]'s tab is now the active one, or none of this session's tabs is when null. */
@@ -144,9 +149,15 @@ internal class TmuxWindowBindings(
      * another client on the same session follows along, as it would after `select-window`
      * typed there.
      */
+    // The window the app selected last. Only a select that changes it makes tmux
+    // report the switch with focus, which decides whether the app sends its own pair.
+    var selectedWindowId: Int? = null
+        private set
+
     fun selectFocused() {
         if (!attached()) return
         val windowId = bindings.firstOrNull { it.view === focused }?.windowId ?: return
+        selectedWindowId = windowId
         link.send(TmuxControlCommands.selectWindow(windowId))
     }
 
@@ -239,8 +250,16 @@ internal class TmuxWindowBindings(
     }
 
     fun output(paneId: Int, data: ByteArray) {
-        if (captures.pending(paneId)) return
-        bindings.firstOrNull { it.shows(paneId) }?.view?.paneOutput(paneId, data)
+        val shown = bindings.firstOrNull { it.shows(paneId) }
+        if (shown == null || captures.pending(paneId)) {
+            // The app drops this output, but tmux still sent it: a focus-reporting mode
+            // switch in the discarded bytes decides what a carry-over remembers, as
+            // when a program exits while its pane is zoomed out or a capture is pending.
+            val view = shown?.view ?: owners[paneId]
+            latestFocusMode(data)?.let { view?.rememberFocus(paneId, it) }
+            return
+        }
+        shown.view.paneOutput(paneId, data)
     }
 
     /**
@@ -333,6 +352,7 @@ internal class TmuxWindowBindings(
             binding.activePane = activePane
             binding.view.showLayout(layout, activePane)
         }
+        layout.panes.forEach { pane -> owners[pane.paneId] = binding.view }
         val paneIds = layout.panes.map { it.paneId }.toSet()
         binding.captured.keys.retainAll(paneIds)
         // A pane moved to another window must send its output there.
@@ -362,4 +382,20 @@ internal class TmuxWindowBindings(
         binding.paused -= resumed
         if (attached()) resumed.forEach { link.send(TmuxControlCommands.continuePane(it)) }
     }
+}
+
+/** The latest focus-reporting switch in [data]: `ESC [ ? 1004 h` turns reporting on, and `l` off. */
+internal fun latestFocusMode(data: ByteArray): Boolean? {
+    val on = indexOf(data, "\u001b[?1004h".toByteArray(Charsets.US_ASCII))
+    val off = indexOf(data, "\u001b[?1004l".toByteArray(Charsets.US_ASCII))
+    return if (on < 0 && off < 0) null else on > off
+}
+
+private fun indexOf(data: ByteArray, marker: ByteArray): Int {
+    outer@ for (i in data.indices) {
+        if (i + marker.size > data.size) break
+        for (j in marker.indices) if (data[i + j] != marker[j]) continue@outer
+        return i
+    }
+    return -1
 }

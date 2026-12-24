@@ -49,6 +49,9 @@ internal data class TmuxControlStatus(
 
 /** A tab that shows one tmux window and its panes. Calls come from the control session's thread. */
 internal interface TmuxPaneView {
+    /** The window the tab shows, or null before tmux reported it. */
+    val windowId: Int?
+
     /** The tab now shows window [windowId]. */
     fun bindWindow(windowId: Int)
 
@@ -76,6 +79,9 @@ internal interface TmuxPaneView {
     )
 
     fun paneOutput(paneId: Int, data: ByteArray)
+
+    /** Remembers a focus-reporting mode switch the app dropped in [paneId]'s output, for the carry-over to trust. */
+    fun rememberFocus(paneId: Int, reporting: Boolean)
 }
 
 /** What a control session asks of the tabs around it. Calls arrive on the main thread. */
@@ -162,6 +168,10 @@ internal class TmuxControlSession(
     /** Whether tmux reports window switches to panes that turned ?1004 on itself. */
     @Volatile internal var focusEvents = false
         private set
+
+    /** The window [TmuxWindowBindings.selectFocused] selected last, whose switches tmux reports. */
+    internal val selectedWindowId: Int?
+        get() = windows.selectedWindowId
     private var readJob: Job? = null
     private var reconnectJob: Job? = null
     private var resizeJob: Job? = null
@@ -444,6 +454,9 @@ internal class TmuxControlSession(
 
             is TmuxControlEvent.Pause -> windows.paused(event.paneId)
 
+            is TmuxControlEvent.SubscriptionChanged ->
+                if (event.name == "focus-events") focusEvents = event.value == "1"
+
             TmuxControlEvent.SessionsChanged -> {
                 if (attached) TmuxImageInventory.check(spec, link, kittyImages)
                 post { sessionsChanged(this@TmuxControlSession) }
@@ -509,13 +522,13 @@ internal class TmuxControlSession(
             sentClientSize = null
             sendClientSize()
             link.send(TmuxControlCommands.pauseAfter(TMUX_PAUSE_AFTER_SECONDS))
-            // With focus-events on, select-window reports window switches to panes that
-            // turned ?1004 on themselves, which the app's own pair would then repeat.
-            link.send("show-options -gv focus-events") { reply ->
-                val value = reply.lines.firstOrNull()?.trim()
-                focusEvents = !reply.failed && (value == "1" || value == "on")
-            }
         }
+        // With focus-events on, select-window reports window switches to panes that
+        // turned ?1004 on themselves, which the app's own pair would then repeat. The
+        // option can also be turned on or off while attached, and a subscription dies
+        // with the client, so it is set again on every attach and keeps the value
+        // current from its first report on.
+        link.send("refresh-client -B 'focus-events::#{focus-events}'")
         windows.listWindows()
         if (firstAttach) {
             windows.selectFocused()

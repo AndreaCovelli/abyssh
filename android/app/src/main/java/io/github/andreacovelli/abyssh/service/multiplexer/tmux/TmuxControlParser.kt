@@ -21,6 +21,9 @@ internal sealed interface TmuxControlEvent {
     /** tmux stopped sending pane [paneId]'s output, which it discards until the pane continues. */
     data class Pause(val paneId: Int) : TmuxControlEvent
 
+    /** A `%subscription-changed <name> <value>`: the latest value a `refresh-client -B` format reported. */
+    data class SubscriptionChanged(val name: String, val value: String) : TmuxControlEvent
+
     /** Windows were added to or removed from the session, or a window's active pane changed. */
     data object WindowsChanged : TmuxControlEvent
 
@@ -151,6 +154,12 @@ internal class TmuxControlParser {
             }
 
             "%pause" -> args.getOrNull(1)?.let(::paneId)?.let(TmuxControlEvent::Pause)
+
+            "%subscription-changed" -> {
+                // `%subscription-changed <name> <value>`; a format's value can hold spaces.
+                val name = args.getOrNull(1) ?: return null
+                TmuxControlEvent.SubscriptionChanged(name, text.substringAfter(' ').substringAfter(' ', ""))
+            }
 
             "%window-add", "%window-close", "%unlinked-window-close", "%window-pane-changed" ->
                 TmuxControlEvent.WindowsChanged

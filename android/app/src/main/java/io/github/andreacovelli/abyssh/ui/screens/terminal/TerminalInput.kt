@@ -196,6 +196,7 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
     }
 
     fun onFocusChanged(focused: Boolean) {
+        lastFocused = focused
         val engine = activeEngine ?: return
         // A report that lands while another tab is still the reported one, as across a
         // tab switch, blurs that tab first: it holds the state the reports left.
@@ -203,9 +204,11 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
         if (reported != null &&
             reported != engine
         ) {
-            reportTo(reported, false, send = !tmuxReportsSwitch(reported, engine))
+            reportTo(reported, false, send = !tmuxReportsSwitchTo(engine))
         }
-        reportTo(engine, focused)
+        // A switch tmux reports itself also runs select-window, whose focus-in would
+        // pair with the app's copy twice; the gate hears the state either way.
+        reportTo(engine, focused, send = reported == null || reported == engine || !tmuxReportsSwitchTo(engine))
     }
 
     /**
@@ -217,13 +220,14 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
     fun onActiveTabChanged(live: Boolean) {
         val newEngine = activeEngine ?: return
         val old = reportedEngine
-        if (old != null && old != newEngine) reportTo(old, false, send = !tmuxReportsSwitch(old, newEngine))
+        if (old != null && old != newEngine) reportTo(old, false, send = !tmuxReportsSwitchTo(newEngine))
         if (!live) return
         val focused = lastFocused ?: return
-        // The gate hears the state either way; with tmux's focus-events on,
-        // select-window sends the event itself, and the app's copy would reach the
-        // program a second time.
-        reportTo(newEngine, focused, send = newEngine.tmuxControl?.focusEvents != true)
+        // The gate hears the state either way. A select-window that changes the window
+        // makes tmux report the switch itself, whose focus-in is the one the program
+        // hears; returning to a tmux tab from an SSH tab selects its current window,
+        // tmux stays silent, and the app's report is the only one that reaches it.
+        reportTo(newEngine, focused, send = !tmuxReportsSwitchTo(newEngine))
     }
 
     /** Reports [focused] to [engine] through its gate, and remembers it as the reported tab. */
@@ -235,9 +239,16 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
         if (send) engine.sendFocusEvent(focused)
     }
 
-    /** Whether tmux's select-window reports the switch between two tabs of one control itself. */
-    private fun tmuxReportsSwitch(old: TerminalSessionEngine, new: TerminalSessionEngine): Boolean =
-        old.tmuxControl != null && old.tmuxControl === new.tmuxControl && new.tmuxControl?.focusEvents == true
+    /**
+     * Whether tmux itself reports switching to [engine]: focus-events is on, and the
+     * select-window the tab switch sends changes the session's current window, which is
+     * the only switch tmux answers with focus.
+     */
+    private fun tmuxReportsSwitchTo(engine: TerminalSessionEngine): Boolean {
+        val control = engine.tmuxControl ?: return false
+        val selected = control.selectedWindowId ?: return false
+        return control.focusEvents && selected != engine.tmuxView?.windowId
+    }
 
     fun onColorSchemeChanged(isDark: Boolean) {
         sessionRepository.tabs.value.forEach { it.engine.setColorScheme(isDark) }

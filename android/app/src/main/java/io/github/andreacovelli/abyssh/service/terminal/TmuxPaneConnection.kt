@@ -33,7 +33,7 @@ internal class TmuxPaneConnection(
 ) : TabConnection,
     TmuxPaneView {
     /** The window this tab shows, or null until the control session gives it one. */
-    @Volatile var windowId: Int? = windowId
+    @Volatile override var windowId: Int? = windowId
         private set
 
     /** The window's panes, which take the tab's input. */
@@ -170,6 +170,10 @@ internal class TmuxPaneConnection(
         backlog.add(data.size)
         // Also runs when the tab's thread closed before the output was written.
         onSessionThread { panes.paneOutput(paneId, data) }.invokeOnCompletion { backlog.remove(data.size) }
+    }
+
+    override fun rememberFocus(paneId: Int, reporting: Boolean) {
+        onSessionThread { panes.rememberFocus(paneId, reporting) }
     }
 
     // A pane's terminal crosses JNI, which throws many exception types; the failure

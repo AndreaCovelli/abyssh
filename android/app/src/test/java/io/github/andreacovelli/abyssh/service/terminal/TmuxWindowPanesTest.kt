@@ -65,4 +65,27 @@ class TmuxWindowPanesTest {
 
         assertEquals(2, shown)
     }
+
+    @Test
+    fun `a pane whose emulator never opened leaves the remembered focus alone`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val panes = TmuxWindowPanes(
+            scope = backgroundScope,
+            dispatcher = dispatcher,
+            state = MutableStateFlow(SessionState()),
+            newEmulator = { state, onPublished ->
+                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {}, { 0 }, onPublished)
+            },
+            sendKeys = { _, _ -> },
+            selectPane = {},
+        )
+        // The JVM tests build no native handles, so every emulator here is unopened, as
+        // a pane recreated by an unzoom is before its capture lands.
+        panes.showLayout(layout, activePane = 1)
+        panes.rememberFocus(2, reporting = true)
+
+        panes.showLayout(TmuxLayout.parse("0000,3x2,0,0,1")!!, activePane = 1)
+
+        assertEquals(true, panes.rememberedFocus[2])
+    }
 }

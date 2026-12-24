@@ -299,6 +299,42 @@ class TmuxWindowBindingsTest {
         assertTrue(tabs.closed.isEmpty())
     }
 
+    @Test
+    fun outputDroppedWhileACaptureIsPendingStillTurnsTheCarryOver() {
+        // shownWindow() leaves pane 1's capture on its way, so its output is dropped.
+        val view = shownWindow()
+
+        bindings.output(1, "\u001b[?1004l".toByteArray())
+
+        assertTrue(view.output.isEmpty())
+        assertEquals(listOf(1 to false), view.remembered)
+    }
+
+    @Test
+    fun outputDroppedForAPaneZoomedOutStillTurnsTheCarryOver() {
+        val view = FakeView()
+        bindings.attach(view, windowId = null, shown = true)
+        answerWindows(window(1, active = true, pane = 1, layoutText = "0000,80x24,0,0{40x24,0,0,1,40x24,40,0,2}"))
+        answerCapture(1, TmuxPaneSize(80, 24))
+        answerCapture(2, TmuxPaneSize(80, 24))
+        // The zoom hides pane 2, whose tab keeps owning it.
+        bindings.layoutChanged(1, "0000,80x24,0,0,1")
+
+        bindings.output(2, "\u001b[?1004h".toByteArray())
+
+        assertTrue(view.output.isEmpty())
+        assertEquals(listOf(2 to true), view.remembered)
+    }
+
+    @Test
+    fun theLatestFocusModeSwitchWins() {
+        assertEquals(null, latestFocusMode("hello".toByteArray()))
+        assertEquals(true, latestFocusMode("\u001b[?1004h".toByteArray()))
+        assertEquals(false, latestFocusMode("\u001b[?1004l".toByteArray()))
+        assertEquals(false, latestFocusMode("\u001b[?1004h in \u001b[?1004l out".toByteArray()))
+        assertEquals(true, latestFocusMode("\u001b[?1004l out \u001b[?1004h in".toByteArray()))
+    }
+
     /** A tab showing window 1, an 80x24 pane 1, whose capture is on its way. */
     private fun shownWindow(): FakeView {
         val view = FakeView()
@@ -326,7 +362,8 @@ class TmuxWindowBindingsTest {
         rows: Int = 24,
         index: Int = id,
         name: String = "zsh",
-    ): String = "@$id $index ${if (active) 1 else 0} %$pane $cols $rows ${layout(pane, cols, rows)} $name"
+        layoutText: String? = null,
+    ): String = "@$id $index ${if (active) 1 else 0} %$pane $cols $rows ${layoutText ?: layout(pane, cols, rows)} $name"
 
     private fun layout(pane: Int, cols: Int, rows: Int): String = "0000,${cols}x$rows,0,0,$pane"
 
@@ -396,12 +433,19 @@ class TmuxWindowBindingsTest {
         val panes = mutableListOf<Pair<Int, TmuxPaneSize>>()
         val resized = mutableListOf<Pair<Int, TmuxPaneSize>>()
         val output = mutableListOf<ByteArray>()
+        val remembered = mutableListOf<Pair<Int, Boolean>>()
+
+        private var bound: Int? = null
+
+        override val windowId: Int?
+            get() = bound
 
         // Whether the pane's terminal follows tmux on a resize, and the call it makes when it doesn't.
         var keepsHistory = true
         var mismatch: (() -> Unit)? = null
 
         override fun bindWindow(windowId: Int) {
+            bound = windowId
             windows += windowId
         }
 
@@ -430,6 +474,10 @@ class TmuxWindowBindingsTest {
 
         override fun paneOutput(paneId: Int, data: ByteArray) {
             output += data
+        }
+
+        override fun rememberFocus(paneId: Int, reporting: Boolean) {
+            remembered += paneId to reporting
         }
     }
 }
