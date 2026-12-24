@@ -12,6 +12,17 @@ Abyssh connects your Android phone to remote machines over SSH or Tailscale SSH,
 renders the session with the same terminal engine as [Ghostty](https://ghostty.org). It
 is a fork of [jossephus/chuchu](https://github.com/jossephus/chuchu).
 
+<p align="center">
+  <img src="./assets/screenshots/demo.gif" alt="Connecting to a server and switching between tmux windows shown as tabs" width="300" />
+</p>
+
+<p align="center">
+  <img src="./assets/screenshots/hosts.png" alt="Host list with favourites and groups" width="24%" />
+  <img src="./assets/screenshots/tmux.png" alt="A split tmux window with an editor above live logs, and tmux windows as tabs" width="24%" />
+  <img src="./assets/screenshots/files.png" alt="SFTP file browser" width="24%" />
+  <img src="./assets/screenshots/themes.png" alt="Theme settings with a preview of a light theme" width="24%" />
+</p>
+
 ## Features
 
 **Connections**
