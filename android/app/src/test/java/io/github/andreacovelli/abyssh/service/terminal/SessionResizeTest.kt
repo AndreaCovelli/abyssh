@@ -24,6 +24,7 @@ class SessionResizeTest {
                 dispatcher = dispatcher,
                 state = MutableStateFlow(SessionState()),
                 publishClipboardText = {},
+                publishNotifications = {},
                 scrollbackLimitBytes = { 0 },
             )
         return SessionResize(

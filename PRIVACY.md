@@ -42,7 +42,7 @@ Uninstalling Abyssh or clearing its storage deletes all of this.
 | Internet and network state | To connect to your hosts, and to reconnect when the network changes |
 | Local network | To reach hosts on your local network |
 | Foreground service | To keep sessions connected while the app is in the background |
-| Notifications | To show that sessions are running |
+| Notifications | To show that sessions are running, and to show notifications a program in the terminal asks for (OSC 9/777) as soon as they arrive |
 
 Abyssh reads files only through the system file picker, which gives it the files you
 choose and nothing else.

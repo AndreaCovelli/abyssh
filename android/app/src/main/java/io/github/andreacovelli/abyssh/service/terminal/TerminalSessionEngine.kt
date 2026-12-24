@@ -28,6 +28,7 @@ private const val TMUX_EDGE_SCROLL_MS = 40L
  */
 class TerminalSessionEngine internal constructor(
     publishClipboardText: (String) -> Unit,
+    publishNotifications: (List<TerminalNotification>) -> Unit,
     kittyImages: KittyImageStore,
     // The scrollback budget in bytes, read each time the terminal is created.
     scrollbackLimitBytes: () -> Int,
@@ -90,6 +91,7 @@ class TerminalSessionEngine internal constructor(
                         dispatcher,
                         paneState,
                         publishClipboardText,
+                        publishNotifications,
                         scrollbackLimitBytes,
                         onPublished,
                         snapshotIntervalMs,
@@ -112,6 +114,7 @@ class TerminalSessionEngine internal constructor(
                 dispatcher,
                 _state,
                 publishClipboardText,
+                publishNotifications,
                 scrollbackLimitBytes,
                 snapshotIntervalMs = snapshotIntervalMs,
                 echoPredictionMode = echoPredictionMode,

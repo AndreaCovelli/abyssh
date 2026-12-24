@@ -54,6 +54,7 @@ class TerminalSessionRepository private constructor(application: Application) {
     private val localNetwork = LocalNetworkAccess(appContext)
     private val network = NetworkAvailability(appContext)
     private val clipboard = appContext.getSystemService(ClipboardManager::class.java)
+    private val notifier = TerminalNotifier.getInstance(appContext)
     private val settingsRepository = SettingsRepository.getInstance(appContext)
     internal val kittyImages = KittyImageStore(java.io.File(appContext.noBackupFilesDir, "kitty")) {
         AppDatabase.getInstance(appContext).secretBox
@@ -275,6 +276,12 @@ class TerminalSessionRepository private constructor(application: Application) {
         val engine =
             TerminalSessionEngine(
                 publishClipboardText = { text -> publishTerminalClipboard(id, text) },
+                publishNotifications = { notifications ->
+                    notifier.post(
+                        _tabs.value.firstOrNull { it.id == id }?.engine?.state?.value?.title,
+                        notifications,
+                    )
+                },
                 kittyImages = kittyImages,
                 scrollbackLimitBytes = {
                     settingsRepository.terminalScrollbackMb.value * SettingsRepository.BYTES_PER_MB

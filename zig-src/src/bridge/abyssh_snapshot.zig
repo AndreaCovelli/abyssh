@@ -153,6 +153,12 @@ const SnapshotColors = struct {
     palette: ghostty.color.Palette,
 };
 
+/// One pending desktop notification (OSC 9/777); the strings are bridge-owned copies.
+const AbysshNotification = struct { title: []u8, body: []u8 };
+
+/// How many undrained notifications a terminal keeps; the oldest drops when full.
+const MAX_NOTIFICATIONS = 8;
+
 const AbysshTerminal = struct {
     terminal: ghostty.Terminal,
     render_state: ghostty.RenderState = .empty,
@@ -179,6 +185,9 @@ const AbysshTerminal = struct {
     clipboard_len: usize = 0,
     clipboard_dirty: bool = false,
     bell_count: u32 = 0,
+    notifications: [MAX_NOTIFICATIONS]?AbysshNotification = @splat(null),
+    notification_head: usize = 0,
+    notification_count: usize = 0,
     // When the app's current synchronized output hold (mode 2026) began, in
     // monotonic milliseconds. The render state keeps the last finished frame
     // until the hold ends or runs past sync_hold_timeout_ms.
@@ -403,6 +412,37 @@ fn abysshBell(handler: *ghostty.TerminalStream.Handler) void {
     if (terminal.bell_count < std.math.maxInt(u32)) terminal.bell_count += 1;
 }
 
+fn abysshDesktopNotification(
+    handler: *ghostty.TerminalStream.Handler,
+    notification: AbysshTerminalStream.Action.ShowDesktopNotification,
+) void {
+    // Ghostty lends the strings only for the call, so copy both right away.
+    pushNotification(terminalFromHandler(handler), notification.title, notification.body);
+}
+
+fn pushNotification(terminal: *AbysshTerminal, title: []const u8, body: []const u8) void {
+    const title_copy = allocator.dupe(u8, title) catch return;
+    const body_copy = allocator.dupe(u8, body) catch {
+        allocator.free(title_copy);
+        return;
+    };
+    if (terminal.notification_count == MAX_NOTIFICATIONS) {
+        const oldest = &terminal.notifications[terminal.notification_head];
+        freeNotification(oldest.*.?);
+        oldest.* = null;
+        terminal.notification_head = (terminal.notification_head + 1) % MAX_NOTIFICATIONS;
+        terminal.notification_count -= 1;
+    }
+    terminal.notifications[(terminal.notification_head + terminal.notification_count) % MAX_NOTIFICATIONS] =
+        .{ .title = title_copy, .body = body_copy };
+    terminal.notification_count += 1;
+}
+
+fn freeNotification(notification: AbysshNotification) void {
+    allocator.free(notification.title);
+    allocator.free(notification.body);
+}
+
 fn abysshTitleChanged(handler: *ghostty.TerminalStream.Handler) void {
     updateMetadata(terminalFromHandler(handler));
 }
@@ -560,6 +600,7 @@ fn createTerminal(cols: c.jint, rows: c.jint, max_scrollback_bytes: c.jint) !*Ab
     // Effects start as .readonly (all null); set only the ones the app handles.
     handler.effects.write_pty = abysshWritePty;
     handler.effects.bell = abysshBell;
+    handler.effects.desktop_notification = abysshDesktopNotification;
     handler.effects.color_scheme = abysshColorScheme;
     handler.effects.device_attributes = abysshDeviceAttributes;
     handler.effects.size = abysshSize;
@@ -585,6 +626,7 @@ fn abyssh_destroy_terminal(handle: c.jlong) void {
     if (terminal.title) |buf| allocator.free(buf);
     if (terminal.pwd) |buf| allocator.free(buf);
     if (terminal.clipboard) |buf| allocator.free(buf);
+    for (terminal.notifications) |maybe| if (maybe) |notification| freeNotification(notification);
     terminal.render_state.deinit(allocator);
     terminal.stream.deinit();
     terminal.image_cache.deinit();
@@ -789,6 +831,13 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     _ = env;
     _ = thiz;
     return abyssh_drain_bell_count(handle);
+}
+
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeDrainNotifications(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jbyteArray {
+    _ = thiz;
+    const bytes = abyssh_drain_notifications(handle) orelse return null;
+    defer allocator.free(bytes);
+    return jni_util.newByteArray(env, bytes);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeSetColorScheme(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, scheme: c.jint) callconv(.c) void {
@@ -1477,6 +1526,43 @@ fn abyssh_drain_bell_count(handle: c.jlong) c.jint {
     const count = terminal.bell_count;
     terminal.bell_count = 0;
     return @intCast(count);
+}
+
+fn appendU32Be(list: *std.ArrayList(u8), value: u32) !void {
+    try list.appendSlice(allocator, &.{
+        @intCast(value >> 24 & 0xff),
+        @intCast(value >> 16 & 0xff),
+        @intCast(value >> 8 & 0xff),
+        @intCast(value & 0xff),
+    });
+}
+
+/// Drains the pending notifications as count plus big-endian length-prefixed
+/// UTF-8 title and body pairs, or null when none are pending. A failed append
+/// keeps the notifications it did not encode queued.
+fn abyssh_drain_notifications(handle: c.jlong) ?[]u8 {
+    const terminal = abysshFromHandle(handle) orelse return null;
+    if (terminal.notification_count == 0) return null;
+    var out: std.ArrayList(u8) = .empty;
+    appendU32Be(&out, @intCast(terminal.notification_count)) catch {
+        out.deinit(allocator);
+        return null;
+    };
+    while (terminal.notification_count > 0) {
+        const notification = terminal.notifications[terminal.notification_head].?;
+        appendU32Be(&out, @intCast(notification.title.len)) catch break;
+        out.appendSlice(allocator, notification.title) catch break;
+        appendU32Be(&out, @intCast(notification.body.len)) catch break;
+        out.appendSlice(allocator, notification.body) catch break;
+        freeNotification(notification);
+        terminal.notifications[terminal.notification_head] = null;
+        terminal.notification_head = (terminal.notification_head + 1) % MAX_NOTIFICATIONS;
+        terminal.notification_count -= 1;
+    }
+    return out.toOwnedSlice(allocator) catch {
+        out.deinit(allocator);
+        return null;
+    };
 }
 
 fn abyssh_apply_default_colors(handle: c.jlong, has_fg: bool, fg: [*c]const u8, has_bg: bool, bg: [*c]const u8, has_cursor: bool, cursor: [*c]const u8, has_palette: bool, palette: [*c]const u8) void {

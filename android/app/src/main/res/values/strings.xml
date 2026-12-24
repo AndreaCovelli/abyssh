@@ -684,6 +684,8 @@
     <string name="files_cannot_open_destination">Cannot open the destination</string>
     <string name="files_cannot_open_source">Cannot open the file</string>
     <string name="session_notification_fallback">Active session</string>
+    <string name="notification_channel_terminal">Terminal notifications</string>
+    <string name="notification_channel_terminal_description">Notifications that programs running in the terminal ask for</string>
     <string name="session_notification_local_shell">local shell</string>
     <!-- %1$s is the session count, such as "2 sessions"; %2$s names the active session -->
     <string name="session_notification_count">%1$s  ·  %2$s</string>

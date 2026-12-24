@@ -20,7 +20,7 @@ class TmuxWindowPanesTest {
             dispatcher = dispatcher,
             state = MutableStateFlow(SessionState()),
             newEmulator = { state, onPublished ->
-                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {}, { 0 }, onPublished)
+                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {}, {}, { 0 }, onPublished)
             },
             sendKeys = { _, _ -> },
             selectPane = { selected += it },
@@ -50,7 +50,7 @@ class TmuxWindowPanesTest {
             dispatcher = dispatcher,
             state = MutableStateFlow(SessionState()),
             newEmulator = { state, onPublished ->
-                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {}, { 0 }, onPublished)
+                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {}, {}, { 0 }, onPublished)
             },
             sendKeys = { _, _ -> },
             selectPane = {},
