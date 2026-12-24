@@ -39,13 +39,13 @@ is a fork of [jossephus/chuchu](https://github.com/jossephus/chuchu).
 - Search through the scrollback, and tap links in the output to open or copy them
 - Fling to scroll the scrollback, and scroll by touch in `less` and `man`
 - Mouse and touchpad support: scroll with the wheel, select by dragging
-- A configurable row of extra keys above the keyboard, and custom actions
+- A configurable bar of extra keys on any edge of the terminal, and custom actions
 - Several sessions at once in tabs
 
 **Files and keys**
 
 - An SFTP file browser that streams transfers of any size, resumes them after a failure,
-  and creates and renames folders
+  creates folders, and renames and deletes files and folders
 - Host groups, favourites, and sorting by last connected
 - Jump hosts: connect through another saved host, like `ProxyJump` in OpenSSH
 - Quick connect from `user@host:port`, and import of hosts from an `ssh_config` file
@@ -75,12 +75,13 @@ You need:
 
 - [mise](https://mise.jdx.dev), which installs the pinned JDK 21, Zig 0.17.0,
   Gitleaks, actionlint, and rumdl
-- The Android SDK, with `ANDROID_HOME` set and an NDK installed
+- The Android SDK, with `ANDROID_HOME` set and the NDK version that `ndkVersion` pins in
+  `android/app/build.gradle.kts`. The build fails with NDK 30
 
 ```sh
 mise install
 
-# Build the native library. Point ANDROID_NDK_HOME at one installed NDK version.
+# Build the native library with the pinned NDK.
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/<version>"
 mise run native                                   # every ABI
 mise run native -Dtarget=aarch64-linux-android    # 64-bit ARM only, faster
@@ -100,7 +101,7 @@ Other tasks (`mise tasks ls` lists them all):
 | `mise run check` | Every check that needs no device: formatting, Detekt, Android Lint, unit tests, compiling the device tests, the debug build, and lints of the GitHub workflows and Markdown. If only documentation changed since `origin/main`, just the Markdown lint |
 | `mise run format` | Format the Kotlin sources and Gradle scripts |
 | `mise run detekt` | Detekt static analysis |
-| `mise run check:native` | Build the 64-bit ARM native library and check that every Kotlin bridge method has a native export |
+| `mise run check:native` | Build the 64-bit ARM native library, run the Zig tests, and check that the library is aligned for 16 KB pages and that every Kotlin bridge method has a native export |
 | `mise run test` | Unit tests only |
 | `mise run test:device` | Tests on a connected phone or emulator |
 
@@ -118,7 +119,8 @@ terminal emulation, and libssh2 and OpenSSL for SSH.
 
 Pushing a tag such as `v1.2.3` waits for CI to pass on the tagged commit, which must be
 on `main`, then builds a signed APK and app bundle and publishes them in a release with
-generated notes as `abyssh-1.2.3-arm64-v8a.apk` and `abyssh-1.2.3.aab`.
+generated notes as `abyssh-1.2.3-arm64-v8a.apk` and `abyssh-1.2.3.aab`. The native
+library's debug symbols are attached as `abyssh-1.2.3-native-debug-symbols.zip`.
 
 `mise run release` creates the next tag from the Conventional Commits since the last
 one. Before 1.0, a breaking change bumps the minor version and anything else bumps the
