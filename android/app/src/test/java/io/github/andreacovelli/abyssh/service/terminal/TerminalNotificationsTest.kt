@@ -70,7 +70,7 @@ class TerminalNotificationsTest {
         assertTrue(decoded.isEmpty())
     }
 
-    private fun encodeKitty(vararg records: Triple<String, String, Boolean>): ByteArray {
+    private fun encodeKitty(vararg records: Triple<String, String, Boolean>, expireMs: Long = 0): ByteArray {
         val out = ByteArrayOutputStream()
         fun int(value: Int) {
             out.write(value ushr 24)
@@ -90,6 +90,7 @@ class TerminalNotificationsTest {
             val (title, body) = text.split("\n")
             text(title)
             text(body)
+            int(expireMs.toInt())
         }
         return out.toByteArray()
     }
@@ -114,13 +115,14 @@ class TerminalNotificationsTest {
     @Test
     fun `decodes the exact bytes the zig drain emits`() {
         // The native side writes count, then per record: close flag,
-        // length-prefixed id, title, and body.
+        // length-prefixed id, title, body, and the trailing auto-expire (Be32).
         val golden = byteArrayOf(
             0, 0, 0, 1,
             0,
             0, 0, 0, 3, 'k'.code.toByte(), 'i'.code.toByte(), 't'.code.toByte(),
             0, 0, 0, 5, 'K'.code.toByte(), 'i'.code.toByte(), 't'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(),
             0, 0, 0, 4, 'b'.code.toByte(), 'o'.code.toByte(), 'd'.code.toByte(), 'y'.code.toByte(),
+            0, 0, 0, 0,
         )
         assertEquals(listOf(KittyNotification("kit", "Kitty", "body", false)), decodeKittyNotifications(golden))
     }
@@ -134,11 +136,27 @@ class TerminalNotificationsTest {
             0, 0, 0, 3, 't'.code.toByte(), 'a'.code.toByte(), 'p'.code.toByte(),
             0, 0, 0, 1, 'T'.code.toByte(),
             0, 0, 0, 0,
+            0, 0, 0, 0,
         )
         assertEquals(
             listOf(KittyNotification("tap", "T", "", close = false, report = true, closeReport = true)),
             decodeKittyNotifications(golden),
         )
+    }
+
+    @Test
+    fun `decodes the auto-expire after the body`() {
+        val decoded = decodeKittyNotifications(
+            encodeKitty(Triple("w1", "Fast\nbody", false), expireMs = 3000),
+        )
+        assertEquals(listOf(KittyNotification("w1", "Fast", "body", false, expireMs = 3000)), decoded)
+    }
+
+    @Test
+    fun `a truncated expire decodes as no timer`() {
+        val full = encodeKitty(Triple("w2", "T\nB", false), expireMs = 3000)
+        val decoded = decodeKittyNotifications(full.copyOfRange(0, full.size - 2))
+        assertEquals(listOf(KittyNotification("w2", "T", "B", false)), decoded)
     }
 
     @Test

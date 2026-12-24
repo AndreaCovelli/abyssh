@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -33,7 +35,8 @@ internal data class TerminalProgress(val state: Int, val percent: Int) {
 /**
  * A kitty (OSC 99) notification: [close] cancels the earlier one with the same [id];
  * [report] asks for an activation report when it is tapped; [closeReport] asks for
- * a close report when it is dismissed.
+ * a close report when it is dismissed; [expireMs] is the kitty w= auto-close after
+ * the given number of milliseconds (0 = whatever policy the OS applies).
  */
 internal data class KittyNotification(
     val id: String,
@@ -42,6 +45,7 @@ internal data class KittyNotification(
     val close: Boolean,
     val report: Boolean = false,
     val closeReport: Boolean = false,
+    val expireMs: Long = 0,
 )
 
 /**
@@ -50,6 +54,10 @@ internal data class KittyNotification(
  * Every notification gets its own id, so a burst stays as several entries in the shade.
  */
 internal class TerminalNotifier private constructor(private val context: Context) {
+    /** One pending auto-expire per notification id; replaced on a kitty id repeat. */
+    private val expireHandler = Handler(Looper.getMainLooper())
+    private val expireTasks = mutableMapOf<Int, Runnable>()
+
     /** Shows [notifications], falling back to the [tabTitle] when a title is missing. */
     fun post(tabTitle: String?, notifications: List<TerminalNotification>) {
         for (notification in notifications) postOne(tabTitle, notification)
@@ -94,6 +102,7 @@ internal class TerminalNotifier private constructor(private val context: Context
         for (notification in notifications) {
             val id = kittyNotificationId(notification.id)
             if (notification.close) {
+                cancelExpire(id)
                 manager.cancel(id)
                 continue
             }
@@ -133,9 +142,28 @@ internal class TerminalNotifier private constructor(private val context: Context
                 builder.setContentText(notification.body)
                 builder.setStyle(NotificationCompat.BigTextStyle().bigText(notification.body))
             }
-            // A repeat of the same kitty id replaces the notification on screen.
+            // A repeat of the same kitty id replaces the notification on screen
+            // and restarts its auto-expire timer.
             manager.notify(id, builder.build())
+            scheduleExpire(id, notification.expireMs)
         }
+    }
+
+    /** Cancels a kitty notification when its w= auto-expire runs out; the OS
+     *  policy applies when the program sent no positive w. */
+    private fun scheduleExpire(id: Int, expireMs: Long) {
+        cancelExpire(id)
+        if (expireMs <= 0) return
+        val task = Runnable {
+            expireTasks.remove(id)
+            NotificationManagerCompat.from(context).cancel(id)
+        }
+        expireTasks[id] = task
+        expireHandler.postDelayed(task, expireMs)
+    }
+
+    private fun cancelExpire(id: Int) {
+        expireTasks.remove(id)?.let { expireHandler.removeCallbacks(it) }
     }
 
     // Kitty ids map into their own positive id range — kittyNotificationId.
@@ -332,6 +360,9 @@ internal fun decodeKittyNotifications(bytes: ByteArray): List<KittyNotification>
         val id = readLengthPrefixed(buffer) ?: return result
         val title = readLengthPrefixed(buffer) ?: return result
         val body = readLengthPrefixed(buffer) ?: return result
+        // The trailing auto-expire in milliseconds, 0 = no timer; a truncated
+        // tail decodes as no timer.
+        val expireMs = if (buffer.remaining() >= Int.SIZE_BYTES) buffer.int.toLong() else 0L
         result += KittyNotification(
             id,
             title,
@@ -339,6 +370,7 @@ internal fun decodeKittyNotifications(bytes: ByteArray): List<KittyNotification>
             close = flags and 1 != 0,
             report = flags and 2 != 0,
             closeReport = flags and 4 != 0,
+            expireMs = expireMs,
         )
     }
     return result

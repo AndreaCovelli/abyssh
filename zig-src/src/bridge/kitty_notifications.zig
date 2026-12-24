@@ -5,7 +5,8 @@ const ghostty = @import("ghostty-vt");
 /// sequence but drops the command at the stream layer ("unimplemented OSC
 /// callback"), so this bridge-side watcher replays the same bytes through
 /// libghostty's own OSC parser and accumulates the basic subset app-side:
-/// i, d, p (title, body, close, ?), e=1 payloads. Chunked title and body
+/// i, d, p (title, body, close, ?), w (auto-expire, forwarded to Android),
+/// e=1 payloads. Chunked title and body
 /// concatenate under one id, a repeat of an id replaces the notification on
 /// the Android side, and a close cancels it.
 ///
@@ -19,6 +20,7 @@ const max_ready = 64;
 const Entry = struct {
     title: std.ArrayList(u8) = .empty,
     body: std.ArrayList(u8) = .empty,
+    expire_ms: i32 = -1,
 };
 
 const Ready = struct {
@@ -28,6 +30,7 @@ const Ready = struct {
     close: bool,
     report: bool,
     close_report: bool,
+    expire_ms: i32 = -1,
 };
 
 const Scan = union(enum) {
@@ -243,7 +246,8 @@ pub const KittyNotifications = struct {
                     owned = text;
                 }
                 defer if (owned) |decoded| a.free(decoded);
-                self.appendChunk(kind == .body, id, osc.readOption(.d), report, close_report, text) catch {};
+                const expire: ?i32 = if (hasOption(osc.metadata, 'w')) osc.readOption(.w) else null;
+                self.appendChunk(kind == .body, id, osc.readOption(.d), report, close_report, expire, text) catch {};
             },
             // alive, buttons, icon, and unknown payload types: not in the
             // supported subset, ignored.
@@ -251,12 +255,13 @@ pub const KittyNotifications = struct {
         }
     }
 
-    fn appendChunk(self: *KittyNotifications, is_body: bool, id: ?[]const u8, done: bool, report: bool, close_report: bool, text: []const u8) !void {
+    fn appendChunk(self: *KittyNotifications, is_body: bool, id: ?[]const u8, done: bool, report: bool, close_report: bool, expire: ?i32, text: []const u8) !void {
         const a = self.allocator;
         if (id == null) {
             // Unnamed notifications cannot update: each is its own, done per
             // the d default.
             var entry = Entry{};
+            if (expire) |ms| entry.expire_ms = ms;
             try appendEntryText(a, &entry, is_body, text);
             try self.pushEntry("", &entry, report, close_report);
             return;
@@ -270,6 +275,7 @@ pub const KittyNotifications = struct {
             };
             slot.value_ptr.* = .{};
         }
+        if (expire) |ms| slot.value_ptr.expire_ms = ms;
         try appendEntryText(a, slot.value_ptr, is_body, text);
         if (done) {
             var entry = slot.value_ptr.*;
@@ -309,7 +315,7 @@ pub const KittyNotifications = struct {
             a.free(body);
             return;
         };
-        const record = Ready{ .id = id_copy, .title = title, .body = body, .close = false, .report = report, .close_report = close_report };
+        const record = Ready{ .id = id_copy, .title = title, .body = body, .close = false, .report = report, .close_report = close_report, .expire_ms = entry.expire_ms };
         try self.pushReady(record);
     }
 
@@ -322,7 +328,8 @@ pub const KittyNotifications = struct {
 
     /// Encodes the ready records the way nativeDrainKittyNotifications sends
     /// them: count, then per record the close flag first and the
-    /// length-prefixed id, title, and body after it. Frees the records; null
+    /// length-prefixed id, title, and body after it, and the auto-expire in
+    /// milliseconds as a trailing Be32 (0 = no timer). Frees the records; null
     /// when nothing is ready. A broken append leaves a truncated record for
     /// the decoder to drop.
     pub fn drain(self: *KittyNotifications) ?[]u8 {
@@ -361,6 +368,9 @@ pub const KittyNotifications = struct {
             if (!broken) out.appendSlice(a, record.body) catch {
                 broken = true;
             };
+            if (!broken) appendU32Be(a, &out, @intCast(@max(0, record.expire_ms))) catch {
+                broken = true;
+            };
         }
         for (self.ready.items) |record| freeReady(a, record);
         self.ready.clearRetainingCapacity();
@@ -390,6 +400,17 @@ fn appendU32Be(a: std.mem.Allocator, list: *std.ArrayList(u8), value: u32) !void
 fn freeEntry(a: std.mem.Allocator, entry: *Entry) void {
     entry.title.deinit(a);
     entry.body.deinit(a);
+}
+
+/// True when the raw metadata carries the key at least once: readOption cannot
+/// tell an absent key from its protocol default, and an expire set on an
+/// earlier chunk must survive later chunks without one.
+fn hasOption(metadata: []const u8, key: u8) bool {
+    var it = std.mem.splitScalar(u8, metadata, ':');
+    while (it.next()) |field| {
+        if (field.len >= 2 and field[0] == key and field[1] == '=') return true;
+    }
+    return false;
 }
 
 fn freeReady(a: std.mem.Allocator, record: Ready) void {
@@ -595,6 +616,34 @@ test "activation and close-report flags ride the drain flags" {
     // count(4) + flags(1): bits 1|2 = 6 (activation report + close report).
     try testing.expect(bytes[4] == 6);
     try testing.expect(std.mem.indexOf(u8, bytes, "Hello") != null);
+}
+
+test "auto-expire rides the drain buffer and defaults to zero" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=W1:w=3000:a=report;Fast\x1b\\" ++
+        "\x1b]99;i=W2:w=-42;Clamped\x1b\\" ++
+        "\x1b]99;i=W3;No w\x1b\\");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    // Record 1 layout: flags(1) idLen(4) "W1"(2) titleLen(4) "Fast"(4)
+    // bodyLen(4) body(0) expire(4); the trailing Be32 carries the w value.
+    const w1 = 4 + 1 + 4 + 2 + 4 + 4 + 4 + 0;
+    try testing.expectEqual(@as(u32, 3000), std.mem.readInt(u32, bytes[w1..][0..4], .big));
+    // Ghostty clamps w=-42 to -1; anything <= 0 encodes as 0 (no timer).
+    const w2 = w1 + 4 + 1 + 4 + 2 + 4 + 7 + 4 + 0;
+    try testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[w2..][0..4], .big));
+    try testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[bytes.len - 4 ..][0..4], .big));
+}
+
+test "w on an inflight chunk survives later chunks without w" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=W4:w=1000:d=0;a\x1b\\");
+    k.feed("\x1b]99;i=W4:p=body;b\x1b\\");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    try testing.expectEqual(@as(u32, 1000), std.mem.readInt(u32, bytes[bytes.len - 4 ..][0..4], .big));
 }
 
 test "realistic script stream: prompts between kitty commands" {
