@@ -8,6 +8,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.andreacovelli.abyssh.service.ssh.NativeSshBridge
 import io.github.andreacovelli.abyssh.service.ssh.RemoteTerm
 import io.github.andreacovelli.abyssh.service.terminal.NativeWait
+import java.io.EOFException
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -44,8 +45,9 @@ private const val MARKER = "abyssh-42"
  * - `sshHostKey`: the server's Ed25519 key, the base64 field of its `.pub` file.
  * - `sshAuthorizedKeys`: the server's authorized keys file, where a test adds a key.
  *
- * On a phone, start an sshd on the computer as the CI job does, forward the port with
- * `adb reverse tcp:2222 tcp:2222`, and pass `sshHost=127.0.0.1`.
+ * To run them locally, start an sshd on the computer as the CI job does, forward the port
+ * with `adb reverse tcp:2222 tcp:2222`, and pass `sshHost=127.0.0.1`. CI forwards it too,
+ * because the emulator's Wi-Fi can drop in the middle of a test.
  *
  * They call [NativeSshBridge] rather than the app's SSH service: R8 inlines and removes
  * service methods that have one caller, but keeps every native method. Neither keys nor
@@ -60,7 +62,7 @@ class SshConnectionTest {
     fun readArguments() {
         args = InstrumentationRegistry.getArguments()
         assumeTrue("No sshHost argument, so no SSH server to connect to", args.getString("sshHost") != null)
-        awaitServer()
+        serverError?.let { throw AssertionError("The SSH server didn't answer within $SERVER_WAIT_MS ms", it) }
     }
 
     @Test
@@ -140,23 +142,6 @@ class SshConnectionTest {
         }
     }
 
-    /** The emulator's Wi-Fi can drop for a while, which would fail every test here. */
-    private fun awaitServer() {
-        val address = InetSocketAddress(args.required("sshHost"), args.required("sshPort").toInt())
-        val deadline = SystemClock.elapsedRealtime() + SERVER_WAIT_MS
-        while (true) {
-            try {
-                Socket().use { it.connect(address, PROBE_TIMEOUT_MS) }
-                return
-            } catch (e: IOException) {
-                if (SystemClock.elapsedRealtime() >= deadline) {
-                    throw AssertionError("No connection to the SSH server within $SERVER_WAIT_MS ms", e)
-                }
-                SystemClock.sleep(PROBE_INTERVAL_MS)
-            }
-        }
-    }
-
     private fun connect(handle: Long) {
         val host = args.required("sshHost")
         val port = args.required("sshPort").toInt()
@@ -201,6 +186,31 @@ class SshConnectionTest {
     }
 
     private fun failure(handle: Long): String = bridge.nativeGetLastError(handle) ?: "No native error"
+}
+
+// Checked once: if the server never answers, only the first test waits for it.
+private val serverError: IOException? by lazy { awaitServer(InstrumentationRegistry.getArguments()) }
+
+/**
+ * Waits for the server's greeting, since adb accepts connections even with no server behind
+ * it. Returns the last error if none arrived in time.
+ */
+private fun awaitServer(args: Bundle): IOException? {
+    val address = InetSocketAddress(args.required("sshHost"), args.required("sshPort").toInt())
+    val deadline = SystemClock.elapsedRealtime() + SERVER_WAIT_MS
+    while (true) {
+        try {
+            Socket().use {
+                it.soTimeout = PROBE_TIMEOUT_MS
+                it.connect(address, PROBE_TIMEOUT_MS)
+                if (it.getInputStream().read() == -1) throw EOFException("Closed without a greeting")
+            }
+            return null
+        } catch (e: IOException) {
+            if (SystemClock.elapsedRealtime() >= deadline) return e
+            SystemClock.sleep(PROBE_INTERVAL_MS)
+        }
+    }
 }
 
 private fun Bundle.required(name: String): String =

@@ -266,7 +266,7 @@ jobs:
 
       # SshConnectionTest logs in to this server and adds a key it makes to authorized_keys.
       # The server runs as the runner user with keys made for this job, and listens on
-      # loopback only, which the emulator reaches as 10.0.2.2.
+      # loopback only.
       - name: Start an SSH server
         run: |
           dir="$RUNNER_TEMP/sshd"
@@ -300,10 +300,21 @@ jobs:
           else
             args=(dev34DebugAndroidTest)
           fi
+          # The emulator reaches the server over adb, because its Wi-Fi can drop. Gradle
+          # boots it during the build, on a port that varies, so keep forwarding on every
+          # emulator until the tests end. A failed adb call must not end the loop.
+          adb="$ANDROID_HOME/platform-tools/adb"
+          while sleep 1; do
+            for serial in $("$adb" devices | grep -o '^emulator-[0-9]*'); do
+              "$adb" -s "$serial" reverse tcp:2222 tcp:2222 || true
+            done
+          done >/dev/null 2>&1 &
+          forward=$!
+          trap 'kill "$forward"' EXIT
           ssh="$RUNNER_TEMP/sshd"
           arg=-Pandroid.testInstrumentationRunnerArguments
           args+=(
-            "$arg.sshHost=10.0.2.2"
+            "$arg.sshHost=127.0.0.1"
             "$arg.sshPort=2222"
             "$arg.sshUser=$(id -un)"
             "$arg.sshKey=$(base64 -w0 "$ssh/client_key")"
