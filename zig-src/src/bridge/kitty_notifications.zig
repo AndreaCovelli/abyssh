@@ -258,9 +258,10 @@ pub const KittyNotifications = struct {
     }
 
     /// Encodes the ready records the way nativeDrainKittyNotifications sends
-    /// them: count, then per record the close flag and length-prefixed id,
-    /// title, and body. Frees the records; null when nothing is ready. A
-    /// broken append leaves a truncated record for the decoder to drop.
+    /// them: count, then per record the close flag first and the
+    /// length-prefixed id, title, and body after it. Frees the records; null
+    /// when nothing is ready. A broken append leaves a truncated record for
+    /// the decoder to drop.
     pub fn drain(self: *KittyNotifications) ?[]u8 {
         const a = self.allocator;
         if (self.ready.items.len == 0) return null;
@@ -272,13 +273,13 @@ pub const KittyNotifications = struct {
         var broken = false;
         for (self.ready.items) |record| {
             if (broken) break;
-            appendU32Be(a, &out, @intCast(record.id.len)) catch {
+            out.append(a, if (record.close) 1 else 0) catch {
+                broken = true;
+            };
+            if (!broken) appendU32Be(a, &out, @intCast(record.id.len)) catch {
                 broken = true;
             };
             if (!broken) out.appendSlice(a, record.id) catch {
-                broken = true;
-            };
-            if (!broken) out.append(a, if (record.close) 1 else 0) catch {
                 broken = true;
             };
             if (!broken) appendU32Be(a, &out, @intCast(record.title.len)) catch {
@@ -357,7 +358,7 @@ test "simple one-shot notification becomes title" {
     const bytes = k.drain().?;
     defer testing.allocator.free(bytes);
     try testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[0..4], .big));
-    // count(4) + idLen(4) + flags(1) + titleLen(4) = 13, then the title.
+    // count(4) + flags(1) + idLen(4) + titleLen(4) = 13, then the title.
     try testing.expectEqualStrings("Hello world", bytes[13..][0..11]);
 }
 
@@ -380,8 +381,10 @@ test "close request carries the id and a flag" {
     k.feed("\x1b]99;i=test-1:p=close;\x1b\\");
     const bytes = k.drain().?;
     defer testing.allocator.free(bytes);
-    // count(4) + idLen(4) + id("test-1") = 14; the flags byte follows.
-    try testing.expect(bytes[14] == 1);
+    // count(4) + flags(1) + idLen(4) + id("test-1") = 15; the close flag is
+    // the byte right after the count.
+    try testing.expect(bytes[4] == 1);
+    try testing.expect(std.mem.indexOf(u8, bytes, "test-1") != null);
 }
 
 test "close discards chunks still accumulating for the id" {
@@ -392,7 +395,7 @@ test "close discards chunks still accumulating for the id" {
     k.feed("\x1b]99;i=up:d=1;more\x1b\\");
     const bytes = k.drain().?;
     defer testing.allocator.free(bytes);
-    try testing.expect(bytes[10] == 1);
+    try testing.expect(bytes[4] == 1);
 }
 
 test "base64 payload decodes" {
@@ -448,4 +451,36 @@ test "bel terminator works like ST" {
     const bytes = k.drain().?;
     defer testing.allocator.free(bytes);
     try testing.expect(std.mem.indexOf(u8, bytes, "Bell terminated") != null);
+}
+
+test "realistic script stream: prompts between kitty commands" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    // Step 6-7 of the demo as the app receives them: separate writes per SSH
+    // packet, shell prompts and echoes between, Cyrillic payloads.
+    k.feed("\r\n$ \x1b]99;;Kitty \xd0\xb1\xd0\xb5\xd0\xb7 id\x1b\\\r\n");
+    const first = k.drain().?;
+    defer testing.allocator.free(first);
+    try testing.expect(std.mem.indexOf(u8, first, "Kitty") != null);
+
+    k.feed("$ printf '\\033]99;i=kit:d=0;Kitty\\033\\\\'\r\n");
+    k.feed("\x1b]99;i=kit:d=0;Kitty\x1b\\\r\n");
+    try testing.expect(k.drain() == null);
+    try testing.expect(k.takeResponses() == null);
+
+    k.feed("\x1b]99;i=kit:p=body;\xd1\x82\xd0\xb5\xd0\xbb\xd0\xbe \xd1\x87\xd0\xb0\xd0\xbd\xd0\xba\xd0\xb0\x1b\\\r\n");
+    const second = k.drain().?;
+    defer testing.allocator.free(second);
+    try testing.expect(std.mem.indexOf(u8, second, "Kitty") != null);
+    try testing.expect(std.mem.indexOf(u8, second, "\xd1\x82\xd0\xb5\xd0\xbb\xd0\xbe") != null);
+
+    k.feed("\x1b]99;i=kit:p=close;\x1b\\\r\n");
+    const closed = k.drain().?;
+    defer testing.allocator.free(closed);
+    try testing.expect(closed[4] == 1);
+
+    k.feed("\x1b]99;i=probe:p=?;\x1b\\\r\n");
+    const response = k.takeResponses().?;
+    defer testing.allocator.free(response);
+    try testing.expect(std.mem.indexOf(u8, response, "i=probe") != null);
 }

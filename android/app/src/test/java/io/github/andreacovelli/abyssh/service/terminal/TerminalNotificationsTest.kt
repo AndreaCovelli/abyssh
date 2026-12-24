@@ -110,4 +110,18 @@ class TerminalNotificationsTest {
     fun `empty kitty buffer decodes to nothing`() {
         assertTrue(decodeKittyNotifications(ByteArray(0)).isEmpty())
     }
+
+    @Test
+    fun `decodes the exact bytes the zig drain emits`() {
+        // The native side writes count, then per record: close flag,
+        // length-prefixed id, title, and body.
+        val golden = byteArrayOf(
+            0, 0, 0, 1,
+            0,
+            0, 0, 0, 3, 'k'.code.toByte(), 'i'.code.toByte(), 't'.code.toByte(),
+            0, 0, 0, 5, 'K'.code.toByte(), 'i'.code.toByte(), 't'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(),
+            0, 0, 0, 4, 'b'.code.toByte(), 'o'.code.toByte(), 'd'.code.toByte(), 'y'.code.toByte(),
+        )
+        assertEquals(listOf(KittyNotification("kit", "Kitty", "body", false)), decodeKittyNotifications(golden))
+    }
 }
