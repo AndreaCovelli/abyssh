@@ -24,6 +24,9 @@ internal class TmuxFocusReports(
     // the current window before then is older than the select.
     private var unanswered: Any? = null
 
+    // The tabs whose windows tmux tells about the focus only if an unanswered select succeeds.
+    private val assumed = mutableSetOf<TmuxWindowBinding>()
+
     /** [view]'s tab gained or lost the app's focus. */
     fun report(view: TmuxPaneView, focused: Boolean) {
         val binding = bindings.firstOrNull { it.view === view } ?: return
@@ -35,6 +38,8 @@ internal class TmuxFocusReports(
     fun settle(binding: TmuxWindowBinding) {
         val focused = binding.focusReport ?: return
         if (!isCurrent(binding)) return
+        // The report waits on while tmux may yet refuse the select it counts on.
+        if (binding.focusHeard == focused && binding in assumed) return
         binding.focusReport = null
         if (binding.focusHeard == focused) return
         binding.focusHeard = focused
@@ -43,13 +48,19 @@ internal class TmuxFocusReports(
 
     /** This client is about to select window [windowId]. Returns what to do with tmux's reply. */
     fun selecting(windowId: Int): (TmuxControlEvent.Reply) -> Unit {
-        moveTo(windowId)
+        assumed += moveTo(windowId)
         val select = Any()
         unanswered = select
         return { reply ->
             if (unanswered === select) {
-                unanswered = null
-                if (reply.failed) currentWindow = null
+                val told = bindings.filter { it in assumed }
+                if (reply.failed) {
+                    forgetCurrentWindow()
+                } else {
+                    unanswered = null
+                    assumed.clear()
+                }
+                told.forEach(::settle)
             }
         }
     }
@@ -59,21 +70,21 @@ internal class TmuxFocusReports(
         if (unanswered == null) moveTo(windowId)
     }
 
-    /** The client attached anew, perhaps to another session, whose current window tmux hasn't said yet. */
+    /** The current window is unknown, as after attaching anew, perhaps to another session, or a failed select. */
     fun forgetCurrentWindow() {
         currentWindow = null
         unanswered = null
+        assumed.forEach { it.focusHeard = null }
+        assumed.clear()
     }
 
-    private fun moveTo(windowId: Int) {
+    /** Makes [windowId] the current window, and returns the tabs whose windows tmux tells about it. */
+    private fun moveTo(windowId: Int): List<TmuxWindowBinding> {
         val previous = currentWindow
         currentWindow = windowId
-        if (!fromTmux || previous == null || previous == windowId) return
-        bindings.forEach { binding ->
-            when (binding.windowId) {
-                previous -> binding.focusHeard = false
-                windowId -> binding.focusHeard = true
-            }
-        }
+        if (!fromTmux || previous == null || previous == windowId) return emptyList()
+        val told = bindings.filter { it.windowId == previous || it.windowId == windowId }
+        told.forEach { it.focusHeard = it.windowId == windowId }
+        return told
     }
 }

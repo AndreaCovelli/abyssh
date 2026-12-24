@@ -119,6 +119,68 @@ class TmuxFocusReportsTest {
         assertEquals(listOf("sendFocus true"), first.calls)
     }
 
+    @Test
+    fun aFailedSelectSendsTheReportThatTmuxDidNot() {
+        reports.fromTmux = true
+        reports.windowChanged(1)
+        reports.report(first, focused = true)
+        first.calls.clear()
+
+        val answer = reports.selecting(2)
+        reports.report(first, focused = false)
+        assertTrue(first.calls.isEmpty())
+        answer(reply(failed = true))
+
+        assertEquals(listOf("sendFocus false"), first.calls)
+    }
+
+    @Test
+    fun aFailedSelectAfterAnotherUnansweredOneSendsTheReportToo() {
+        reports.fromTmux = true
+        reports.windowChanged(1)
+        reports.report(first, focused = true)
+        first.calls.clear()
+
+        val toSecond = reports.selecting(2)
+        reports.report(first, focused = false)
+        val toThird = reports.selecting(3)
+        toSecond(reply(failed = true))
+        toThird(reply(failed = true))
+
+        assertEquals(listOf("sendFocus false"), first.calls)
+    }
+
+    @Test
+    fun aSelectLostWithTheConnectionLeavesTheReportWaiting() {
+        reports.fromTmux = true
+        reports.windowChanged(1)
+        reports.report(first, focused = true)
+        first.calls.clear()
+
+        reports.selecting(2)
+        reports.report(first, focused = false)
+        reports.forgetCurrentWindow()
+        reports.settle(bindings[0])
+
+        assertEquals(listOf("sendFocus false"), first.calls)
+    }
+
+    @Test
+    fun anAnsweredSelectLeavesNoReportWaiting() {
+        reports.fromTmux = true
+        reports.windowChanged(1)
+        reports.report(first, focused = true)
+        first.calls.clear()
+
+        val answer = reports.selecting(2)
+        reports.report(first, focused = false)
+        answer(reply())
+        reports.windowChanged(1)
+        reports.settle(bindings[0])
+
+        assertTrue(first.calls.isEmpty())
+    }
+
     private fun select(windowId: Int) = reports.selecting(windowId)(reply())
 
     private fun reply(failed: Boolean = false) = TmuxControlEvent.Reply(emptyList(), failed)
