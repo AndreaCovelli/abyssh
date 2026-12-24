@@ -1,8 +1,6 @@
 package io.github.andreacovelli.abyssh.data.db
 
 import android.database.sqlite.SQLiteConstraintException
-import androidx.room.Room
-import androidx.test.core.app.ApplicationProvider
 import io.github.andreacovelli.abyssh.data.backup.AbysshBackupRepository
 import io.github.andreacovelli.abyssh.data.backup.BackupHostProfile
 import io.github.andreacovelli.abyssh.data.backup.BackupPayload
@@ -33,10 +31,7 @@ class SealedDaoTest {
 
     @Before
     fun setUp() {
-        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
-        db.secretBox = SecretBox(SecretKeySpec(ByteArray(32) { 7 }, "AES"))
+        db = inMemoryDatabase()
     }
 
     @After
@@ -209,7 +204,7 @@ class SealedDaoTest {
         // Saving replaces the row, which must not clear the reference to it.
         dao.insert(dao.getById(jumpId)!!.copy(name = "gateway"))
         assertEquals(jumpId, dao.getById(id)!!.jumpHostId)
-        assertEquals(listOf("inner"), HostRepository(dao).namesConnectingThrough(jumpId))
+        assertEquals(listOf("inner"), HostRepository(db).namesConnectingThrough(jumpId))
 
         val refused = runCatching { dao.delete(dao.getById(jumpId)!!) }.exceptionOrNull()
         assertTrue(refused is SQLiteConstraintException)
@@ -222,7 +217,7 @@ class SealedDaoTest {
     fun `an ssh_config import saves the links between its hosts`() = runTest {
         val dao = db.hostProfileDao()
         val savedId = dao.insert(HostProfile(name = "saved", host = "s", username = "me"))
-        HostRepository(dao).insertForImport(
+        HostRepository(db).insertForImport(
             SshConfigImportPlan(
                 hosts = listOf(
                     HostProfile(name = "bastion", host = "b", username = "me"),

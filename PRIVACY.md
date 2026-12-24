@@ -20,7 +20,9 @@ Everything Abyssh stores stays on your device:
 - Passwords, key passphrases, and private keys, which are encrypted with a key that the
   Android Keystore protects.
 - The host keys you've trusted, and your settings.
-- Files you open from a server, which are cached until Android clears the app's cache.
+- Files you open from a server, which are cached until the next time Abyssh starts, or
+  until Android clears the app's cache.
+- The local shell's home directory, with anything you or its programs save there.
 - Static terminal images from verified tmux sessions, encrypted with a key protected
   by Android Keystore so images can reappear after an app restart. Closing a tab
   keeps its images. Abyssh removes inactive images after seven days, or sooner
@@ -30,8 +32,8 @@ Everything Abyssh stores stays on your device:
 
 Android's own backup and device transfer leave all of this out. Your hosts and keys leave
 the device only when you export an encrypted backup yourself, and that file goes wherever
-you save it. The backup leaves out terminal images, the host keys you've trusted,
-and when you last connected.
+you save it. The backup leaves out your settings, the local shell's files,
+terminal images, the host keys you've trusted, and when you last connected.
 
 Uninstalling Abyssh or clearing its storage deletes all of this.
 
@@ -42,7 +44,8 @@ Uninstalling Abyssh or clearing its storage deletes all of this.
 | Internet and network state | To connect to your hosts, and to reconnect when the network changes |
 | Local network | To reach hosts on your local network |
 | Foreground service | To keep sessions connected while the app is in the background |
-| Notifications | To show that sessions are running, and to show notifications a program in the terminal asks for (OSC 9/777) as soon as they arrive |
+| Notifications | To show that sessions are running, and to show notifications a program in the terminal asks for (OSC 9/777/99) as soon as they arrive |
+| Biometrics and fingerprint | To verify it's you for the app lock, before connecting, and for backups |
 
 Abyssh reads files only through the system file picker, which gives it the files you
 choose and nothing else.

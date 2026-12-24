@@ -1,7 +1,7 @@
 package io.github.andreacovelli.abyssh.ui.screens.terminal
 
 import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
@@ -31,13 +31,12 @@ import kotlinx.coroutines.launch
  * The terminal screen's tabs. Search, the file browser, multiplexer sessions, and input
  * live in the collaborators [search], [files], [multiplexer], and [input].
  */
-class TerminalViewModel(application: Application) : AndroidViewModel(application) {
-    private val sessionRepository = TerminalSessionRepository.getInstance(application)
-    private val database = AppDatabase.getInstance(application)
-    private val hostRepository = HostRepository(database.hostProfileDao())
-    private val sshKeyRepository = SshKeyRepository(database.sshKeyDao())
-    private val settingsRepository = SettingsRepository.getInstance(application)
-
+class TerminalViewModel(
+    private val sessionRepository: TerminalSessionRepository,
+    private val hostRepository: HostRepository,
+    private val sshKeyRepository: SshKeyRepository,
+    private val settingsRepository: SettingsRepository,
+) : ViewModel() {
     val search = TerminalSearchController(sessionRepository, viewModelScope)
     val files = TerminalFileBrowser(sessionRepository, viewModelScope)
     val multiplexer = TerminalMultiplexer(sessionRepository, viewModelScope)
@@ -151,7 +150,15 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     companion object {
         fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
-            initializer { TerminalViewModel(application) }
+            initializer {
+                val db = AppDatabase.getInstance(application)
+                TerminalViewModel(
+                    sessionRepository = TerminalSessionRepository.getInstance(application),
+                    hostRepository = HostRepository(db),
+                    sshKeyRepository = SshKeyRepository(db),
+                    settingsRepository = SettingsRepository.getInstance(application),
+                )
+            }
         }
     }
 }

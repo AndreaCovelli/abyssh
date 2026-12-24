@@ -1,7 +1,6 @@
 package io.github.andreacovelli.abyssh.service.multiplexer
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -88,12 +87,6 @@ class TmuxMultiplexerTest {
                 "rc=\$?; if [ \"\$rc\" -eq 1 ]; then true; else [ \"\$rc\" -eq 0 ]; fi; fi",
             command,
         )
-    }
-
-    @Test
-    fun listSessionsCommandDoesNotAssignZshReadOnlyStatus() {
-        // zsh rejects `status=` as a read-only variable and stops before the exit marker.
-        assertFalse(Regex("\\bstatus=").containsMatchIn(TmuxMultiplexer.listSessionsCommand()))
     }
 
     @Test

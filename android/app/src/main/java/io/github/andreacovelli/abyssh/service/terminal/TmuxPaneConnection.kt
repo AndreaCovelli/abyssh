@@ -172,6 +172,14 @@ internal class TmuxPaneConnection(
         onSessionThread { panes.paneOutput(paneId, data) }.invokeOnCompletion { backlog.remove(data.size) }
     }
 
+    override fun sendFocus(focused: Boolean) {
+        onSessionThread {
+            val target = panes.focused() ?: return@onSessionThread
+            val encoded = target.emulator.bridge.nativeEncodeFocus(target.emulator.handle, focused)
+            encoded?.takeIf { it.isNotEmpty() }?.let(target.send)
+        }
+    }
+
     // A pane's terminal crosses JNI, which throws many exception types; the failure
     // becomes the tab's error instead of ending the app.
     @Suppress("TooGenericExceptionCaught")

@@ -1,12 +1,11 @@
 package io.github.andreacovelli.abyssh.ui.screens.keys
 
 import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.room.withTransaction
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.data.repository.HostRepository
@@ -24,16 +23,15 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-class KeysViewModel(application: Application) : AndroidViewModel(application) {
+class KeysViewModel(private val sshKeyRepository: SshKeyRepository, hostRepository: HostRepository) : ViewModel() {
     companion object {
         fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
-            initializer { KeysViewModel(application) }
+            initializer {
+                val db = AppDatabase.getInstance(application)
+                KeysViewModel(SshKeyRepository(db), HostRepository(db))
+            }
         }
     }
-
-    private val db = AppDatabase.getInstance(application)
-    private val sshKeyRepository = SshKeyRepository(db.sshKeyDao())
-    private val hostRepository = HostRepository(db.hostProfileDao())
 
     val state: StateFlow<KeysUiState> =
         combine(sshKeyRepository.observeAll(), hostRepository.observeKeyUsageCounts()) { keys, usage ->
@@ -109,10 +107,7 @@ class KeysViewModel(application: Application) : AndroidViewModel(application) {
 
     fun delete(id: Long) {
         viewModelScope.launch {
-            db.withTransaction {
-                hostRepository.clearKeyReference(id)
-                sshKeyRepository.deleteById(id)
-            }
+            sshKeyRepository.delete(id)
             _events.emit(KeysEvent.Deleted)
         }
     }

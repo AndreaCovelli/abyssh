@@ -7,6 +7,8 @@ on:
   workflow_dispatch:
 
 permissions:
+  # On main, check and decide look up earlier runs and the passes they recorded.
+  actions: read
   contents: read
 
 concurrency:
@@ -17,83 +19,64 @@ concurrency:
 env:
   MISE_TASK_RUN_AUTO_INSTALL: "false"
 
+# A job checks its own paths and skips its work when none changed since the last
+# commit that passed, or when the merged pull request already passed on the same
+# files. A path in no list runs nothing.
 jobs:
-  changes:
-    name: Select checks
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-    outputs:
-      validated: ${{ steps.earlier.outputs.validated }}
-      docs: ${{ steps.select.outputs.docs }}
-      actions: ${{ steps.select.outputs.actions }}
-      android: ${{ steps.select.outputs.android }}
-      native: ${{ steps.select.outputs.native }}
-      devices: ${{ steps.select.outputs.devices }}
-      zig_tree: ${{ steps.select.outputs.zig_tree }}
-      native_mise: ${{ steps.select.outputs.native_mise }}
-    steps:
-      # Compare the actual checkout with its base. This avoids API file limits.
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Select suites
-        id: select
-        env:
-          # Manual runs and force pushes have no base and run every suite.
-          BASE: ${{ github.event.pull_request.base.sha || (!github.event.forced && github.event.before) || '' }}
-        run: python3 .github/ci/suites.py
-
-      - name: Look for an earlier validation
-        id: earlier
-        uses: AndreaCovelli/repo-baseline/.github/actions/tree-validated@2ee0066260661abdbe4f361fc384bc57be3c1337 # v2.0.0
-
   docs:
     name: Docs
-    needs: changes
-    if: needs.changes.outputs.docs == 'true' && needs.changes.outputs.validated != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Check Markdown
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@2ee0066260661abdbe4f361fc384bc57be3c1337 # v2.0.0
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@9e0b411baa11ff7100d9443ff421fbb3648606b1 # v3.0.0
         with:
           task: check:docs
           install-args: github:rvben/rumdl
+          paths: |
+            **/*.md
+            .rumdl.toml
+            .gitignore
+            .gitattributes
+            .github/workflows/ci.yml
+            mise.toml
+            mise.lock
+            mise-tasks/check/_default
 
   actions:
     name: Actions
-    needs: changes
-    if: needs.changes.outputs.actions == 'true' && needs.changes.outputs.validated != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Check workflows
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@2ee0066260661abdbe4f361fc384bc57be3c1337 # v2.0.0
+        id: check
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@9e0b411baa11ff7100d9443ff421fbb3648606b1 # v3.0.0
         with:
           task: check:actions
           install-args: github:kjanat/actionlint
+          # test_ci.py covers the scripts.
+          paths: |
+            .github/workflows/**
+            .github/actionlint.*
+            .github/ci/**
+            .gitattributes
+            mise.toml
+            mise.lock
+            mise-tasks/check/**
+            mise-tasks/release
 
-      - name: Test CI decisions
+      - name: Test the CI and release scripts
+        if: steps.check.outputs.relevant == 'true'
         run: python3 -B .github/ci/test_ci.py
 
   check:
     name: Check
-    needs: changes
-    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - name: Check Android
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@2ee0066260661abdbe4f361fc384bc57be3c1337 # v2.0.0
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@9e0b411baa11ff7100d9443ff421fbb3648606b1 # v3.0.0
         with:
-          validated: ${{ needs.changes.outputs.validated }}
           install-args: java
           task: check:android
           # A merged PR cannot seed main's cache. On a reused push only a
@@ -105,18 +88,25 @@ jobs:
           cache-key-files: |
             android/gradle/libs.versions.toml
             android/gradle/wrapper/gradle-wrapper.properties
+          paths: |
+            android/**
+            !android/app/proguard-*
+            !android/app/src/minified/**
+            .editorconfig
+            .gitattributes
+            .github/workflows/ci.yml
+            mise.toml
+            mise.lock
+            mise-tasks/check/_default
 
   native:
     name: Native
-    needs: changes
-    if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - name: Test Zig and check arm64 JNI exports
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@2ee0066260661abdbe4f361fc384bc57be3c1337 # v2.0.0
+        uses: AndreaCovelli/repo-baseline/.github/actions/check@9e0b411baa11ff7100d9443ff421fbb3648606b1 # v3.0.0
         with:
-          validated: ${{ needs.changes.outputs.validated }}
           task: check:native
           seed-task: deps:zig
           install-args: java zig
@@ -130,13 +120,24 @@ jobs:
           cache-key-files: |
             mise.toml
             zig-src/**/build.zig.zon
+          # Every external fun is in a *Bridge.kt file.
+          paths: |
+            zig-src/**
+            android/app/src/main/java/**/*Bridge.kt
+            .gitattributes
+            .github/workflows/ci.yml
+            mise.toml
+            mise.lock
+            mise-tasks/check/native
 
+  # Decide here which device builds to test, so that no emulator job starts for
+  # nothing, and build the library they share.
   native-x86_64:
     name: Native x86_64
-    needs: changes
-    if: needs.changes.outputs.devices != '[]'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    outputs:
+      builds: ${{ steps.builds.outputs.builds }}
     env:
       NDK_VERSION: 28.2.13676358
       JNI_TARGET: x86_64-linux-android
@@ -145,25 +146,85 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
-      # Keep build flags in mise's native task so they invalidate this exact
-      # key. The Zig tree covers file names and nested manifests.
+      - name: Decide whether to test the debug build
+        id: debug
+        uses: AndreaCovelli/repo-baseline/.github/actions/decide@9e0b411baa11ff7100d9443ff421fbb3648606b1 # v3.0.0
+        with:
+          evidence-key: device-debug
+          task: dev34DebugAndroidTest
+          paths: |
+            zig-src/**
+            android/**
+            !android/config/detekt/**
+            !android/app/proguard-*
+            !android/app/src/minified/**
+            !android/app/src/test/**
+            .gitattributes
+            .github/ci/device-results.py
+            .github/workflows/ci.yml
+            mise.toml
+            mise.lock
+
+      - name: Decide whether to test the minified build
+        id: minified
+        uses: AndreaCovelli/repo-baseline/.github/actions/decide@9e0b411baa11ff7100d9443ff421fbb3648606b1 # v3.0.0
+        with:
+          evidence-key: device-minified
+          task: dev34MinifiedAndroidTest
+          paths: |
+            zig-src/**
+            android/**
+            !android/config/detekt/**
+            !android/app/schemas/**
+            !android/app/src/androidTest/java/**
+            !android/app/src/debug/**
+            !android/app/src/sharedTest/**
+            !android/app/src/test/**
+            .gitattributes
+            .github/ci/device-results.py
+            .github/workflows/ci.yml
+            mise.toml
+            mise.lock
+
+      - name: List the builds to test
+        id: builds
+        env:
+          DEBUG: ${{ toJSON(steps.debug.outputs) }}
+          MINIFIED: ${{ toJSON(steps.minified.outputs) }}
+        run: |
+          jq -nr '
+            [{build: "debug"} + (env.DEBUG | fromjson),
+             {build: "minified"} + (env.MINIFIED | fromjson)]
+            | "builds=\(map(select(.relevant == "true") | {build, evidence}))",
+              "library=\(any(.relevant == "true" or .reused == "true"))"
+          ' >> "$GITHUB_OUTPUT"
+
+      # Git's object names cover the contents and names of all files. Manual runs
+      # and force pushes build the library again.
+      - name: Key the emulator library
+        id: key
+        if: >-
+          steps.builds.outputs.library == 'true' &&
+          github.event_name != 'workflow_dispatch' && !github.event.forced
+        run: |
+          inputs=$(git ls-tree HEAD zig-src mise.toml mise.lock .gitattributes | git hash-object --stdin)
+          echo "key=jni-$JNI_TARGET-$RUNNER_OS-$RUNNER_ARCH-$NDK_VERSION-$inputs" >> "$GITHUB_OUTPUT"
+
+      # A merged pull request cannot save main's cache, so a reused push does.
       - name: Restore emulator library
         id: library
-        if: >-
-          github.event_name != 'workflow_dispatch' && !github.event.forced &&
-          needs.changes.outputs.zig_tree != '' && needs.changes.outputs.native_mise != ''
+        if: steps.key.outcome == 'success'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.LIBRARY }}
-          key: >-
-            jni-${{ env.JNI_TARGET }}-${{ runner.os }}-${{ runner.arch }}-${{ env.NDK_VERSION }}-${{
-            needs.changes.outputs.zig_tree }}-${{ needs.changes.outputs.native_mise }}-${{ hashFiles('.gitattributes') }}
-          lookup-only: ${{ needs.changes.outputs.validated == 'true' }}
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: ${{ steps.builds.outputs.builds == '[]' }}
 
       - name: Set up locked tools
-        if: steps.library.outputs.cache-hit != 'true'
+        if: steps.builds.outputs.library == 'true' && steps.library.outputs.cache-hit != 'true'
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.14
@@ -171,7 +232,7 @@ jobs:
           cache_save: ${{ github.event_name == 'push' }}
 
       - name: Restore Zig packages and build runner
-        if: steps.library.outputs.cache-hit != 'true'
+        if: steps.builds.outputs.library == 'true' && steps.library.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *zig-cache
@@ -179,7 +240,7 @@ jobs:
           restore-keys: deps-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build the x86_64 native library
-        if: steps.library.outputs.cache-hit != 'true'
+        if: steps.builds.outputs.library == 'true' && steps.library.outputs.cache-hit != 'true'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" mise run native "-Dtarget=$JNI_TARGET"
@@ -192,7 +253,7 @@ jobs:
           key: ${{ steps.library.outputs.cache-primary-key }}
 
       - name: Upload the native library
-        if: needs.changes.outputs.validated != 'true'
+        if: steps.builds.outputs.builds != '[]'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-x86_64
@@ -205,8 +266,8 @@ jobs:
   # renaming what the native code looks up over JNI.
   device:
     name: Device (${{ matrix.build }})
-    needs: [changes, native-x86_64]
-    if: needs.changes.outputs.devices != '[]' && needs.changes.outputs.validated != 'true'
+    needs: native-x86_64
+    if: needs.native-x86_64.outputs.builds != '[]'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
@@ -214,7 +275,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: ${{ fromJSON(needs.changes.outputs.devices) }}
+        include: ${{ fromJSON(needs.native-x86_64.outputs.builds) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -266,7 +327,7 @@ jobs:
 
       # SshConnectionTest logs in to this server and adds a key it makes to authorized_keys.
       # The server runs as the runner user with keys made for this job, and listens on
-      # loopback only, which the emulator reaches as 10.0.2.2.
+      # loopback only.
       - name: Start an SSH server
         run: |
           dir="$RUNNER_TEMP/sshd"
@@ -300,10 +361,21 @@ jobs:
           else
             args=(dev34DebugAndroidTest)
           fi
+          # The emulator reaches the server over adb, because its Wi-Fi can drop. Gradle
+          # boots it during the build, on a port that varies, so keep forwarding on every
+          # emulator until the tests end. A failed adb call must not end the loop.
+          adb="$ANDROID_HOME/platform-tools/adb"
+          while sleep 1; do
+            for serial in $("$adb" devices | grep -o '^emulator-[0-9]*'); do
+              "$adb" -s "$serial" reverse tcp:2222 tcp:2222 || true
+            done
+          done >/dev/null 2>&1 &
+          forward=$!
+          trap 'kill "$forward"' EXIT
           ssh="$RUNNER_TEMP/sshd"
           arg=-Pandroid.testInstrumentationRunnerArguments
           args+=(
-            "$arg.sshHost=10.0.2.2"
+            "$arg.sshHost=127.0.0.1"
             "$arg.sshPort=2222"
             "$arg.sshUser=$(id -un)"
             "$arg.sshKey=$(base64 -w0 "$ssh/client_key")"
@@ -318,6 +390,23 @@ jobs:
         env:
           BUILD: ${{ matrix.build }}
         run: python3 .github/ci/device-results.py "$BUILD"
+
+      # decide looks this artifact up on the push that merges these files. Losing
+      # it only costs a rerun, so a failed upload must not fail the job.
+      - name: Write down the pass
+        if: github.event_name == 'pull_request' && matrix.evidence != ''
+        env:
+          EVIDENCE: ${{ matrix.evidence }}
+        run: echo "$EVIDENCE" > "$RUNNER_TEMP/validated"
+
+      - name: Record the pass
+        if: github.event_name == 'pull_request' && matrix.evidence != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.evidence }}
+          path: ${{ runner.temp }}/validated
+          overwrite: true
 
       - name: Show the SSH server log
         if: failure()
@@ -360,16 +449,12 @@ jobs:
 
   validate:
     name: Validate
-    needs: [changes, docs, actions, check, native, native-x86_64, device, secrets]
+    needs: [docs, actions, check, native, native-x86_64, device, secrets]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 3
     steps:
-      # tree-validated reads this successful step from the PR attempt's jobs.
-      # github.sha is the synthetic merge SHA used by checkout.
-      - name: >-
-          ${{ github.event_name == 'pull_request' &&
-              format('Validate PR #{0} at {1}', github.event.number, github.sha) || 'Check CI results' }}
+      - name: Check CI results
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$NEEDS"

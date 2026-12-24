@@ -2,6 +2,7 @@ package io.github.andreacovelli.abyssh.service.terminal
 
 import android.app.Application
 import android.content.ClipboardManager
+import android.content.Context
 import android.util.Log
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
@@ -43,21 +44,22 @@ private const val TAG = "TerminalSessions"
 /**
  * The open terminal tabs and which one is active. Each tab owns a
  * [TerminalSessionEngine]; send input and terminal queries to the active tab's engine.
+ * The app shares the one from [getInstance]. [scope] must run on the main thread.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class TerminalSessionRepository private constructor(application: Application) {
-    private val appContext = application.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-
-    private val hostKeyStore =
-        HostKeyStore(appContext.getSharedPreferences(HostKeyStore.PREFS_NAME, Application.MODE_PRIVATE))
+class TerminalSessionRepository internal constructor(
+    private val appContext: Context,
+    private val settingsRepository: SettingsRepository,
+    private val database: AppDatabase,
+    private val hostKeyStore: HostKeyStore,
+    private val scope: CoroutineScope,
+) {
     private val localNetwork = LocalNetworkAccess(appContext)
     private val network = NetworkAvailability(appContext)
     private val clipboard = appContext.getSystemService(ClipboardManager::class.java)
     private val notifier = TerminalNotifier.getInstance(appContext)
-    private val settingsRepository = SettingsRepository.getInstance(appContext)
     internal val kittyImages = KittyImageStore(java.io.File(appContext.noBackupFilesDir, "kitty")) {
-        AppDatabase.getInstance(appContext).secretBox
+        database.secretBox
     }
     private val preflight = MultiplexerPreflight(hostKeyStore)
     val multiplexerSessions = RemoteMultiplexerSessions(
@@ -87,7 +89,7 @@ class TerminalSessionRepository private constructor(application: Application) {
             kittyImages.trim()
             val cached = kittyImages.cachedHosts()
             if (cached.isNotEmpty()) {
-                val hosts = runCatching { AppDatabase.getInstance(appContext).hostOrganizationDao().ids() }
+                val hosts = runCatching { database.hostOrganizationDao().ids() }
                     .getOrNull() ?: return@launch
                 (cached - hosts.toSet()).forEach { kittyImages.forget("$it-") }
             }
@@ -174,9 +176,7 @@ class TerminalSessionRepository private constructor(application: Application) {
             recordNewConnections(connectedHosts) { id ->
                 // Only the sort order depends on this, so a failed write isn't worth a crash.
                 suspendRunCatching {
-                    AppDatabase.getInstance(
-                        appContext,
-                    ).hostOrganizationDao().setLastConnected(id, System.currentTimeMillis())
+                    database.hostOrganizationDao().setLastConnected(id, System.currentTimeMillis())
                 }.onFailure { Log.w(TAG, "Couldn't record the connection time", it) }
             }
         }
@@ -504,7 +504,15 @@ class TerminalSessionRepository private constructor(application: Application) {
 
         fun getInstance(application: Application): TerminalSessionRepository = instance
             ?: synchronized(this) {
-                instance ?: TerminalSessionRepository(application).also { instance = it }
+                instance ?: TerminalSessionRepository(
+                    appContext = application,
+                    settingsRepository = SettingsRepository.getInstance(application),
+                    database = AppDatabase.getInstance(application),
+                    hostKeyStore = HostKeyStore(
+                        application.getSharedPreferences(HostKeyStore.PREFS_NAME, Application.MODE_PRIVATE),
+                    ),
+                    scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+                ).also { instance = it }
             }
     }
 }

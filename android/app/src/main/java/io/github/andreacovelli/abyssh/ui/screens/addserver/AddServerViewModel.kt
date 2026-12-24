@@ -1,12 +1,11 @@
 package io.github.andreacovelli.abyssh.ui.screens.addserver
 
 import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.room.withTransaction
 import io.github.andreacovelli.abyssh.R
 import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.data.db.SavedSecrets
@@ -41,14 +40,19 @@ import kotlinx.coroutines.launch
 /**
  * Form for adding or editing a server. With [copy], [hostId] is only the starting
  * point: the form is prefilled from it and saving creates a new server. [prefill] starts
- * a new server from a quick connect address.
+ * a new server from a quick connect address. [copyName] names the copy of a server.
  */
 class AddServerViewModel(
-    application: Application,
+    private val hostRepository: HostRepository,
+    private val sshKeyRepository: SshKeyRepository,
+    private val sessionRepository: TerminalSessionRepository,
+    localNetwork: LocalNetworkAccess,
+    hostKeyStore: HostKeyStore,
+    private val copyName: (String) -> String,
     private val hostId: Long?,
     private val copy: Boolean = false,
     private val prefill: QuickConnectTarget? = null,
-) : AndroidViewModel(application) {
+) : ViewModel() {
     companion object {
         fun factory(
             application: Application,
@@ -56,24 +60,26 @@ class AddServerViewModel(
             copy: Boolean = false,
             prefill: QuickConnectTarget? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { AddServerViewModel(application, hostId, copy, prefill) }
+            initializer {
+                val db = AppDatabase.getInstance(application)
+                AddServerViewModel(
+                    hostRepository = HostRepository(db),
+                    sshKeyRepository = SshKeyRepository(db),
+                    sessionRepository = TerminalSessionRepository.getInstance(application),
+                    localNetwork = LocalNetworkAccess(application),
+                    hostKeyStore = HostKeyStore(
+                        application.getSharedPreferences(HostKeyStore.PREFS_NAME, Application.MODE_PRIVATE),
+                    ),
+                    copyName = { name -> application.getString(R.string.add_server_copy_name, name) },
+                    hostId = hostId,
+                    copy = copy,
+                    prefill = prefill,
+                )
+            }
         }
     }
 
     val isCopy: Boolean get() = copy
-
-    private val db = AppDatabase.getInstance(application)
-    private val hostRepository = HostRepository(db.hostProfileDao())
-    private val sshKeyRepository = SshKeyRepository(db.sshKeyDao())
-    private val sessionRepository = TerminalSessionRepository.getInstance(application)
-    private val localNetwork = LocalNetworkAccess(application)
-    private val hostKeyStore =
-        HostKeyStore(
-            application.applicationContext.getSharedPreferences(
-                HostKeyStore.PREFS_NAME,
-                Application.MODE_PRIVATE,
-            ),
-        )
 
     private val _form = MutableStateFlow(prefill?.let(AddServerForm::from) ?: AddServerForm())
     val form: StateFlow<AddServerForm> = _form.asStateFlow()
@@ -119,14 +125,7 @@ class AddServerViewModel(
                 _form.value =
                     AddServerForm(
                         id = if (copy) null else profile.id,
-                        name = if (copy) {
-                            application.getString(
-                                R.string.add_server_copy_name,
-                                profile.name,
-                            )
-                        } else {
-                            profile.name
-                        },
+                        name = if (copy) copyName(profile.name) else profile.name,
                         host = profile.host,
                         port = profile.port.toString(),
                         username = profile.username,
@@ -318,13 +317,11 @@ class AddServerViewModel(
             var completed = false
             val savedProfile =
                 try {
-                    db.withTransaction {
-                        val pending = current.pendingKey?.takeIf { current.usesKey }
-                        val resolvedKeyId = pending?.let { sshKeyRepository.save(it).id } ?: current.keyId
-                        val toSave = profile.copy(keyId = resolvedKeyId)
-                        val savedId = hostRepository.upsert(toSave, discard = current.clearedSecrets)
-                        toSave.copy(id = savedId)
-                    }.also { completed = true }
+                    hostRepository.save(
+                        profile,
+                        newKey = current.pendingKey?.takeIf { current.usesKey },
+                        discard = current.clearedSecrets,
+                    ).also { completed = true }
                 } finally {
                     if (!completed) _saving.value = false
                 }

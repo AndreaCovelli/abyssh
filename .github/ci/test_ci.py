@@ -1,4 +1,4 @@
-"""Offline regression tests for CI selection, required device results, and repository scripts."""
+"""Offline regression tests for required device results and repository scripts."""
 
 import os
 import subprocess
@@ -6,69 +6,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-import suites
-
-
-class SelectionTest(unittest.TestCase):
-    def test_paths(self):
-        for path, expected in {
-            "README.md": {"docs"},
-            ".rumdl.toml": {"docs"},
-            ".github/workflows/release.yml": {"actions"},
-            ".github/workflows/dependency-submission.yml": {"actions"},
-            ".github/workflows/ci.yml": suites.ALL,
-            ".github/ci/device-results.py": suites.DEVICES | {"actions"},
-            ".editorconfig": {"android"},
-            "android/app/src/test/java/UnitTest.kt": {"android"},
-            "android/app/src/sharedTest/java/Fixtures.kt": {"android", "debug"},
-            "android/app/src/androidTest/java/UiTest.kt": {"android", "debug"},
-            "android/app/src/androidTest/minified/java/Smoke.kt": suites.ANDROID,
-            "android/app/src/main/assets/README.md": suites.ANDROID,
-            "android/app/src/main/java/FooBridge.kt": suites.ANDROID | {"native"},
-            "android/app/proguard-rules.pro": {"minified"},
-            "android/app/build.gradle.kts": suites.ANDROID,
-            "zig-src/src/vendor/libssh2/build.zig.zon": suites.NATIVE,
-            "mise-tasks/check/native": {"native", "actions"},
-            "mise-tasks/release": {"actions"},
-        }.items():
-            with self.subTest(path=path):
-                self.assertEqual(suites.affected(path, "HEAD"), expected)
-
-    def test_tools_and_tasks(self):
-        self.assertEqual(suites.select(""), suites.ALL)
-        self.assertEqual(suites.select("0" * 40), suites.ALL)
-        for key, expected in {
-            "github:rvben/rumdl": {"docs"},
-            "github:kjanat/actionlint": {"actions"},
-            "zig": suites.NATIVE,
-            "java": suites.ANDROID | suites.NATIVE,
-        }.items():
-            with self.subTest(tool=key):
-                before = {"tools": {key: [{"version": "1"}]}}
-                after = {"tools": {key: [{"version": "2"}]}}
-                self.assertEqual(suites.mise_changes(before, after), expected)
-        self.assertEqual(suites.mise_changes({}, {"tasks": {"native": {}}}), suites.NATIVE)
-
-    def test_emulator_library_inputs(self):
-        config = {"tools": {"zig": "1"}, "tasks": {"native": {"run": "zig build jni"}}}
-        lock = {"tools": {"zig": [{"checksum": "abc"}]}}
-        key = suites.native_mise_hash(config, lock)
-        config["tools"]["github:rvben/rumdl"] = "2"
-        lock["tools"]["github:rvben/rumdl"] = [{"checksum": "def"}]
-        config["tasks"]["check:android"] = {"run": "./gradlew check"}
-        self.assertEqual(suites.native_mise_hash(config, lock), key)
-
-        for change in (
-            {"tools": {"zig": "2"}},
-            {"tools": {"zig": "1", "unknown": "1"}},
-            {"tasks": {"native": {"run": "zig build -Doptimize=ReleaseFast jni"}}},
-            {"settings": {"lockfile": True}},
-        ):
-            with self.subTest(change=change):
-                self.assertNotEqual(suites.native_mise_hash(config | change, lock), key)
-        lock["tools"]["zig"][0]["checksum"] = "updated"
-        self.assertNotEqual(suites.native_mise_hash(config, lock), key)
 
 
 class DeviceTest(unittest.TestCase):

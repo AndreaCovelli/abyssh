@@ -15,6 +15,7 @@ import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerRegistry
 import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerSessionAllocator
 import io.github.andreacovelli.abyssh.service.multiplexer.RemoteMultiplexerSession
 import io.github.andreacovelli.abyssh.service.multiplexer.TmuxMultiplexer
+import io.github.andreacovelli.abyssh.service.multiplexer.posixShell
 import io.github.andreacovelli.abyssh.service.multiplexer.shellQuote
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxControlCommands
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyPolicy
@@ -315,17 +316,21 @@ internal fun TabSpec.multiplexerStartupCommand(): String? {
     val type = multiplexer ?: return null
     if (!type.runtimeSupported || !transport.runsRemoteCommands) return null
     val sessionName = multiplexerSessionName?.takeIf { it.isNotBlank() } ?: return null
-    if (plainTmuxSessionName != null) return TmuxMultiplexer.launchPlain(sessionName, multiplexerCreateIfMissing)
+    if (plainTmuxSessionName != null) {
+        return posixShell(TmuxMultiplexer.launchPlain(sessionName, multiplexerCreateIfMissing))
+    }
     val runtime = MultiplexerRegistry.forType(type) ?: return null
-    return runtime.launchCommand(
-        sessionName = sessionName,
-        createIfMissing = multiplexerCreateIfMissing,
-        trustedRemoteName = true,
+    return posixShell(
+        runtime.launchCommand(
+            sessionName = sessionName,
+            createIfMissing = multiplexerCreateIfMissing,
+            trustedRemoteName = true,
+        ),
     )
 }
 
-/** Appends a marker with the exit code, since an exec channel doesn't report it. */
-internal fun withExitEnvelope(command: String): String = "$command; printf '\nABYSSH_EXIT:%s\n' \"\$?\""
+/** Runs [command] in `sh` and appends a marker with its exit code, since an exec channel doesn't report it. */
+internal fun withExitEnvelope(command: String): String = posixShell("$command; printf '\nABYSSH_EXIT:%s\n' \"\$?\"")
 
 internal fun parseCommandEnvelope(output: String): MultiplexerCommandResult {
     val marker =

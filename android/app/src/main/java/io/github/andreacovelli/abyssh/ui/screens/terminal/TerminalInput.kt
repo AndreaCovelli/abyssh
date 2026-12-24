@@ -195,8 +195,32 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
         activeEngine?.writePaste(text)
     }
 
+    /** The active tab's terminal gained or lost the focus. */
     fun onFocusChanged(focused: Boolean) {
-        activeEngine?.sendFocusEvent(focused)
+        lastFocused = focused
+        reportFocus(focused)
+    }
+
+    /**
+     * The active tab changed: the tab that had the focus loses it, and the new one takes
+     * it over. While the new tab isn't [live], [onFocusChanged] gives it the focus once
+     * it has a terminal.
+     */
+    fun onActiveTabChanged(live: Boolean) {
+        if (live) lastFocused?.let(::reportFocus) else blurPreviousTab()
+    }
+
+    private fun reportFocus(focused: Boolean) {
+        blurPreviousTab()
+        reportedEngine = activeEngine ?: return
+        reportedEngine?.reportFocus(focused)
+    }
+
+    private fun blurPreviousTab() {
+        val previous = reportedEngine ?: return
+        if (previous === activeEngine) return
+        previous.reportFocus(false)
+        reportedEngine = null
     }
 
     fun onColorSchemeChanged(isDark: Boolean) {
@@ -206,6 +230,10 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
     fun onDefaultColorsChanged(fg: IntArray?, bg: IntArray?, cursor: IntArray?, palette: ByteArray?) {
         sessionRepository.tabs.value.forEach { it.engine.setDefaultColors(fg, bg, cursor, palette) }
     }
+
+    // The last reported focus, and the tab that heard it, until another tab takes over.
+    private var lastFocused: Boolean? = null
+    private var reportedEngine: TerminalSessionEngine? = null
 
     private val activeEngine: TerminalSessionEngine?
         get() = sessionRepository.activeTab.value?.engine

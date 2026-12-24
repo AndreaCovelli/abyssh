@@ -8,13 +8,15 @@ import org.junit.Test
 
 class TmuxControlCommandsTest {
     @Test
-    fun attachQuotesTheSessionName() {
+    fun attachPicksATermTheServerKnowsAndQuotesTheSessionName() {
+        val pickTerm = "if infocmp xterm-ghostty >/dev/null 2>&1; " +
+            "then term=xterm-ghostty; else term=xterm-256color; fi; "
         assertEquals(
-            "exec env TERM=xterm-ghostty tmux -CC new-session -A -s 'it'\\''s'",
+            "exec sh -c '${pickTerm}exec env TERM=\$term tmux -CC new-session -A -s \"\$1\"' sh 'it'\\''s'",
             TmuxControlCommands.attach("it's", createIfMissing = true),
         )
         assertEquals(
-            "exec env TERM=xterm-ghostty tmux -CC attach-session -t '=work'",
+            "exec sh -c '${pickTerm}exec env TERM=\$term tmux -CC attach-session -t \"\$1\"' sh '=work'",
             TmuxControlCommands.attach("work", createIfMissing = false),
         )
     }
