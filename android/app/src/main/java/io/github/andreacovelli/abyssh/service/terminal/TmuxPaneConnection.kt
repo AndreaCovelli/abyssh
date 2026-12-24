@@ -146,10 +146,10 @@ internal class TmuxPaneConnection(
         onSessionThread { panes.showLayout(layout, activePane) }
     }
 
-    override fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray) {
+    override fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray, carryFocus: Boolean) {
         val prefix = control.imageSession?.pane(paneId)
         val uncertain = if (prefix == null) control.imageAuthority?.let { ImageScope(it, "-pane$paneId-") } else null
-        onSessionThread { panes.showPane(paneId, size, seed, prefix, uncertain) }
+        onSessionThread { panes.showPane(paneId, size, seed, carryFocus, prefix, uncertain) }
     }
 
     override fun resizePane(

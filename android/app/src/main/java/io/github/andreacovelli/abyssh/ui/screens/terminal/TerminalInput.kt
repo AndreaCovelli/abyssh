@@ -197,28 +197,47 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
 
     fun onFocusChanged(focused: Boolean) {
         val engine = activeEngine ?: return
-        lastFocused = focused
-        reportedEngine = engine
-        // One gate per tab: the state a switch left behind belongs to the tab it was
-        // sent to, not to the tab that is active now.
-        if (!focusGates.getOrPut(engine) { FocusGate() }.pass(focused)) return
-        engine.sendFocusEvent(focused)
+        // A report that lands while another tab is still the reported one, as across a
+        // tab switch, blurs that tab first: it holds the state the reports left.
+        val reported = reportedEngine
+        if (reported != null &&
+            reported != engine
+        ) {
+            reportTo(reported, false, send = !tmuxReportsSwitch(reported, engine))
+        }
+        reportTo(engine, focused)
     }
 
     /**
      * The active tab changed: the tab that carried the reports hears a blur, and the
      * tab that becomes active hears the focus it inherits, as if the reports had
-     * crossed the switch themselves.
+     * crossed the switch themselves. A tab that is still waiting hears its focus from
+     * the live report instead, which runs once it has a terminal to receive it.
      */
-    fun onActiveTabChanged() {
+    fun onActiveTabChanged(live: Boolean) {
         val newEngine = activeEngine ?: return
         val old = reportedEngine
-        if (old != null && old != newEngine && focusGates.getOrPut(old) { FocusGate() }.pass(false)) {
-            old.sendFocusEvent(false)
-        }
+        if (old != null && old != newEngine) reportTo(old, false, send = !tmuxReportsSwitch(old, newEngine))
+        if (!live) return
         val focused = lastFocused ?: return
-        if (focusGates.getOrPut(newEngine) { FocusGate() }.pass(focused)) newEngine.sendFocusEvent(focused)
+        // The gate hears the state either way; with tmux's focus-events on,
+        // select-window sends the event itself, and the app's copy would reach the
+        // program a second time.
+        reportTo(newEngine, focused, send = newEngine.tmuxControl?.focusEvents != true)
     }
+
+    /** Reports [focused] to [engine] through its gate, and remembers it as the reported tab. */
+    private fun reportTo(engine: TerminalSessionEngine, focused: Boolean, send: Boolean = true) {
+        reportedEngine = engine
+        // One gate per tab: the state a switch left behind belongs to the tab it was
+        // sent to, not to the tab that is active now.
+        if (!focusGates.getOrPut(engine) { FocusGate() }.pass(focused)) return
+        if (send) engine.sendFocusEvent(focused)
+    }
+
+    /** Whether tmux's select-window reports the switch between two tabs of one control itself. */
+    private fun tmuxReportsSwitch(old: TerminalSessionEngine, new: TerminalSessionEngine): Boolean =
+        old.tmuxControl != null && old.tmuxControl === new.tmuxControl && new.tmuxControl?.focusEvents == true
 
     fun onColorSchemeChanged(isDark: Boolean) {
         sessionRepository.tabs.value.forEach { it.engine.setColorScheme(isDark) }

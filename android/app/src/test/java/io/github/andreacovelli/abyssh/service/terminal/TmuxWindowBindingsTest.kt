@@ -413,7 +413,7 @@ class TmuxWindowBindingsTest {
 
         override fun showLayout(layout: TmuxWindowLayout, activePane: Int) = Unit
 
-        override fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray) {
+        override fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray, carryFocus: Boolean) {
             panes += paneId to size
         }
 

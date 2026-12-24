@@ -42,6 +42,10 @@ internal class TmuxWindowBinding(val view: TmuxPaneView, var shown: Boolean) {
     // Whether the tab's panes stay paused: it is quiet, or nothing has shown it yet.
     val held: Boolean get() = quiet || !shown
 
+    // The panes whose output reached the terminal without a pause or a reconnect since
+    // the capture that filled it, the only modes a fresh capture can trust.
+    val continuous = mutableSetOf<Int>()
+
     fun shows(paneId: Int): Boolean = layout?.pane(paneId) != null
 
     /** Labels the tab with [window]'s number and name, and has [tabs] give it that number, when they changed. */
@@ -229,6 +233,7 @@ internal class TmuxWindowBindings(
             binding.activePane = null
             binding.captured.clear()
             binding.paused.clear()
+            binding.continuous.clear()
         }
         captures.clear()
     }
@@ -248,6 +253,8 @@ internal class TmuxWindowBindings(
             binding.paused += paneId
             return
         }
+        // What tmux dropped in the pause is gone, so the pane's mode is no longer known.
+        if (binding != null) binding.continuous -= paneId
         link.send(TmuxControlCommands.continuePane(paneId))
         if (binding != null) captures.seed(paneId)
     }
@@ -345,6 +352,7 @@ internal class TmuxWindowBindings(
     /** Pauses pane [paneId] of [binding]'s held tab, unless it already is. */
     private fun pause(binding: TmuxWindowBinding, paneId: Int) {
         if (!attached() || !binding.paused.add(paneId)) return
+        binding.continuous -= paneId
         link.send(TmuxControlCommands.pausePane(paneId))
     }
 

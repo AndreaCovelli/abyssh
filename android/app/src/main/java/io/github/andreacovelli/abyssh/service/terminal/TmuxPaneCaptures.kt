@@ -39,10 +39,15 @@ internal class TmuxPaneCaptures(
      */
     fun seed(paneId: Int) {
         capture(paneId, TmuxControlCommands.capturePane(paneId), full = true) { target, state, replies ->
+            // The capture re-anchors the pane: its terminal holds exactly what tmux's
+            // output said, until the next pause.
+            val carryFocus = paneId in target.continuous
+            target.continuous += paneId
             target.view.showPane(
                 paneId,
                 state.size,
                 TmuxPaneSeed.build(state, replies[1].lines, replies[2].lines, replies[3].lines),
+                carryFocus,
             )
         }
     }

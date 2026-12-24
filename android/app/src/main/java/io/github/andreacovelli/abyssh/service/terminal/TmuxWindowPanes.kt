@@ -40,6 +40,11 @@ internal class TmuxWindowPanes(
     }
 
     private val panes = mutableMapOf<Int, Pane>()
+
+    // Focus reporting modes of the panes a zoomed layout dropped, which a pane hears
+    // again when the zoom ends and it is captured again. A program that changes ?1004
+    // while hidden slips past: the dropped pane has no terminal parsing its output.
+    private val rememberedFocus = mutableMapOf<Int, Boolean>()
     private val compositor = TmuxWindowCompositor()
     private var layout: TmuxWindowLayout? = null
     private var activePane: Int? = null
@@ -72,7 +77,11 @@ internal class TmuxWindowPanes(
         this.layout = layout
         this.activePane = activePane
         val paneIds = layout.panes.map { it.paneId }.toSet()
-        panes.keys.filter { it !in paneIds }.forEach { paneId -> panes.remove(paneId)?.emulator?.destroy() }
+        panes.keys.filter { it !in paneIds }.forEach { paneId ->
+            val pane = panes.remove(paneId)
+            if (pane != null) rememberedFocus[paneId] = pane.emulator.isFocusReporting
+            pane?.emulator?.destroy()
+        }
         paneIds.filter { it !in panes }.forEach { paneId -> panes[paneId] = newPane() }
         compose()
     }
@@ -86,6 +95,7 @@ internal class TmuxWindowPanes(
         paneId: Int,
         size: TmuxPaneSize,
         seed: ByteArray,
+        carryFocus: Boolean,
         imagePrefix: String? = null,
         uncertain: ImageScope? = null,
     ) {
@@ -93,9 +103,12 @@ internal class TmuxWindowPanes(
         val emulator = pane.emulator
         val rowsAboveBottom = emulator.rowsAboveBottom()
         // A full capture replaces the terminal, and tmux doesn't report the pane's
-        // focus reporting mode: carry it over, or a program that turned ?1004 on
-        // receives no focus events from here on.
-        val focusReporting = emulator.isFocusReporting
+        // focus reporting mode: carry it over while the pane's output was continuous,
+        // or a program that turned ?1004 on receives no focus events from here on.
+        // A mode remembered from a pane a zoom dropped serves a terminal captured
+        // fresh after the zoom.
+        val remembered = rememberedFocus.remove(paneId)
+        val focusReporting = carryFocus && (remembered ?: emulator.isFocusReporting)
         pane.passthrough.reset()
         emulator.geometry = paneGeometry(size)
         // The pane's programs still count on the images they sent.

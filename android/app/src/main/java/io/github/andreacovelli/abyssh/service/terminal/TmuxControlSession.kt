@@ -58,8 +58,8 @@ internal interface TmuxPaneView {
     /** The window's panes and where they sit, and [activePane], which keys go to. Panes left out are gone. */
     fun showLayout(layout: TmuxWindowLayout, activePane: Int)
 
-    /** Replaces pane [paneId]'s terminal with a blank one of [size] and writes [seed] into it, as when it appears or resizes. */
-    fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray)
+    /** Replaces pane [paneId]'s terminal with a blank one of [size] and writes [seed] into it, as when it appears or resizes. With [carryFocus], a focus reporting mode the replaced terminal had carries over. */
+    fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray, carryFocus: Boolean)
 
     /**
      * Resizes pane [paneId]'s terminal to [state]'s height, keeping its history, and
@@ -157,6 +157,10 @@ internal class TmuxControlSession(
     var imageAuthority: String? = null
         private set
     var imageSession: TmuxImageSession? = null
+        private set
+
+    /** Whether tmux reports window switches to panes that turned ?1004 on itself. */
+    @Volatile internal var focusEvents = false
         private set
     private var readJob: Job? = null
     private var reconnectJob: Job? = null
@@ -505,6 +509,12 @@ internal class TmuxControlSession(
             sentClientSize = null
             sendClientSize()
             link.send(TmuxControlCommands.pauseAfter(TMUX_PAUSE_AFTER_SECONDS))
+            // With focus-events on, select-window reports window switches to panes that
+            // turned ?1004 on themselves, which the app's own pair would then repeat.
+            link.send("show-options -gv focus-events") { reply ->
+                val value = reply.lines.firstOrNull()?.trim()
+                focusEvents = !reply.failed && (value == "1" || value == "on")
+            }
         }
         windows.listWindows()
         if (firstAttach) {
