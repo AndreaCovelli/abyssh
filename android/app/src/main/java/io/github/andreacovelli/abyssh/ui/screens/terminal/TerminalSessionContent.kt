@@ -342,6 +342,8 @@ private fun TerminalPane(
     val searchFocusRequests by vm.search.focusRequests.collectAsStateWithLifecycle()
     val activeTab by vm.activeTab.collectAsStateWithLifecycle()
     TerminalKeyboardEffect(vm, input, live = waiting == null)
+    // Switching tabs moves the focus between terminals without the input view losing it.
+    LaunchedEffect(input, activeTab) { if (activeTab != null) vm.input.onActiveTabChanged(live = waiting == null) }
     // The keyboard asked for beside a physical one comes up for the focused search field,
     // or else once the terminal takes its input.
     val showOnDemand = host.settings.keyboardOnDemand && host.settings.usesOnScreenKeyboard

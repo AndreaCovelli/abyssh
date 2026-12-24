@@ -42,6 +42,9 @@ internal class TmuxWindowControl(
         if (attached() && name.isNotBlank()) link.send(TmuxControlCommands.renameWindow(windowId, name))
     }
 
+    /** [view]'s tab gained or lost the app's focus, which its window's program hears once, from tmux or from the app. */
+    fun reportFocus(view: TmuxPaneView, focused: Boolean) = onThread { windows.focusReports.report(view, focused) }
+
     private fun onActivePane(view: TmuxPaneView, command: (paneId: Int) -> String) = onThread {
         val (_, paneId) = windows.windowOf(view) ?: return@onThread
         if (attached()) link.send(command(paneId))

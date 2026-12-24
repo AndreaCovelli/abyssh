@@ -23,13 +23,20 @@ internal data class TmuxPaneState(
     val scrollRegionLower: Int = size.rows - 1,
     val historySize: Int = 0,
     val bracketedPaste: Boolean = false,
+    // Whether the program asked for focus events (?1004), or null when tmux is older than
+    // 3.8 and doesn't say.
+    val focusReporting: Boolean? = null,
 ) {
     companion object {
+        /** The private mode a program turns on to get focus events. */
+        const val FOCUS_REPORTING = 1004
+
         private val FIELDS = listOf(
             "pane_width", "pane_height", "cursor_x", "cursor_y", "alternate_on", "alternate_saved_x",
             "alternate_saved_y", "cursor_flag", "keypad_cursor_flag", "keypad_flag", "mouse_standard_flag",
             "mouse_button_flag", "mouse_all_flag", "mouse_sgr_flag", "mouse_utf8_flag", "insert_flag", "wrap_flag",
             "origin_flag", "scroll_region_upper", "scroll_region_lower", "history_size", "bracket_paste_flag",
+            "pane_private_modes",
         )
 
         /** The `display-message` format; a field an older tmux lacks expands to nothing and reads as 0. */
@@ -65,6 +72,9 @@ internal data class TmuxPaneState(
                 scrollRegionLower = field("scroll_region_lower") ?: (size.rows - 1),
                 historySize = field("history_size") ?: 0,
                 bracketedPaste = flag("bracket_paste_flag"),
+                focusReporting = values[FIELDS.indexOf("pane_private_modes")]
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { modes -> FOCUS_REPORTING.toString() in modes.split(',') },
             )
         }
     }
@@ -99,7 +109,7 @@ internal object TmuxPaneSeed {
      * The bytes that draw a pane's screens, modes, and cursor again over a terminal of
      * the pane's size that keeps its history, after [TmuxPaneResize.prepare]: they clear
      * the screen, which may hold lines the resize pulled down, and turn off the modes
-     * the pane doesn't use.
+     * the pane doesn't use. A focus reporting mode tmux doesn't tell stays as it is.
      */
     fun redraw(state: TmuxPaneState, normalScreen: List<String>, screen: List<String>): ByteArray {
         val out = StringBuilder()
@@ -107,6 +117,7 @@ internal object TmuxPaneSeed {
         listOf(1, 1000, 1002, 1003, 1005, 1006, 2004).forEach { mode ->
             out.append(CSI).append('?').append(mode).append('l')
         }
+        if (state.focusReporting != null) out.append(CSI).append('?').append(TmuxPaneState.FOCUS_REPORTING).append('l')
         out.append(CSI).append("?7h").append(CSI).append("4l").append(CSI).append("?25h").append("\u001b>")
         appendScreens(out, state, normalScreen, screen)
         appendModes(out, state)
@@ -158,6 +169,7 @@ internal object TmuxPaneSeed {
             1003 to state.mouseAll,
             1005 to state.mouseUtf8,
             1006 to state.mouseSgr,
+            TmuxPaneState.FOCUS_REPORTING to (state.focusReporting == true),
             2004 to state.bracketedPaste,
         )
         privateModes.filter { it.second }.forEach { (mode, _) -> out.append(CSI).append('?').append(mode).append('h') }

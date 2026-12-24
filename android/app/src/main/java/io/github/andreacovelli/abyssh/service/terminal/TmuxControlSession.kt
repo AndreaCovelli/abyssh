@@ -76,6 +76,9 @@ internal interface TmuxPaneView {
     )
 
     fun paneOutput(paneId: Int, data: ByteArray)
+
+    /** Tells the active pane's program that it gained or lost the focus, if it asked for focus events. */
+    fun sendFocus(focused: Boolean)
 }
 
 /** What a control session asks of the tabs around it. Calls arrive on the main thread. */
@@ -440,6 +443,12 @@ internal class TmuxControlSession(
 
             is TmuxControlEvent.Pause -> windows.paused(event.paneId)
 
+            is TmuxControlEvent.SubscriptionChanged ->
+                if (event.name == TmuxControlCommands.FOCUS_EVENTS) windows.focusReports.fromTmux = event.value == "1"
+
+            is TmuxControlEvent.SessionWindowChanged ->
+                if (event.sessionId == identity.id) windows.focusReports.windowChanged(event.windowId)
+
             TmuxControlEvent.SessionsChanged -> {
                 if (attached) TmuxImageInventory.check(spec, link, kittyImages)
                 post { sessionsChanged(this@TmuxControlSession) }
@@ -506,6 +515,8 @@ internal class TmuxControlSession(
             sendClientSize()
             link.send(TmuxControlCommands.pauseAfter(TMUX_PAUSE_AFTER_SECONDS))
         }
+        // A subscription ends with the client, so each attach starts it again.
+        link.send(TmuxControlCommands.SUBSCRIBE_FOCUS_EVENTS)
         windows.listWindows()
         if (firstAttach) {
             windows.selectFocused()
@@ -561,8 +572,9 @@ private class TmuxSessionIdentity(name: String) {
     var attachedOnce = false
         private set
 
-    // The session's id, which a rename from another client names.
-    private var id: Int? = null
+    // The session's id, by which tmux names it when another client changes it.
+    var id: Int? = null
+        private set
 
     /** The client attached to session [id], called [name]. Returns the new name if that renames it. */
     fun attached(id: Int, name: String): String? {

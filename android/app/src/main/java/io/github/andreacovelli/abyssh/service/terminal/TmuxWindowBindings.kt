@@ -39,6 +39,11 @@ internal class TmuxWindowBinding(val view: TmuxPaneView, var shown: Boolean) {
     var quiet = false
     val paused = mutableSetOf<Int>()
 
+    // The tab's last focus report, until it is passed on, and what the window's program
+    // last heard of its focus, from the app or from tmux.
+    var focusReport: Boolean? = null
+    var focusHeard: Boolean? = null
+
     // Whether the tab's panes stay paused: it is quiet, or nothing has shown it yet.
     val held: Boolean get() = quiet || !shown
 
@@ -83,8 +88,20 @@ internal class TmuxWindowBindings(
     private val opening = mutableSetOf<Int>()
     private val requested = mutableSetOf<Int>()
 
-    private val captures =
-        TmuxPaneCaptures(link, bindingOf = { paneId -> bindings.firstOrNull { it.shows(paneId) } }, onThread)
+    private val captures: TmuxPaneCaptures =
+        TmuxPaneCaptures(
+            link,
+            bindingOf = { paneId -> bindings.firstOrNull { it.shows(paneId) } },
+            onCurrent = { focusReports.settle(it) },
+            onThread,
+        )
+
+    /** Tells the windows' programs about the focus. */
+    val focusReports: TmuxFocusReports =
+        TmuxFocusReports(bindings) { binding ->
+            val pane = binding.activePane ?: return@TmuxFocusReports false
+            attached() && pane in binding.captured && pane !in binding.paused && !captures.pending(pane)
+        }
 
     // The view whose tab is the app's active one, if it belongs to this session.
     private var focused: TmuxPaneView? = null
@@ -143,7 +160,7 @@ internal class TmuxWindowBindings(
     fun selectFocused() {
         if (!attached()) return
         val windowId = bindings.firstOrNull { it.view === focused }?.windowId ?: return
-        link.send(TmuxControlCommands.selectWindow(windowId))
+        link.send(TmuxControlCommands.selectWindow(windowId), focusReports.selecting(windowId))
     }
 
     /** The window [view] shows, and its active pane, or null before tmux reported them. */
@@ -208,7 +225,10 @@ internal class TmuxWindowBindings(
      */
     fun forgetWindows() {
         forgetPanes()
-        bindings.forEach { it.windowId = null }
+        bindings.forEach {
+            it.windowId = null
+            it.focusHeard = null
+        }
         windows = emptyMap()
         opening.clear()
         requested.clear()
@@ -231,6 +251,7 @@ internal class TmuxWindowBindings(
             binding.paused.clear()
         }
         captures.clear()
+        focusReports.forgetCurrentWindow()
     }
 
     fun output(paneId: Int, data: ByteArray) {
@@ -277,6 +298,7 @@ internal class TmuxWindowBindings(
      */
     private fun applyWindows(list: List<TmuxWindow>) {
         windows = list.associateBy { it.id }
+        list.firstOrNull { it.active }?.let { focusReports.windowChanged(it.id) }
         bindings.filter { binding -> binding.windowId.let { it != null && it !in windows } }.forEach { binding ->
             bindings -= binding
             tabs.close(binding.view)
