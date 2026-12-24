@@ -8,17 +8,24 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.andreacovelli.abyssh.service.ssh.NativeSshBridge
 import io.github.andreacovelli.abyssh.service.ssh.RemoteTerm
 import io.github.andreacovelli.abyssh.service.terminal.NativeWait
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
 private const val TIMEOUT_MS = 20_000
+private const val SERVER_WAIT_MS = 60_000
+private const val PROBE_TIMEOUT_MS = 2_000
+private const val PROBE_INTERVAL_MS = 500L
 private const val READ_BYTES = 8192
 private const val PASSPHRASE = "correct horse"
 
@@ -53,6 +60,7 @@ class SshConnectionTest {
     fun readArguments() {
         args = InstrumentationRegistry.getArguments()
         assumeTrue("No sshHost argument, so no SSH server to connect to", args.getString("sshHost") != null)
+        awaitServer()
     }
 
     @Test
@@ -70,7 +78,7 @@ class SshConnectionTest {
             connect(handle)
             logIn(handle, String(Base64.decode(args.required("sshKey"), Base64.DEFAULT)))
             // Side commands run beside a shell, as in the app.
-            assertTrue(failure(handle), bridge.nativeOpenShell(handle, 80, 24, 0, 0, RemoteTerm.SSH))
+            assertSucceeded(handle, bridge.nativeOpenShell(handle, 80, 24, 0, 0, RemoteTerm.SSH))
             val authorizedKeys = args.required("sshAuthorizedKeys")
             val added = bridge.nativeRunSideCommand(handle, "echo '$publicKey' >> '$authorizedKeys'", TIMEOUT_MS)
             checkNotNull(added) { failure(handle) }
@@ -99,23 +107,27 @@ class SshConnectionTest {
 
     @Test
     fun aJumpHostThatCannotReachTheTargetSaysSo() = session { handle ->
-        val refused = runCatching { connectThroughJumpHost(handle, port = 1) }
-        assertTrue(refused.isFailure)
+        assertFalse("Connected to a closed port", connectViaJump(handle, logInToJumpHost(), port = 1))
         assertTrue(failure(handle), "Jump host could not connect" in failure(handle))
     }
 
     private fun connectThroughJumpHost(handle: Long, port: Int) {
+        assertSucceeded(handle, connectViaJump(handle, logInToJumpHost(), port))
+        val hostKey = Base64.decode(args.required("sshHostKey"), Base64.DEFAULT)
+        assertArrayEquals("The server sent another host key", hostKey, bridge.nativeGetHostKey(handle))
+    }
+
+    private fun logInToJumpHost(): Long {
         val jump = bridge.nativeCreateSession()
         assertNotEquals(0L, jump)
         connect(jump)
         logIn(jump, String(Base64.decode(args.required("sshKey"), Base64.DEFAULT)))
-        val user = args.required("sshUser")
-        // From here on the session owns the jump host's, whether or not this works.
-        val connected = bridge.nativeConnectViaJump(handle, jump, "127.0.0.1", port, user, "ED25519")
-        assertTrue(failure(handle), connected)
-        val hostKey = Base64.decode(args.required("sshHostKey"), Base64.DEFAULT)
-        assertArrayEquals("The server sent another host key", hostKey, bridge.nativeGetHostKey(handle))
+        return jump
     }
+
+    /** From here on the session owns the jump host's, whether or not this works. */
+    private fun connectViaJump(handle: Long, jump: Long, port: Int): Boolean =
+        bridge.nativeConnectViaJump(handle, jump, "127.0.0.1", port, args.required("sshUser"), "ED25519")
 
     private fun session(block: (handle: Long) -> Unit) {
         val handle = bridge.nativeCreateSession()
@@ -128,23 +140,41 @@ class SshConnectionTest {
         }
     }
 
+    /** The emulator's Wi-Fi can drop for a while, which would fail every test here. */
+    private fun awaitServer() {
+        val address = InetSocketAddress(args.required("sshHost"), args.required("sshPort").toInt())
+        val deadline = SystemClock.elapsedRealtime() + SERVER_WAIT_MS
+        while (true) {
+            try {
+                Socket().use { it.connect(address, PROBE_TIMEOUT_MS) }
+                return
+            } catch (e: IOException) {
+                if (SystemClock.elapsedRealtime() >= deadline) {
+                    throw AssertionError("No connection to the SSH server within $SERVER_WAIT_MS ms", e)
+                }
+                SystemClock.sleep(PROBE_INTERVAL_MS)
+            }
+        }
+    }
+
     private fun connect(handle: Long) {
         val host = args.required("sshHost")
         val port = args.required("sshPort").toInt()
-        assertTrue(failure(handle), bridge.nativeConnect(handle, host, port, args.required("sshUser"), "ED25519"))
+        assertSucceeded(handle, bridge.nativeConnect(handle, host, port, args.required("sshUser"), "ED25519"))
         assertEquals("ED25519", bridge.nativeGetHostKeyAlgorithm(handle))
         val hostKey = Base64.decode(args.required("sshHostKey"), Base64.DEFAULT)
         assertArrayEquals("The server sent another host key", hostKey, bridge.nativeGetHostKey(handle))
     }
 
     private fun logIn(handle: Long, privateKey: String, publicKey: String? = null, passphrase: String? = null) {
-        assertTrue(failure(handle), bridge.nativeAuthenticatePublicKeyMemory(handle, publicKey, privateKey, passphrase))
+        assertSucceeded(handle, bridge.nativeAuthenticatePublicKeyMemory(handle, publicKey, privateKey, passphrase))
     }
 
     private fun runCommandInShell(handle: Long) {
-        assertTrue(failure(handle), bridge.nativeOpenShell(handle, 80, 24, 0, 0, RemoteTerm.SSH))
+        assertSucceeded(handle, bridge.nativeOpenShell(handle, 80, 24, 0, 0, RemoteTerm.SSH))
         val command = COMMAND.toByteArray()
-        assertEquals(failure(handle), command.size, bridge.nativeWrite(handle, command, 0, command.size))
+        val written = bridge.nativeWrite(handle, command, 0, command.size)
+        assertEquals(failure(handle), command.size, written)
         assertTrue("The command's output didn't arrive within $TIMEOUT_MS ms", awaitOutput(handle))
     }
 
@@ -163,6 +193,11 @@ class SshConnectionTest {
             output.append(String(chunk, Charsets.ISO_8859_1))
         }
         return true
+    }
+
+    /** Takes the result as an argument, so the call has ended before [failure] reads its error. */
+    private fun assertSucceeded(handle: Long, succeeded: Boolean) {
+        if (!succeeded) fail(failure(handle))
     }
 
     private fun failure(handle: Long): String = bridge.nativeGetLastError(handle) ?: "No native error"
