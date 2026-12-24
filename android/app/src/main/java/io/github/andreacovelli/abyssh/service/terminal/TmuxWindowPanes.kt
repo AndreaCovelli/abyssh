@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+// Re-enables the focus reporting a replaced terminal carried, which tmux doesn't report.
+private val FOCUS_REPORTING_ON = "\u001b[?1004h".toByteArray()
+
 /**
  * The panes of a tab's tmux window, each with its own terminal at the pane's size,
  * drawn together into the tab's [state] by [TmuxWindowCompositor] at most once a frame.
@@ -89,11 +92,16 @@ internal class TmuxWindowPanes(
         val pane = panes[paneId] ?: return
         val emulator = pane.emulator
         val rowsAboveBottom = emulator.rowsAboveBottom()
+        // A full capture replaces the terminal, and tmux doesn't report the pane's
+        // focus reporting mode: carry it over, or a program that turned ?1004 on
+        // receives no focus events from here on.
+        val focusReporting = emulator.isFocusReporting
         pane.passthrough.reset()
         emulator.geometry = paneGeometry(size)
         // The pane's programs still count on the images they sent.
         emulator.open(carryImages = true, imagePrefix = imagePrefix, uncertain = uncertain)
         emulator.writeRemote(seed)
+        if (focusReporting) emulator.writeRemote(FOCUS_REPORTING_ON)
         emulator.drainPtyWrites()
         if (rowsAboveBottom > 0) emulator.scrollToRowsAboveBottom(rowsAboveBottom)
         emulator.setMouseEncodingSize()

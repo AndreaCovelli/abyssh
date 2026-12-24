@@ -90,6 +90,7 @@ class GhosttyBridge {
         trackLastCell: Boolean,
     ): ByteArray?
     external fun nativeEncodeFocus(handle: Long, focused: Boolean): ByteArray?
+    external fun nativeIsFocusReporting(handle: Long): Boolean
     external fun nativeDrainPtyWrites(handle: Long): ByteArray
 
     // Each image generation not in [cached], whose bitmaps the caller holds, gets a new

@@ -342,6 +342,9 @@ private fun TerminalPane(
     val searchFocusRequests by vm.search.focusRequests.collectAsStateWithLifecycle()
     val activeTab by vm.activeTab.collectAsStateWithLifecycle()
     TerminalKeyboardEffect(vm, input, live = waiting == null)
+    // A tab switch tells the terminal what the reports themselves would have: the tab
+    // that left hears a blur, the tab that became active hears the focus it inherits.
+    LaunchedEffect(input, activeTab) { if (activeTab != null) vm.input.onActiveTabChanged() }
     // The keyboard asked for beside a physical one comes up for the focused search field,
     // or else once the terminal takes its input.
     val showOnDemand = host.settings.keyboardOnDemand && host.settings.usesOnScreenKeyboard
