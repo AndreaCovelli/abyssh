@@ -1,4 +1,4 @@
-package io.github.andreacovelli.abyssh.ui.screens.terminal
+package io.github.andreacovelli.abyssh.service.terminal
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

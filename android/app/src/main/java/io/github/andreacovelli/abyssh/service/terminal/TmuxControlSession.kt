@@ -49,9 +49,6 @@ internal data class TmuxControlStatus(
 
 /** A tab that shows one tmux window and its panes. Calls come from the control session's thread. */
 internal interface TmuxPaneView {
-    /** The window the tab shows, or null before tmux reported it. */
-    val windowId: Int?
-
     /** The tab now shows window [windowId]. */
     fun bindWindow(windowId: Int)
 
@@ -61,8 +58,8 @@ internal interface TmuxPaneView {
     /** The window's panes and where they sit, and [activePane], which keys go to. Panes left out are gone. */
     fun showLayout(layout: TmuxWindowLayout, activePane: Int)
 
-    /** Replaces pane [paneId]'s terminal with a blank one of [size] and writes [seed] into it, as when it appears or resizes. With [carryFocus], a focus reporting mode the replaced terminal had carries over. */
-    fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray, carryFocus: Boolean)
+    /** Replaces pane [paneId]'s terminal with a blank one of [size] and writes [seed] into it, as when it appears or resizes. */
+    fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray)
 
     /**
      * Resizes pane [paneId]'s terminal to [state]'s height, keeping its history, and
@@ -80,11 +77,8 @@ internal interface TmuxPaneView {
 
     fun paneOutput(paneId: Int, data: ByteArray)
 
-    /** Remembers a focus-reporting mode switch the app dropped in [paneId]'s output, for the carry-over to trust. */
-    fun rememberFocus(paneId: Int, reporting: Boolean)
-
-    /** Parks pane [paneId]'s terminal at [on] focus reporting when its real mode is no longer known. */
-    fun setFocusReporting(paneId: Int, on: Boolean)
+    /** Tells the active pane's program that it gained or lost the focus, if it asked for focus events. */
+    fun sendFocus(focused: Boolean)
 }
 
 /** What a control session asks of the tabs around it. Calls arrive on the main thread. */
@@ -167,21 +161,6 @@ internal class TmuxControlSession(
         private set
     var imageSession: TmuxImageSession? = null
         private set
-
-    /** Whether tmux reports window switches to panes that turned ?1004 on themselves. */
-    internal val focusEvents: Boolean
-        get() = windows.focusEvents
-
-    /** The window [TmuxWindowBindings.selectFocused] selected last, whose switches tmux reports. */
-    internal val selectedWindowId: Int?
-        get() = windows.selectedWindowId
-
-    /** The window a select that changes it will make tmux report, while its report is still owed. */
-    internal var pendingSelectWindowId: Int?
-        get() = windows.pendingSelectWindowId
-        set(value) {
-            windows.pendingSelectWindowId = value
-        }
     private var readJob: Job? = null
     private var reconnectJob: Job? = null
     private var resizeJob: Job? = null
@@ -465,9 +444,10 @@ internal class TmuxControlSession(
             is TmuxControlEvent.Pause -> windows.paused(event.paneId)
 
             is TmuxControlEvent.SubscriptionChanged ->
-                if (event.name == "focus-events") windows.focusEvents = event.value == "1"
+                if (event.name == TmuxControlCommands.FOCUS_EVENTS) windows.focusReports.fromTmux = event.value == "1"
 
-            is TmuxControlEvent.SessionWindowChanged -> windows.selectedWindowId = event.windowId
+            is TmuxControlEvent.SessionWindowChanged ->
+                if (event.sessionId == identity.id) windows.focusReports.windowChanged(event.windowId)
 
             TmuxControlEvent.SessionsChanged -> {
                 if (attached) TmuxImageInventory.check(spec, link, kittyImages)
@@ -535,12 +515,8 @@ internal class TmuxControlSession(
             sendClientSize()
             link.send(TmuxControlCommands.pauseAfter(TMUX_PAUSE_AFTER_SECONDS))
         }
-        // With focus-events on, select-window reports window switches to panes that
-        // turned ?1004 on themselves, which the app's own pair would then repeat. The
-        // option can also be turned on or off while attached, and a subscription dies
-        // with the client, so it is set again on every attach and keeps the value
-        // current from its first report on.
-        link.send("refresh-client -B 'focus-events::#{focus-events}'")
+        // A subscription ends with the client, so each attach starts it again.
+        link.send(TmuxControlCommands.SUBSCRIBE_FOCUS_EVENTS)
         windows.listWindows()
         if (firstAttach) {
             windows.selectFocused()
@@ -596,8 +572,9 @@ private class TmuxSessionIdentity(name: String) {
     var attachedOnce = false
         private set
 
-    // The session's id, which a rename from another client names.
-    private var id: Int? = null
+    // The session's id, by which tmux names it when another client changes it.
+    var id: Int? = null
+        private set
 
     /** The client attached to session [id], called [name]. Returns the new name if that renames it. */
     fun attached(id: Int, name: String): String? {

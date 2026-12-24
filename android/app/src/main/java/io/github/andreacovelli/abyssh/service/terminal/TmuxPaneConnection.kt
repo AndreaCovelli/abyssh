@@ -33,7 +33,7 @@ internal class TmuxPaneConnection(
 ) : TabConnection,
     TmuxPaneView {
     /** The window this tab shows, or null until the control session gives it one. */
-    @Volatile override var windowId: Int? = windowId
+    @Volatile var windowId: Int? = windowId
         private set
 
     /** The window's panes, which take the tab's input. */
@@ -146,10 +146,10 @@ internal class TmuxPaneConnection(
         onSessionThread { panes.showLayout(layout, activePane) }
     }
 
-    override fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray, carryFocus: Boolean) {
+    override fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray) {
         val prefix = control.imageSession?.pane(paneId)
         val uncertain = if (prefix == null) control.imageAuthority?.let { ImageScope(it, "-pane$paneId-") } else null
-        onSessionThread { panes.showPane(paneId, size, seed, carryFocus, prefix, uncertain) }
+        onSessionThread { panes.showPane(paneId, size, seed, prefix, uncertain) }
     }
 
     override fun resizePane(
@@ -172,12 +172,12 @@ internal class TmuxPaneConnection(
         onSessionThread { panes.paneOutput(paneId, data) }.invokeOnCompletion { backlog.remove(data.size) }
     }
 
-    override fun rememberFocus(paneId: Int, reporting: Boolean) {
-        onSessionThread { panes.rememberFocus(paneId, reporting) }
-    }
-
-    override fun setFocusReporting(paneId: Int, on: Boolean) {
-        onSessionThread { panes.setFocusReporting(paneId, on) }
+    override fun sendFocus(focused: Boolean) {
+        onSessionThread {
+            val target = panes.focused() ?: return@onSessionThread
+            val encoded = target.emulator.bridge.nativeEncodeFocus(target.emulator.handle, focused)
+            encoded?.takeIf { it.isNotEmpty() }?.let(target.send)
+        }
     }
 
     // A pane's terminal crosses JNI, which throws many exception types; the failure

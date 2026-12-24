@@ -21,14 +21,11 @@ internal sealed interface TmuxControlEvent {
     /** tmux stopped sending pane [paneId]'s output, which it discards until the pane continues. */
     data class Pause(val paneId: Int) : TmuxControlEvent
 
-    /**
-     * A `%subscription-changed <name> <args> : <value>`: the latest value a
-     * `refresh-client -B` format reported, with tmux's field columns before it.
-     */
+    /** The format subscribed to as [name] with `refresh-client -B` now expands to [value]. */
     data class SubscriptionChanged(val name: String, val value: String) : TmuxControlEvent
 
-    /** The session's current window changed, as when another client ran `select-window`. */
-    data class SessionWindowChanged(val windowId: Int) : TmuxControlEvent
+    /** Session [sessionId]'s current window is now [windowId]; tmux reports other sessions' changes too. */
+    data class SessionWindowChanged(val sessionId: Int, val windowId: Int) : TmuxControlEvent
 
     /** Windows were added to or removed from the session, or a window's active pane changed. */
     data object WindowsChanged : TmuxControlEvent
@@ -162,14 +159,11 @@ internal class TmuxControlParser {
             "%pause" -> args.getOrNull(1)?.let(::paneId)?.let(TmuxControlEvent::Pause)
 
             "%subscription-changed" -> {
-                // `%subscription-changed <name> <args> : <value>`; a format's value can hold spaces.
-                val name = args.getOrNull(1) ?: return null
-                TmuxControlEvent.SubscriptionChanged(name, text.substringAfter(" : ", ""))
-            }
-
-            "%session-window-changed" -> {
-                val windowId = args.getOrNull(2)?.let(::windowId) ?: return null
-                TmuxControlEvent.SessionWindowChanged(windowId)
+                // `%subscription-changed name $session @window index %pane : value`, with `-`
+                // for what the subscription doesn't cover; a value can hold spaces.
+                val subscription = args.getOrNull(1) ?: return null
+                if (" : " !in text) return null
+                TmuxControlEvent.SubscriptionChanged(subscription, text.substringAfter(" : "))
             }
 
             "%window-add", "%window-close", "%unlinked-window-close", "%window-pane-changed" ->
@@ -191,6 +185,12 @@ internal class TmuxControlParser {
             "%session-changed" -> {
                 val sessionId = args.getOrNull(1)?.removePrefix("$")?.toIntOrNull() ?: return null
                 TmuxControlEvent.SessionChanged(sessionId, text.substringAfter(' ').substringAfter(' ', ""))
+            }
+
+            "%session-window-changed" -> {
+                val sessionId = args.getOrNull(1)?.removePrefix("$")?.toIntOrNull() ?: return null
+                val windowId = args.getOrNull(2)?.let(::windowId) ?: return null
+                TmuxControlEvent.SessionWindowChanged(sessionId, windowId)
             }
 
             "%session-renamed" -> {

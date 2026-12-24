@@ -84,6 +84,12 @@ internal object TmuxControlCommands {
 
     fun pauseAfter(seconds: Int): String = "refresh-client -f pause-after=$seconds"
 
+    /** The name of the subscription that [SUBSCRIBE_FOCUS_EVENTS] starts. */
+    const val FOCUS_EVENTS = "focus-events"
+
+    /** Has tmux report its `focus-events` option, as `0` or `1`, now and whenever it changes. */
+    const val SUBSCRIBE_FOCUS_EVENTS = "refresh-client -B '$FOCUS_EVENTS::#{focus-events}'"
+
     fun continuePane(paneId: Int): String = "refresh-client -A '%$paneId:continue'"
 
     /** Stops tmux sending [paneId]'s output to this client; tmux still reads the pane, so its program runs on. */

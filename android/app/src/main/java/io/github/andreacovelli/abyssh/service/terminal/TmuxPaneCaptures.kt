@@ -10,12 +10,13 @@ import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxPaneState
 /**
  * Captures panes with `capture-pane` and shows each capture in the tab that shows the
  * pane, which [bindingOf] finds. A pane's output is dropped while a capture of it is on
- * its way, since the capture includes it. Runs on the control session's thread, which
- * [onThread] runs a block on.
+ * its way, since the capture includes it. [onCurrent] hears of a tab whose pane was
+ * captured. Runs on the control session's thread, which [onThread] runs a block on.
  */
 internal class TmuxPaneCaptures(
     private val link: TmuxCommandSink,
     private val bindingOf: (paneId: Int) -> TmuxWindowBinding?,
+    private val onCurrent: (TmuxWindowBinding) -> Unit,
     private val onThread: (() -> Unit) -> Unit,
 ) {
     // A capture on its way; [full] when it reads the history too.
@@ -39,15 +40,10 @@ internal class TmuxPaneCaptures(
      */
     fun seed(paneId: Int) {
         capture(paneId, TmuxControlCommands.capturePane(paneId), full = true) { target, state, replies ->
-            // The capture re-anchors the pane: its terminal holds exactly what tmux's
-            // output said, until the next pause.
-            val carryFocus = paneId in target.continuous
-            target.continuous += paneId
             target.view.showPane(
                 paneId,
                 state.size,
                 TmuxPaneSeed.build(state, replies[1].lines, replies[2].lines, replies[3].lines),
-                carryFocus,
             )
         }
     }
@@ -85,7 +81,11 @@ internal class TmuxPaneCaptures(
             val state = replies[0].takeUnless { it.failed }?.lines?.firstOrNull()?.let(TmuxPaneState::parse)
                 ?: return@sendAll
             target.captured[paneId] = state.size
+            // Only the terminal that a full capture replaces knows whether the program wants
+            // focus events when tmux is too old to say, so a waiting report goes there.
+            if (state.focusReporting == null) onCurrent(target)
             show(target, state, replies)
+            onCurrent(target)
         }
     }
 }

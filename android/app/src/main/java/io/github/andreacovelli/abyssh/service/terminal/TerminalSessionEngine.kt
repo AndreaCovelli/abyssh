@@ -160,6 +160,10 @@ class TerminalSessionEngine internal constructor(
     // row, until the next mouse event; see TmuxDragConfinement.
     private var tmuxEdgeScroll: Job? = null
 
+    // What the program heard of the focus, on the session thread; a tmux window's tab
+    // leaves that to its control session.
+    private val focusGate = FocusGate()
+
     private val pauseHiddenOutputSetting =
         scope.launch(dispatcher) { pauseHiddenOutput.collect(connection::setPauseHiddenOutput) }
 
@@ -190,7 +194,16 @@ class TerminalSessionEngine internal constructor(
         if (text.isNotEmpty()) sendEncoded(typed = true) { handle -> bridge.nativeEncodePaste(handle, text) }
     }
 
-    fun sendFocusEvent(focused: Boolean) = sendEncoded { handle -> bridge.nativeEncodeFocus(handle, focused) }
+    /** The tab gained or lost the focus; its program hears each change once, if it asked for focus events. */
+    fun reportFocus(focused: Boolean) {
+        val view = tmuxView
+        if (view != null) {
+            // tmux may tell the program itself, which only the control session knows.
+            tmuxControl?.windowControl?.reportFocus(view, focused)
+        } else {
+            sendEncoded { handle -> if (focusGate.pass(focused)) bridge.nativeEncodeFocus(handle, focused) else null }
+        }
+    }
 
     fun sendMouseEvent(
         action: Int,

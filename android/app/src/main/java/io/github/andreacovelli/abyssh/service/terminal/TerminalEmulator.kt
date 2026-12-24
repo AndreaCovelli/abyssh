@@ -199,10 +199,6 @@ internal class TerminalEmulator(
     /** Whether the alternate screen, which full-screen programs use and which has no scrollback, is up. */
     fun isAlternateScreen(): Boolean = isOpen && bridge.nativeIsAlternateScreen(handle)
 
-    /** Whether the terminal's program turned focus reporting (?1004) on. */
-    val isFocusReporting: Boolean
-        get() = isOpen && bridge.nativeIsFocusReporting(handle)
-
     /** Scrolls the view to [rows] rows above the bottom, or as far up as the history goes. */
     fun scrollToRowsAboveBottom(rows: Int) {
         if (isOpen) bridge.nativeScrollToRowsAboveBottom(handle, rows)

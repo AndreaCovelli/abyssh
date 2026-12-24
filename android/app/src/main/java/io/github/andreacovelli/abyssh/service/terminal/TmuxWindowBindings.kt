@@ -39,12 +39,14 @@ internal class TmuxWindowBinding(val view: TmuxPaneView, var shown: Boolean) {
     var quiet = false
     val paused = mutableSetOf<Int>()
 
+    // The tab's last focus report, until it is passed on, and what the window's program
+    // last heard of its focus, from the app or from tmux.
+    var focusReport: Boolean? = null
+    var focusHeard: Boolean? = null
+
     // Whether the tab's panes stay paused: it is quiet, or nothing has shown it yet.
     val held: Boolean get() = quiet || !shown
 
-    // The panes whose output reached the terminal without a pause or a reconnect since
-    // the capture that filled it, the only modes a fresh capture can trust.
-    val continuous = mutableSetOf<Int>()
     fun shows(paneId: Int): Boolean = layout?.pane(paneId) != null
 
     /** Labels the tab with [window]'s number and name, and has [tabs] give it that number, when they changed. */
@@ -86,21 +88,23 @@ internal class TmuxWindowBindings(
     private val opening = mutableSetOf<Int>()
     private val requested = mutableSetOf<Int>()
 
-    private val captures =
-        TmuxPaneCaptures(link, bindingOf = { paneId -> bindings.firstOrNull { it.shows(paneId) } }, onThread)
+    private val captures: TmuxPaneCaptures =
+        TmuxPaneCaptures(
+            link,
+            bindingOf = { paneId -> bindings.firstOrNull { it.shows(paneId) } },
+            onCurrent = { focusReports.settle(it) },
+            onThread,
+        )
+
+    /** Tells the windows' programs about the focus. */
+    val focusReports: TmuxFocusReports =
+        TmuxFocusReports(bindings) { binding ->
+            val pane = binding.activePane ?: return@TmuxFocusReports false
+            attached() && pane in binding.captured && pane !in binding.paused && !captures.pending(pane)
+        }
 
     // The view whose tab is the app's active one, if it belongs to this session.
     private var focused: TmuxPaneView? = null
-
-    // The tab each pane belongs to, kept from the layouts the tabs were shown: a pane a
-    // zoom hides has no layout of its own, but the output tmux sends for it still
-    // belongs to its tab.
-    private val owners = mutableMapOf<Int, TmuxPaneView>()
-
-    // The focus-reporting switches seen in each pane's dropped output. The streams are
-    // per pane and chunked, so a sequence an output ends unfinished waits there for the
-    // pane's next output to complete it.
-    private val focusScanners = mutableMapOf<Int, FocusModeScanner>()
 
     // The order the tabs were last put in.
     private var order: List<TmuxPaneView> = emptyList()
@@ -139,7 +143,6 @@ internal class TmuxWindowBindings(
             resume(binding, binding.paused)
         }
         if (focused === view) focused = null
-        owners.values.removeAll { it === view }
     }
 
     /** [view]'s tab is now the active one, or none of this session's tabs is when null. */
@@ -154,30 +157,10 @@ internal class TmuxWindowBindings(
      * another client on the same session follows along, as it would after `select-window`
      * typed there.
      */
-    // The window the app selected last. Only a select that changes it makes tmux
-    // report the switch with focus, which decides whether the app sends its own pair.
-    // The value follows tmux's %session-window-changed, so another client's switch to
-    // the session's current window counts too.
-    @Volatile var selectedWindowId: Int? = null
-        internal set
-
-    // The window such a select switches to, while the report it earns is still owed.
-    // The app holds its own focus pair for the switch back until a report to the
-    // selected tab has consumed the decision.
-    @Volatile var pendingSelectWindowId: Int? = null
-        internal set
-
-    // Whether tmux reports window switches to panes that turned ?1004 on themselves.
-    @Volatile var focusEvents = false
-        internal set
-
     fun selectFocused() {
         if (!attached()) return
         val windowId = bindings.firstOrNull { it.view === focused }?.windowId ?: return
-        pendingSelectWindowId =
-            if (focusEvents && selectedWindowId != null && selectedWindowId != windowId) windowId else null
-        selectedWindowId = windowId
-        link.send(TmuxControlCommands.selectWindow(windowId))
+        link.send(TmuxControlCommands.selectWindow(windowId), focusReports.selecting(windowId))
     }
 
     /** The window [view] shows, and its active pane, or null before tmux reported them. */
@@ -242,7 +225,10 @@ internal class TmuxWindowBindings(
      */
     fun forgetWindows() {
         forgetPanes()
-        bindings.forEach { it.windowId = null }
+        bindings.forEach {
+            it.windowId = null
+            it.focusHeard = null
+        }
         windows = emptyMap()
         opening.clear()
         requested.clear()
@@ -263,29 +249,14 @@ internal class TmuxWindowBindings(
             binding.activePane = null
             binding.captured.clear()
             binding.paused.clear()
-            binding.continuous.clear()
         }
         captures.clear()
-        focusScanners.clear()
+        focusReports.forgetCurrentWindow()
     }
 
     fun output(paneId: Int, data: ByteArray) {
-        val shown = bindings.firstOrNull { it.shows(paneId) }
-        if (shown == null || captures.pending(paneId)) {
-            // The app drops this output, but tmux still sent it: a focus-reporting mode
-            // switch in the discarded bytes decides what a carry-over remembers, as
-            // when a program exits while its pane is zoomed out or a capture is pending.
-            val view = shown?.view ?: owners[paneId]
-            focusScanners.getOrPut(paneId) { FocusModeScanner() }.feed(data)?.let { on ->
-                view?.rememberFocus(paneId, on)
-                // A switch seen in real output makes the pane's mode known again, so
-                // the capture on its way can trust it; the next pause clears it once more.
-                val binding = shown ?: bindings.firstOrNull { it.view === view }
-                if (binding != null) binding.continuous += paneId
-            }
-            return
-        }
-        shown.view.paneOutput(paneId, data)
+        if (captures.pending(paneId)) return
+        bindings.firstOrNull { it.shows(paneId) }?.view?.paneOutput(paneId, data)
     }
 
     /**
@@ -298,10 +269,6 @@ internal class TmuxWindowBindings(
             binding.paused += paneId
             return
         }
-        // What tmux dropped in the pause is gone, so the pane's mode is no longer known.
-        // No layout may show the pane, as while it sits zoomed out, so the set it sits
-        // in is not one binding's to clear.
-        bindings.forEach { it.continuous -= paneId }
         link.send(TmuxControlCommands.continuePane(paneId))
         if (binding != null) captures.seed(paneId)
     }
@@ -331,6 +298,7 @@ internal class TmuxWindowBindings(
      */
     private fun applyWindows(list: List<TmuxWindow>) {
         windows = list.associateBy { it.id }
+        list.firstOrNull { it.active }?.let { focusReports.windowChanged(it.id) }
         bindings.filter { binding -> binding.windowId.let { it != null && it !in windows } }.forEach { binding ->
             bindings -= binding
             tabs.close(binding.view)
@@ -380,11 +348,7 @@ internal class TmuxWindowBindings(
             binding.activePane = activePane
             binding.view.showLayout(layout, activePane)
         }
-        layout.panes.forEach { pane -> owners[pane.paneId] = binding.view }
         val paneIds = layout.panes.map { it.paneId }.toSet()
-        // The other tabs no longer hear a pane that sits in this one, so they can't
-        // know its mode: a pane that moved windows must not carry the old tab's trust.
-        bindings.forEach { if (it !== binding) it.continuous -= paneIds }
         binding.captured.keys.retainAll(paneIds)
         // A pane moved to another window must send its output there.
         resume(binding, binding.paused - paneIds)
@@ -403,10 +367,6 @@ internal class TmuxWindowBindings(
     /** Pauses pane [paneId] of [binding]'s held tab, unless it already is. */
     private fun pause(binding: TmuxWindowBinding, paneId: Int) {
         if (!attached() || !binding.paused.add(paneId)) return
-        binding.continuous -= paneId
-        // The pane's mode is no longer known, so its terminal stops reporting focus
-        // until the capture after the resume says otherwise.
-        binding.view.setFocusReporting(paneId, false)
         link.send(TmuxControlCommands.pausePane(paneId))
     }
 
@@ -415,92 +375,5 @@ internal class TmuxWindowBindings(
         val resumed = paneIds.toList()
         binding.paused -= resumed
         if (attached()) resumed.forEach { link.send(TmuxControlCommands.continuePane(it)) }
-    }
-}
-
-/**
- * Scans one pane's dropped output for focus-reporting switches: `ESC [ ? 1004 h` turns
- * reporting on, and `ESC [ ? 1004 l` off, alone or among a sequence's other parameters.
- * A sequence an output ends unfinished is kept until the pane's next output completes it.
- */
-internal class FocusModeScanner {
-    private var pending = ByteArray(0)
-
-    /** The latest switch in [data] and whatever a previous [feed] kept, or null when none. */
-    fun feed(data: ByteArray): Boolean? {
-        val bytes = if (pending.isEmpty()) data else pending + data
-        pending = ByteArray(0)
-        var latest: Boolean? = null
-        var i = 0
-        while (i < bytes.size) {
-            when (val sequence = readAt(bytes, i)) {
-                is Sequence.Complete -> {
-                    if (sequence.appliesTo1004) latest = sequence.on
-                    i = sequence.end
-                }
-
-                is Sequence.Pending -> {
-                    keep(bytes, i)
-                    i = bytes.size
-                }
-
-                null -> i++
-            }
-        }
-        return latest
-    }
-
-    /** The sequence that [from] starts, or null when these bytes start none. */
-    private fun readAt(bytes: ByteArray, from: Int): Sequence? {
-        if (bytes[from] != ESC) return null
-        if (!has(bytes, from + 1)) return Sequence.Pending
-        if (bytes[from + 1] != CSI) return null
-        if (!has(bytes, from + 2)) return Sequence.Pending
-        if (bytes[from + 2] != PRIVATE) return null
-        val paramsFrom = from + 3
-        var paramsTo = paramsFrom
-        while (paramsTo < bytes.size && bytes[paramsTo].isParameterByte()) paramsTo++
-        if (!has(bytes, paramsTo)) return Sequence.Pending
-        val finalByte = bytes[paramsTo]
-        if (finalByte != SET_ON && finalByte != SET_OFF) return null
-        // `ESC [ ? 1004 ; 2004 h` turns several private modes on at once.
-        val params = String(bytes, paramsFrom, paramsTo - paramsFrom, Charsets.US_ASCII)
-        return Sequence.Complete(
-            end = paramsTo + 1,
-            appliesTo1004 = "1004" in params.split(';'),
-            on = finalByte == SET_ON,
-        )
-    }
-
-    /** What the bytes from a position hold: a switch, a sequence still opening, or none. */
-    private sealed interface Sequence {
-        /** The bytes through [end] applied private modes; [on] is what `1004` got. */
-        data class Complete(val end: Int, val appliesTo1004: Boolean, val on: Boolean) : Sequence
-
-        /** The bytes may still complete in the pane's next output. */
-        data object Pending : Sequence
-    }
-
-    /** Keeps the sequence that [from] starts, which the next [feed] may complete. */
-    private fun keep(bytes: ByteArray, from: Int) {
-        pending = bytes.copyOfRange(from, bytes.size)
-        // A sequence this long is none tmux's programs write; drop the junk.
-        if (pending.size > MAX_PENDING) pending = ByteArray(0)
-    }
-
-    private fun has(bytes: ByteArray, index: Int) = index < bytes.size
-
-    private fun Byte.isParameterByte() = this in DIGIT_MIN..DIGIT_MAX || this == PARAM
-
-    private companion object {
-        val ESC = 0x1b.toByte()
-        val CSI = '['.toByte()
-        val PRIVATE = '?'.toByte()
-        val PARAM = ';'.toByte()
-        val SET_ON = 'h'.toByte()
-        val SET_OFF = 'l'.toByte()
-        val DIGIT_MIN = '0'.toByte()
-        val DIGIT_MAX = '9'.toByte()
-        const val MAX_PENDING = 32
     }
 }

@@ -901,19 +901,6 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     return jni_util.newByteArray(env, writer.buffered());
 }
 
-/// Whether the terminal's program turned focus reporting (?1004) on, so this
-/// terminal's focus events encode to bytes for it.
-export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeIsFocusReporting(
-    env: *c.JNIEnv,
-    thiz: c.jobject,
-    handle: c.jlong,
-) callconv(.c) c.jboolean {
-    _ = env;
-    _ = thiz;
-    const terminal = abysshFromHandle(handle) orelse return c.JNI_FALSE;
-    return if (terminal.terminal.modes.get(.focus_event)) c.JNI_TRUE else c.JNI_FALSE;
-}
-
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeDrainPtyWrites(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jbyteArray {
     _ = thiz;
     const terminal = abysshFromHandle(handle) orelse return jni_util.emptyByteArray(env);

@@ -4,8 +4,6 @@ import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxControlComman
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxControlEvent
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxPaneResize
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxPaneSize
-import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxPaneState
-import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxWindowLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,7 +16,7 @@ class TmuxWindowBindingsTest {
 
     @Test
     fun attachingCapturesOnlyTheShownTab() {
-        val first = FakeView()
+        val first = FakeTmuxView()
         bindings.attach(first, windowId = null, shown = true)
 
         answerWindows(window(1, active = true, pane = 1), window(2, active = false, pane = 2))
@@ -30,10 +28,10 @@ class TmuxWindowBindingsTest {
 
     @Test
     fun aTabNothingHasShownKeepsItsPanesPausedUntilShown() {
-        bindings.attach(FakeView(), windowId = null, shown = true)
+        bindings.attach(FakeTmuxView(), windowId = null, shown = true)
         answerWindows(window(1, active = true, pane = 1), window(2, active = false, pane = 2))
         sink.clear()
-        val hidden = FakeView()
+        val hidden = FakeTmuxView()
 
         bindings.attach(hidden, windowId = 2, shown = false)
 
@@ -48,7 +46,7 @@ class TmuxWindowBindingsTest {
 
     @Test
     fun tmuxPausingAHiddenTabsPaneLeavesItPaused() {
-        val hidden = FakeView()
+        val hidden = FakeTmuxView()
         bindings.attach(hidden, windowId = 1, shown = false)
         answerWindows(window(1, active = true, pane = 1))
         sink.clear()
@@ -173,7 +171,7 @@ class TmuxWindowBindingsTest {
 
     @Test
     fun detachingResumesThePanesTheTabPaused() {
-        val hidden = FakeView()
+        val hidden = FakeTmuxView()
         bindings.attach(hidden, windowId = 1, shown = false)
         answerWindows(window(1, active = true, pane = 1))
         sink.clear()
@@ -185,8 +183,8 @@ class TmuxWindowBindingsTest {
 
     @Test
     fun aWindowThatIsGoneClosesItsTab() {
-        val first = FakeView()
-        val second = FakeView()
+        val first = FakeTmuxView()
+        val second = FakeTmuxView()
         bindings.attach(first, windowId = 1, shown = true)
         bindings.attach(second, windowId = 2, shown = true)
 
@@ -199,7 +197,7 @@ class TmuxWindowBindingsTest {
     fun nothingIsSentBeforeTmuxAttaches() {
         attached = false
 
-        bindings.attach(FakeView(), windowId = 1, shown = true)
+        bindings.attach(FakeTmuxView(), windowId = 1, shown = true)
 
         assertTrue(sink.sent.isEmpty())
     }
@@ -229,7 +227,7 @@ class TmuxWindowBindingsTest {
 
     @Test
     fun aWindowThisClientCreatedOpensSelected() {
-        bindings.attach(FakeView(), windowId = 1, shown = true)
+        bindings.attach(FakeTmuxView(), windowId = 1, shown = true)
 
         bindings.created(2)
         bindings.listWindows()
@@ -240,7 +238,7 @@ class TmuxWindowBindingsTest {
 
     @Test
     fun aTabIsLabelledWithItsWindowsNumberAndName() {
-        val view = FakeView()
+        val view = FakeTmuxView()
         bindings.attach(view, windowId = null, shown = true)
 
         answerWindows(window(1, active = true, pane = 1, index = 3, name = "build logs"))
@@ -260,8 +258,8 @@ class TmuxWindowBindingsTest {
 
     @Test
     fun tabsFollowTheWindowsNumbersOnlyWhenTheOrderChanges() {
-        val first = FakeView()
-        val second = FakeView()
+        val first = FakeTmuxView()
+        val second = FakeTmuxView()
         bindings.attach(first, windowId = 1, shown = true)
         bindings.attach(second, windowId = 2, shown = true)
 
@@ -274,8 +272,8 @@ class TmuxWindowBindingsTest {
 
     @Test
     fun tabsTakeTheirWindowsNumbersAndFollowARenumbering() {
-        val first = FakeView()
-        val second = FakeView()
+        val first = FakeTmuxView()
+        val second = FakeTmuxView()
         bindings.attach(first, windowId = null, shown = true)
         answerWindows(window(4, active = true, pane = 1, index = 4), window(1, active = false, pane = 2, index = 1))
         bindings.attach(second, windowId = 1, shown = false)
@@ -300,108 +298,110 @@ class TmuxWindowBindingsTest {
     }
 
     @Test
-    fun outputDroppedWhileACaptureIsPendingStillTurnsTheCarryOver() {
-        // shownWindow() leaves pane 1's capture on its way, so its output is dropped.
+    fun aReportOnReturningToAPausedTabWaitsForItsCapture() {
         val view = shownWindow()
-
-        bindings.output(1, "\u001b[?1004l".toByteArray())
-
-        assertTrue(view.output.isEmpty())
-        assertEquals(listOf(1 to false), view.remembered)
-
-        // The switch was seen in real output, so the capture on its way trusts the
-        // carry-over and lands with the mode the program set.
         answerCapture(1, TmuxPaneSize(80, 24))
+        bindings.focusReports.report(view, focused = false)
+        bindings.setQuiet(view, true)
+        view.calls.clear()
 
-        assertEquals(listOf(1 to true), view.carried)
+        bindings.setQuiet(view, false)
+        bindings.focusReports.report(view, focused = true)
+        assertTrue(view.calls.isEmpty())
+        answerCapture(1, TmuxPaneSize(80, 24), privateModes = "7,25,1004")
+
+        assertEquals(listOf("showPane 1", "sendFocus true"), view.calls)
     }
 
     @Test
-    fun outputDroppedForAPaneZoomedOutStillTurnsTheCarryOver() {
-        val view = FakeView()
-        bindings.attach(view, windowId = null, shown = true)
-        answerWindows(window(1, active = true, pane = 1, layoutText = "0000,80x24,0,0{40x24,0,0,1,40x24,40,0,2}"))
+    fun aTmuxThatDoesNotTellTheModeHasTheOldTerminalDecide() {
+        val view = shownWindow()
         answerCapture(1, TmuxPaneSize(80, 24))
-        answerCapture(2, TmuxPaneSize(80, 24))
-        // The zoom hides pane 2, whose tab keeps owning it.
-        bindings.layoutChanged(1, "0000,80x24,0,0,1")
+        view.calls.clear()
 
-        bindings.output(2, "\u001b[?1004h".toByteArray())
+        bindings.paused(1)
+        bindings.focusReports.report(view, focused = true)
+        answerCapture(1, TmuxPaneSize(80, 24), privateModes = "")
 
-        assertTrue(view.output.isEmpty())
-        assertEquals(listOf(2 to true), view.remembered)
-
-        // The switch was seen in real output, so the pane's mode is known again and the
-        // capture the unzoom starts trusts it, where a carry-over alone would not.
-        bindings.layoutChanged(1, "0000,80x24,0,0{44x24,0,0,1,44x24,44,0,2}")
-        answerCapture(1, TmuxPaneSize(44, 24))
-        answerCapture(2, TmuxPaneSize(44, 24))
-
-        assertEquals(listOf(1 to true, 2 to true), view.carried.takeLast(2))
+        assertEquals(listOf("sendFocus true", "showPane 1"), view.calls)
     }
 
     @Test
-    fun tmuxPausingAPaneZoomedOutClearsTheCarryOver() {
-        val view = FakeView()
-        bindings.attach(view, windowId = null, shown = true)
-        answerWindows(window(1, active = true, pane = 1, layoutText = "0000,80x24,0,0{40x24,0,0,1,40x24,40,0,2}"))
+    fun aReportWhileDisconnectedWaitsForTheNextCapture() {
+        val view = shownWindow()
         answerCapture(1, TmuxPaneSize(80, 24))
-        answerCapture(2, TmuxPaneSize(80, 24))
-        bindings.layoutChanged(1, "0000,80x24,0,0,1")
+        view.calls.clear()
 
-        // tmux pauses the zoomed-out pane, and what it sent while zoomed is dropped:
-        // the pane's mode is no longer known, so no tab may carry it. No capture seeds
-        // while no layout shows the pane.
-        bindings.paused(2)
-        sink.clear()
-
-        bindings.layoutChanged(1, "0000,80x24,0,0{44x24,0,0,1,44x24,44,0,2}")
-        answerCapture(1, TmuxPaneSize(44, 24))
-        answerCapture(2, TmuxPaneSize(44, 24))
-
-        assertEquals(listOf(1 to true, 2 to false), view.carried.takeLast(2))
-    }
-
-    @Test
-    fun aPaneThatMovedWindowsLosesTheTabItLeftsTrust() {
-        val first = FakeView()
-        bindings.attach(first, windowId = null, shown = true)
-        answerWindows(
-            window(1, active = true, pane = 1, layoutText = "0000,80x24,0,0{40x24,0,0,1,40x24,40,0,2}"),
-            window(2, active = false, pane = 3),
-        )
-        answerCapture(1, TmuxPaneSize(40, 24))
-        answerCapture(2, TmuxPaneSize(40, 24))
-        val second = FakeView()
-        bindings.attach(second, windowId = 2, shown = true)
-        answerCapture(3, TmuxPaneSize(80, 24))
-        sink.clear()
-
-        // break-pane moves pane 2 to window 2 — both windows report layouts — and
-        // join-pane brings it back, at a size that captures it again. The tab it left
-        // can't know its mode since the move.
-        bindings.layoutChanged(1, "0000,80x24,0,0,1")
-        bindings.layoutChanged(2, "0000,80x24,0,0{40x24,0,0,3,40x24,40,0,2}")
-        answerCapture(2, TmuxPaneSize(40, 24))
-        bindings.layoutChanged(1, "0000,80x24,0,0{44x24,0,0,1,44x24,44,0,2}")
-        answerCapture(1, TmuxPaneSize(44, 24))
-        answerCapture(2, TmuxPaneSize(44, 24))
-
-        assertEquals(2 to false, first.carried.last())
-    }
-
-    @Test
-    fun aTabNothingShowsParksItsPanesReporting() {
-        val hidden = FakeView()
-        bindings.attach(hidden, windowId = 1, shown = false)
+        attached = false
+        bindings.focusReports.report(view, focused = true)
+        assertTrue(view.calls.isEmpty())
+        bindings.forgetPanes()
+        attached = true
+        bindings.listWindows()
         answerWindows(window(1, active = true, pane = 1))
+        answerCapture(1, TmuxPaneSize(80, 24))
 
-        assertEquals(listOf(1 to false), hidden.parked)
+        assertEquals(listOf("showPane 1", "sendFocus true"), view.calls)
+    }
+
+    @Test
+    fun switchingTabsLeavesTheReportsToTmuxWithFocusEventsOn() {
+        val (first, second) = twoWindows()
+        bindings.focusReports.fromTmux = true
+
+        bindings.focus(second)
+        bindings.focusReports.report(first, focused = false)
+        bindings.focusReports.report(second, focused = true)
+
+        assertTrue(first.calls.isEmpty())
+        assertTrue(second.calls.isEmpty())
+    }
+
+    @Test
+    fun switchingTabsReportsTheFocusWithFocusEventsOff() {
+        val (first, second) = twoWindows()
+
+        bindings.focus(second)
+        bindings.focusReports.report(first, focused = false)
+        bindings.focusReports.report(second, focused = true)
+
+        assertEquals(listOf("sendFocus false"), first.calls)
+        assertEquals(listOf("sendFocus true"), second.calls)
+    }
+
+    @Test
+    fun aListOlderThanTheSelectDoesNotMoveTheCurrentWindowBack() {
+        val (first, second) = twoWindows()
+        bindings.focusReports.fromTmux = true
+
+        bindings.listWindows()
+        bindings.focus(second)
+        answerWindows(window(1, active = true, pane = 1), window(2, active = false, pane = 2))
+        sink.answer(TmuxControlCommands.selectWindow(2), listOf(reply(emptyList())))
+        bindings.focusReports.report(second, focused = true)
+
+        assertTrue(first.calls.isEmpty())
+        assertTrue(second.calls.isEmpty())
+    }
+
+    /** Tabs showing windows 1 and 2, both captured, with window 1 tmux's current one and focused. */
+    private fun twoWindows(): Pair<FakeTmuxView, FakeTmuxView> {
+        val first = FakeTmuxView()
+        val second = FakeTmuxView()
+        bindings.attach(first, windowId = 1, shown = true)
+        bindings.attach(second, windowId = 2, shown = true)
+        answerWindows(window(1, active = true, pane = 1), window(2, active = false, pane = 2))
+        answerCapture(1, TmuxPaneSize(80, 24))
+        answerCapture(2, TmuxPaneSize(80, 24))
+        bindings.focusReports.report(first, focused = true)
+        first.calls.clear()
+        second.calls.clear()
+        return first to second
     }
 
     /** A tab showing window 1, an 80x24 pane 1, whose capture is on its way. */
-    private fun shownWindow(): FakeView {
-        val view = FakeView()
+    private fun shownWindow(): FakeTmuxView {
+        val view = FakeTmuxView()
         bindings.attach(view, windowId = 1, shown = true)
         answerWindows(window(1, active = true, pane = 1))
         return view
@@ -411,10 +411,15 @@ class TmuxWindowBindingsTest {
         sink.answer(TmuxControlCommands.LIST_WINDOWS, listOf(reply(lines.toList())))
     }
 
-    private fun answerCapture(paneId: Int, size: TmuxPaneSize) {
+    private fun answerCapture(paneId: Int, size: TmuxPaneSize, privateModes: String = "7,25") {
         sink.answer(
             TmuxControlCommands.capturePane(paneId).first(),
-            listOf(reply(listOf(paneState(size))), reply(emptyList()), reply(emptyList()), reply(emptyList())),
+            listOf(
+                reply(listOf(paneState(size, privateModes))),
+                reply(emptyList()),
+                reply(emptyList()),
+                reply(emptyList()),
+            ),
         )
     }
 
@@ -426,14 +431,13 @@ class TmuxWindowBindingsTest {
         rows: Int = 24,
         index: Int = id,
         name: String = "zsh",
-        layoutText: String? = null,
-    ): String = "@$id $index ${if (active) 1 else 0} %$pane $cols $rows ${layoutText ?: layout(pane, cols, rows)} $name"
+    ): String = "@$id $index ${if (active) 1 else 0} %$pane $cols $rows ${layout(pane, cols, rows)} $name"
 
     private fun layout(pane: Int, cols: Int, rows: Int): String = "0000,${cols}x$rows,0,0,$pane"
 
     // A line of TmuxPaneState.FORMAT: the size, then modes that are off but for wrap.
-    private fun paneState(size: TmuxPaneSize): String =
-        "${size.cols} ${size.rows} 0 0 0 0 0 1 0 0 0 0 0 0 0 0 1 0 0 ${size.rows - 1} 0 0"
+    private fun paneState(size: TmuxPaneSize, privateModes: String): String =
+        "${size.cols} ${size.rows} 0 0 0 0 0 1 0 0 0 0 0 0 0 0 1 0 0 ${size.rows - 1} 0 0 $privateModes"
 
     private fun reply(lines: List<String>) = TmuxControlEvent.Reply(lines, failed = false)
 
@@ -490,65 +494,5 @@ class TmuxWindowBindingsTest {
         }
 
         val numbers = mutableListOf<Pair<TmuxPaneView, Int>>()
-    }
-
-    private class FakeView : TmuxPaneView {
-        val windows = mutableListOf<Int>()
-        val panes = mutableListOf<Pair<Int, TmuxPaneSize>>()
-        val carried = mutableListOf<Pair<Int, Boolean>>()
-        val parked = mutableListOf<Pair<Int, Boolean>>()
-        val resized = mutableListOf<Pair<Int, TmuxPaneSize>>()
-        val output = mutableListOf<ByteArray>()
-        val remembered = mutableListOf<Pair<Int, Boolean>>()
-
-        private var bound: Int? = null
-
-        override val windowId: Int?
-            get() = bound
-
-        // Whether the pane's terminal follows tmux on a resize, and the call it makes when it doesn't.
-        var keepsHistory = true
-        var mismatch: (() -> Unit)? = null
-
-        override fun bindWindow(windowId: Int) {
-            bound = windowId
-            windows += windowId
-        }
-
-        override fun nameWindow(label: String) {
-            labels += label
-        }
-
-        val labels = mutableListOf<String>()
-
-        override fun showLayout(layout: TmuxWindowLayout, activePane: Int) = Unit
-
-        override fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray, carryFocus: Boolean) {
-            panes += paneId to size
-            carried += paneId to carryFocus
-        }
-
-        override fun resizePane(
-            paneId: Int,
-            state: TmuxPaneState,
-            historyTail: List<String>,
-            normalScreen: List<String>,
-            screen: List<String>,
-            onMismatch: () -> Unit,
-        ) {
-            if (keepsHistory) resized += paneId to state.size else mismatch = onMismatch
-        }
-
-        override fun paneOutput(paneId: Int, data: ByteArray) {
-            output += data
-        }
-
-        override fun rememberFocus(paneId: Int, reporting: Boolean) {
-            remembered += paneId to reporting
-        }
-
-        override fun setFocusReporting(paneId: Int, on: Boolean) {
-            parked += paneId to on
-        }
     }
 }
