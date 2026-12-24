@@ -30,6 +30,17 @@ internal data class TerminalProgress(val state: Int, val percent: Int) {
     }
 }
 
+/** A kitty (OSC 99) notification: [close] cancels the earlier one with the same [id]. */
+internal data class KittyNotification(val id: String, val title: String, val body: String, val close: Boolean) {
+    companion object {
+        const val REMOVE = 0
+        const val SET = 1
+        const val ERROR = 2
+        const val INDETERMINATE = 3
+        const val PAUSE = 4
+    }
+}
+
 /**
  * Posts the notifications terminal programs ask for the moment they arrive, as a
  * heads-up banner over whatever is on screen — the same way desktop terminals do.
@@ -68,6 +79,44 @@ internal class TerminalNotifier private constructor(private val context: Context
         }
         manager.notify(nextNotificationId.getAndIncrement(), builder.build())
     }
+
+    /** Posts kitty notifications: [KittyNotification.close] cancels the id, the rest show as heads-up. */
+    // canPost() has just checked POST_NOTIFICATIONS; lint cannot see through the helper.
+    @SuppressLint("MissingPermission")
+    fun postKitty(tabTitle: String?, notifications: List<KittyNotification>) {
+        val manager = NotificationManagerCompat.from(context)
+        if (!canPost(manager)) return
+        ensureChannel(manager)
+        for (notification in notifications) {
+            val id = kittyNotificationId(notification.id)
+            if (notification.close) {
+                manager.cancel(id)
+                continue
+            }
+            // Kitty spec: a notification without a title uses its body as the title.
+            val title = when {
+                notification.title.isNotBlank() -> notification.title
+                notification.body.isNotBlank() -> notification.body
+                else -> tabTitle?.takeIf { it.isNotBlank() } ?: context.getString(R.string.app_name)
+            }
+            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setAutoCancel(true)
+                .setContentIntent(tapIntent())
+            if (notification.title.isNotBlank() && notification.body.isNotBlank()) {
+                builder.setContentText(notification.body)
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(notification.body))
+            }
+            // A repeat of the same kitty id replaces the notification on screen.
+            manager.notify(id, builder.build())
+        }
+    }
+
+    // Kitty ids live in their own positive id range, away from the counter ids
+    // and from the negative progress ids.
+    private fun kittyNotificationId(id: String): Int = ((id.hashCode() and 0x7fffffff) ushr 1) + 0x40000000
 
     /**
      * Mirrors a tab's OSC 9;4 progress as a quiet notification that updates in
@@ -205,4 +254,25 @@ private fun readLengthPrefixed(buffer: ByteBuffer): String? {
     val chunk = ByteArray(length)
     buffer.get(chunk)
     return String(chunk, Charsets.UTF_8)
+}
+
+/**
+ * Decodes the buffer [GhosttyBridge.nativeDrainKittyNotifications] returns: the count,
+ * then per record the close flag and the length-prefixed id, title, and body. A
+ * malformed tail keeps what decoded before it.
+ */
+internal fun decodeKittyNotifications(bytes: ByteArray): List<KittyNotification> {
+    val buffer = ByteBuffer.wrap(bytes)
+    if (buffer.remaining() < Int.SIZE_BYTES) return emptyList()
+    val count = buffer.int.coerceIn(0, 64)
+    val result = ArrayList<KittyNotification>(count)
+    repeat(count) {
+        if (buffer.remaining() < 1) return result
+        val close = buffer.get().toInt() == 1
+        val id = readLengthPrefixed(buffer) ?: return result
+        val title = readLengthPrefixed(buffer) ?: return result
+        val body = readLengthPrefixed(buffer) ?: return result
+        result += KittyNotification(id, title, body, close)
+    }
+    return result
 }

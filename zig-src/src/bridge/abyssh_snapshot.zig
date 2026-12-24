@@ -5,6 +5,7 @@ const key_encode_options = @import("key_encode_options.zig");
 const ghostty = @import("ghostty-vt");
 const image_record = @import("kitty_image_record.zig");
 const kitty_image_cache = @import("kitty_image_cache.zig");
+const kitty_notifications = @import("kitty_notifications.zig");
 const zignal_png = @import("zignal_png.zig");
 const image_downscale = @import("image_downscale.zig");
 const hardware_image = @import("hardware_image.zig");
@@ -194,6 +195,7 @@ const AbysshTerminal = struct {
     notification_count: usize = 0,
     progress: AbysshProgress = .{ .state = 0, .progress = -1 },
     progress_dirty: bool = false,
+    kitty: kitty_notifications.KittyNotifications,
     // When the app's current synchronized output hold (mode 2026) began, in
     // monotonic milliseconds. The render state keeps the last finished frame
     // until the hold ends or runs past sync_hold_timeout_ms.
@@ -615,6 +617,7 @@ fn createTerminal(cols: c.jint, rows: c.jint, max_scrollback_bytes: c.jint) !*Ab
         .stream_handler = undefined,
         .stream = undefined,
         .image_cache = .init(allocator),
+        .kitty = kitty_notifications.KittyNotifications.init(allocator),
         .cols = init_cols,
         .rows = init_rows,
         .cell_width = 1,
@@ -652,6 +655,7 @@ fn abyssh_destroy_terminal(handle: c.jlong) void {
     if (terminal.title) |buf| allocator.free(buf);
     if (terminal.pwd) |buf| allocator.free(buf);
     if (terminal.clipboard) |buf| allocator.free(buf);
+    terminal.kitty.deinit();
     for (terminal.notifications) |maybe| if (maybe) |notification| freeNotification(notification);
     terminal.render_state.deinit(allocator);
     terminal.stream.deinit();
@@ -873,6 +877,14 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     terminal.progress_dirty = false;
     const state_progress = [_]c.jint{ @intCast(terminal.progress.state), terminal.progress.progress };
     return jni_util.newIntArray(env, &state_progress);
+}
+
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeDrainKittyNotifications(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jbyteArray {
+    _ = thiz;
+    const terminal = abysshFromHandle(handle) orelse return null;
+    const bytes = terminal.kitty.drain() orelse return null;
+    defer allocator.free(bytes);
+    return jni_util.newByteArray(env, bytes);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeSetColorScheme(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, scheme: c.jint) callconv(.c) void {
@@ -1648,6 +1660,11 @@ fn abyssh_write_remote(handle: c.jlong, data_ptr: [*c]const u8, data_len: usize)
     const terminal = abysshFromHandle(handle) orelse return;
     if (data_ptr == null or data_len == 0) return;
     const data = data_ptr[0..data_len];
+    terminal.kitty.feed(data);
+    if (terminal.kitty.takeResponses()) |response| {
+        defer allocator.free(response);
+        appendPtyWrite(terminal, response);
+    }
     terminal.stream.nextSlice(data);
     update_render_state(terminal);
 }

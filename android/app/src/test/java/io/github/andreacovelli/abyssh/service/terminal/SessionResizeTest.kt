@@ -26,6 +26,7 @@ class SessionResizeTest {
                 publishClipboardText = {},
                 publishNotifications = {},
                 publishProgress = {},
+                publishKitty = {},
                 scrollbackLimitBytes = { 0 },
             )
         return SessionResize(

@@ -157,6 +157,7 @@ class KittyImageRestoreTest {
             {},
             {},
             {},
+            {},
             { SCROLLBACK_BYTES },
             snapshotIntervalMs = { 0 },
             kittyImages = store,

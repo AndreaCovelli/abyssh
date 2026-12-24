@@ -69,4 +69,45 @@ class TerminalNotificationsTest {
         val decoded = decodeTerminalNotifications(out.toByteArray())
         assertTrue(decoded.isEmpty())
     }
+
+    private fun encodeKitty(vararg records: Triple<String, String, Boolean>): ByteArray {
+        val out = ByteArrayOutputStream()
+        fun int(value: Int) {
+            out.write(value ushr 24)
+            out.write(value ushr 16)
+            out.write(value ushr 8)
+            out.write(value and 0xff)
+        }
+        fun text(text: String) {
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            int(bytes.size)
+            out.write(bytes)
+        }
+        int(records.size)
+        for ((id, text, close) in records) {
+            out.write(if (close) 1 else 0)
+            text(id)
+            val (title, body) = text.split("\n")
+            text(title)
+            text(body)
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `decodes kitty records with close flags`() {
+        val decoded = decodeKittyNotifications(
+            encodeKitty(
+                Triple("build-1", "Build done\n finished", false),
+                Triple("old", "\n", true),
+            ),
+        )
+        assertEquals(listOf(KittyNotification("build-1", "Build done", " finished", false)), decoded.dropLast(1))
+        assertEquals(KittyNotification("old", "", "", true), decoded.last())
+    }
+
+    @Test
+    fun `empty kitty buffer decodes to nothing`() {
+        assertTrue(decodeKittyNotifications(ByteArray(0)).isEmpty())
+    }
 }

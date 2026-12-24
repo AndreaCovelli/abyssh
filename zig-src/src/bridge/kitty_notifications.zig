@@ -1,0 +1,451 @@
+const std = @import("std");
+const ghostty = @import("ghostty-vt");
+
+/// Kitty desktop notifications (OSC 99). Ghostty 1.4 fully parses the
+/// sequence but drops the command at the stream layer ("unimplemented OSC
+/// callback"), so this bridge-side watcher replays the same bytes through
+/// libghostty's own OSC parser and accumulates the basic subset app-side:
+/// i, d, p (title, body, close, ?), e=1 payloads. Chunked title and body
+/// concatenate under one id, a repeat of an id replaces the notification on
+/// the Android side, and a close cancels it.
+///
+/// The scan states below only find the OSC boundaries; every byte between
+/// "99;" and the terminator goes to libghostty's parser untouched.
+const max_title_bytes = 4096;
+const max_body_bytes = 8192;
+const max_inflight = 32;
+const max_ready = 64;
+
+const Entry = struct {
+    title: std.ArrayList(u8) = .empty,
+    body: std.ArrayList(u8) = .empty,
+};
+
+const Ready = struct {
+    id: []u8,
+    title: []u8,
+    body: []u8,
+    close: bool,
+};
+
+const Scan = union(enum) {
+    ground,
+    esc,
+    prefix: void, // right after ESC], matching "99;"
+    skip: void, // another OSC, swallowed to its terminator
+    skip_esc: void, // inside a skipped OSC, saw ESC
+    kitty: void, // feeding libghostty's OSC parser
+    kitty_esc: void, // inside a kitty OSC, saw ESC
+};
+
+pub const KittyNotifications = struct {
+    allocator: std.mem.Allocator,
+    scan: Scan = .ground,
+    prefix_seen: usize = 0,
+    parser: ghostty.osc.Parser,
+    inflight: std.StringHashMapUnmanaged(Entry) = .empty,
+    ready: std.ArrayList(Ready) = .empty,
+    responses: std.ArrayList(u8) = .empty,
+
+    pub fn init(allocator: std.mem.Allocator) KittyNotifications {
+        return .{ .allocator = allocator, .parser = ghostty.osc.Parser.init(allocator) };
+    }
+
+    pub fn deinit(self: *KittyNotifications) void {
+        const a = self.allocator;
+        self.parser.deinit();
+        var it = self.inflight.iterator();
+        while (it.next()) |slot| {
+            a.free(slot.key_ptr.*);
+            freeEntry(a, slot.value_ptr);
+        }
+        self.inflight.deinit(a);
+        for (self.ready.items) |record| freeReady(a, record);
+        self.ready.deinit(a);
+        self.responses.deinit(a);
+    }
+
+    /// Feeds remote output bytes; collects completed notifications, close
+    /// requests, and capability query replies. Split sequences survive
+    /// across calls; a failure drops the current sequence only.
+    pub fn feed(self: *KittyNotifications, bytes: []const u8) void {
+        for (bytes) |byte| self.feedByte(byte);
+    }
+
+    fn feedByte(self: *KittyNotifications, byte: u8) void {
+        switch (self.scan) {
+            .ground => if (byte == 0x1b) {
+                self.scan = .esc;
+            },
+            .esc => switch (byte) {
+                0x1b => {},
+                ']' => {
+                    self.parser.reset();
+                    self.prefix_seen = 0;
+                    self.scan = .prefix;
+                },
+                else => self.scan = .ground,
+            },
+            .prefix => {
+                const prefix = "99;";
+                if (byte == prefix[self.prefix_seen]) {
+                    self.parser.next(byte);
+                    self.prefix_seen += 1;
+                    if (self.prefix_seen == prefix.len) self.scan = .kitty;
+                } else {
+                    self.scan = .skip;
+                }
+            },
+            .skip => switch (byte) {
+                0x07 => self.scan = .ground,
+                0x1b => self.scan = .skip_esc,
+                else => {},
+            },
+            .skip_esc => switch (byte) {
+                '\\' => self.scan = .ground,
+                0x1b => self.scan = .esc,
+                else => self.scan = .ground,
+            },
+            .kitty => switch (byte) {
+                0x07 => self.dispatch(0x07),
+                0x1b => self.scan = .kitty_esc,
+                else => self.parser.next(byte),
+            },
+            .kitty_esc => switch (byte) {
+                '\\' => self.dispatch(0x1b),
+                0x1b => {
+                    self.parser.reset();
+                    self.scan = .esc;
+                },
+                else => {
+                    self.parser.reset();
+                    self.scan = .ground;
+                },
+            },
+        }
+    }
+
+    /// The sequence terminated: let libghostty decode it and, if it is a
+    /// kitty notification, dispatch it to the accumulator.
+    fn dispatch(self: *KittyNotifications, terminator: u8) void {
+        self.scan = .ground;
+        const cmd = self.parser.end(terminator) orelse return;
+        switch (cmd.*) {
+            .kitty_desktop_notification => |osc| {
+                self.dispatchNotification(osc);
+                self.parser.reset();
+            },
+            else => {},
+        }
+    }
+
+    fn dispatchNotification(self: *KittyNotifications, osc: ghostty.osc.Command.KittyDesktopNotification) void {
+        const a = self.allocator;
+        const kind = osc.readOption(.p);
+        const id = osc.readOption(.i);
+        switch (kind) {
+            .query => {
+                const response = std.fmt.allocPrint(
+                    a,
+                    "\x1b]99;i={s}:p=?;a=focus:p=title,body,close\x1b\\",
+                    .{id orelse "0"},
+                ) catch return;
+                defer a.free(response);
+                self.responses.appendSlice(a, response) catch {};
+            },
+            .close => if (id) |i| {
+                const rid = a.dupe(u8, i) catch return;
+                const title = a.dupe(u8, "") catch {
+                    a.free(rid);
+                    return;
+                };
+                const body = a.dupe(u8, "") catch {
+                    a.free(rid);
+                    a.free(title);
+                    return;
+                };
+                // A close also discards chunks still accumulating for the id.
+                if (self.inflight.fetchRemove(i)) |kv| {
+                    var stale = kv.value;
+                    a.free(kv.key);
+                    freeEntry(a, &stale);
+                }
+                self.pushReady(.{ .id = rid, .title = title, .body = body, .close = true }) catch
+                    freeReady(a, .{ .id = rid, .title = title, .body = body, .close = true });
+            },
+            .title, .body => {
+                var text = osc.payload;
+                var owned: ?[]const u8 = null;
+                if (osc.readOption(.e)) {
+                    text = decodeBase64(a, osc.payload) catch return;
+                    owned = text;
+                }
+                defer if (owned) |decoded| a.free(decoded);
+                self.appendChunk(kind == .body, id, osc.readOption(.d), text) catch {};
+            },
+            // alive, buttons, icon, and unknown payload types: not in the
+            // supported subset, ignored.
+            else => {},
+        }
+    }
+
+    fn appendChunk(self: *KittyNotifications, is_body: bool, id: ?[]const u8, done: bool, text: []const u8) !void {
+        const a = self.allocator;
+        if (id == null) {
+            // Unnamed notifications cannot update: each is its own, done per
+            // the d default.
+            var entry = Entry{};
+            try appendEntryText(a, &entry, is_body, text);
+            try self.pushEntry("", &entry);
+            return;
+        }
+        if (!self.inflight.contains(id.?) and self.inflight.count() >= max_inflight) return;
+        const slot = try self.inflight.getOrPut(a, id.?);
+        if (!slot.found_existing) {
+            slot.key_ptr.* = a.dupe(u8, id.?) catch {
+                _ = self.inflight.remove(id.?);
+                return error.OutOfMemory;
+            };
+            slot.value_ptr.* = .{};
+        }
+        try appendEntryText(a, slot.value_ptr, is_body, text);
+        if (done) {
+            var entry = slot.value_ptr.*;
+            const key = slot.key_ptr.*;
+            _ = self.inflight.remove(id.?);
+            a.free(key);
+            try self.pushEntry(id.?, &entry);
+        }
+    }
+
+    fn appendEntryText(a: std.mem.Allocator, entry: *Entry, is_body: bool, text: []const u8) !void {
+        if (text.len == 0) return;
+        const list = if (is_body) &entry.body else &entry.title;
+        const cap: usize = if (is_body) max_body_bytes else max_title_bytes;
+        if (list.items.len + text.len > cap) return error.TooLong;
+        try list.appendSlice(a, text);
+    }
+
+    /// Moves a finished entry into the ready queue, taking its buffers.
+    fn pushEntry(self: *KittyNotifications, id: []const u8, entry: *Entry) !void {
+        const a = self.allocator;
+        if (entry.title.items.len == 0 and entry.body.items.len == 0) {
+            freeEntry(a, entry);
+            return;
+        }
+        const title = entry.title.toOwnedSlice(a) catch {
+            freeEntry(a, entry);
+            return;
+        };
+        const body = entry.body.toOwnedSlice(a) catch {
+            a.free(title);
+            freeEntry(a, entry);
+            return;
+        };
+        const id_copy = a.dupe(u8, id) catch {
+            a.free(title);
+            a.free(body);
+            return;
+        };
+        try self.pushReady(.{ .id = id_copy, .title = title, .body = body, .close = false });
+    }
+
+    fn pushReady(self: *KittyNotifications, record: Ready) !void {
+        if (self.ready.items.len >= max_ready) {
+            freeReady(self.allocator, self.ready.orderedRemove(0));
+        }
+        try self.ready.append(self.allocator, record);
+    }
+
+    /// Encodes the ready records the way nativeDrainKittyNotifications sends
+    /// them: count, then per record the close flag and length-prefixed id,
+    /// title, and body. Frees the records; null when nothing is ready. A
+    /// broken append leaves a truncated record for the decoder to drop.
+    pub fn drain(self: *KittyNotifications) ?[]u8 {
+        const a = self.allocator;
+        if (self.ready.items.len == 0) return null;
+        var out: std.ArrayList(u8) = .empty;
+        appendU32Be(a, &out, @intCast(self.ready.items.len)) catch {
+            out.deinit(a);
+            return null;
+        };
+        var broken = false;
+        for (self.ready.items) |record| {
+            if (broken) break;
+            appendU32Be(a, &out, @intCast(record.id.len)) catch {
+                broken = true;
+            };
+            if (!broken) out.appendSlice(a, record.id) catch {
+                broken = true;
+            };
+            if (!broken) out.append(a, if (record.close) 1 else 0) catch {
+                broken = true;
+            };
+            if (!broken) appendU32Be(a, &out, @intCast(record.title.len)) catch {
+                broken = true;
+            };
+            if (!broken) out.appendSlice(a, record.title) catch {
+                broken = true;
+            };
+            if (!broken) appendU32Be(a, &out, @intCast(record.body.len)) catch {
+                broken = true;
+            };
+            if (!broken) out.appendSlice(a, record.body) catch {
+                broken = true;
+            };
+        }
+        for (self.ready.items) |record| freeReady(a, record);
+        self.ready.clearRetainingCapacity();
+        return out.toOwnedSlice(a) catch {
+            out.deinit(a);
+            return null;
+        };
+    }
+
+    /// Bytes to write back to the pty (capability query replies), or null.
+    /// The caller frees the returned slice.
+    pub fn takeResponses(self: *KittyNotifications) ?[]u8 {
+        if (self.responses.items.len == 0) return null;
+        return self.responses.toOwnedSlice(self.allocator) catch null;
+    }
+};
+
+fn appendU32Be(a: std.mem.Allocator, list: *std.ArrayList(u8), value: u32) !void {
+    try list.appendSlice(a, &.{
+        @intCast(value >> 24 & 0xff),
+        @intCast(value >> 16 & 0xff),
+        @intCast(value >> 8 & 0xff),
+        @intCast(value & 0xff),
+    });
+}
+
+fn freeEntry(a: std.mem.Allocator, entry: *Entry) void {
+    entry.title.deinit(a);
+    entry.body.deinit(a);
+}
+
+fn freeReady(a: std.mem.Allocator, record: Ready) void {
+    a.free(record.id);
+    a.free(record.title);
+    a.free(record.body);
+}
+
+fn decodeBase64(a: std.mem.Allocator, payload: []const u8) ![]u8 {
+    const decoders = [_]std.base64.Base64Decoder{
+        std.base64.standard.Decoder,
+        std.base64.standard_no_pad.Decoder,
+    };
+    for (decoders) |decoder| {
+        const size = decoder.calcSizeForSlice(payload) catch continue;
+        if (size > max_body_bytes) return error.TooLong;
+        const decoded = try a.alloc(u8, size);
+        decoder.decode(decoded, payload) catch {
+            a.free(decoded);
+            continue;
+        };
+        return decoded;
+    }
+    return error.BadBase64;
+}
+
+const testing = std.testing;
+
+test "simple one-shot notification becomes title" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;;Hello world\x1b\\");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    try testing.expectEqual(@as(u32, 1), std.mem.readInt(u32, bytes[0..4], .big));
+    // count(4) + idLen(4) + flags(1) + titleLen(4) = 13, then the title.
+    try testing.expectEqualStrings("Hello world", bytes[13..][0..11]);
+}
+
+test "chunked title and body under one id complete on the default done flag" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=1:d=0;Hello world\x1b\\");
+    try testing.expect(k.drain() == null);
+    k.feed("\x1b]99;i=1:p=body;This is cool\x1b\\");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    try testing.expect(std.mem.indexOf(u8, bytes, "1") != null);
+    try testing.expect(std.mem.indexOf(u8, bytes, "Hello world") != null);
+    try testing.expect(std.mem.indexOf(u8, bytes, "This is cool") != null);
+}
+
+test "close request carries the id and a flag" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=test-1:p=close;\x1b\\");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    // count(4) + idLen(4) + id("test-1") = 14; the flags byte follows.
+    try testing.expect(bytes[14] == 1);
+}
+
+test "close discards chunks still accumulating for the id" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=up:d=0;partial\x1b\\");
+    k.feed("\x1b]99;i=up:p=close;\x1b\\");
+    k.feed("\x1b]99;i=up:d=1;more\x1b\\");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    try testing.expect(bytes[10] == 1);
+}
+
+test "base64 payload decodes" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;e=1;SGVsbG8=\x1b\\");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    try testing.expect(std.mem.indexOf(u8, bytes, "Hello") != null);
+}
+
+test "capability query writes a pty response and nothing to drain" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=q1:p=?;\x1b\\");
+    try testing.expect(k.drain() == null);
+    const response = k.takeResponses().?;
+    defer testing.allocator.free(response);
+    try testing.expect(std.mem.indexOf(u8, response, "i=q1") != null);
+    try testing.expect(std.mem.indexOf(u8, response, "p=title,body,close") != null);
+}
+
+test "sequence split across feeds still parses" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=");
+    k.feed("split:d=0;Hel");
+    k.feed("lo\x1b\\");
+    try testing.expect(k.drain() == null);
+    k.feed("\x1b]99;i=split:p=body; world\x1b\\");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    try testing.expect(std.mem.indexOf(u8, bytes, "split") != null);
+    try testing.expect(std.mem.indexOf(u8, bytes, "Hello") != null);
+    try testing.expect(std.mem.indexOf(u8, bytes, " world") != null);
+}
+
+test "other OSC sequences are swallowed without breaking the next kitty one" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]52;c;base64junk\x1b\\");
+    k.feed("\x1b[2J");
+    k.feed("\x1b]99;;After others\x1b\\");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    try testing.expect(std.mem.indexOf(u8, bytes, "After others") != null);
+}
+
+test "bel terminator works like ST" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;;Bell terminated\x07");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    try testing.expect(std.mem.indexOf(u8, bytes, "Bell terminated") != null);
+}

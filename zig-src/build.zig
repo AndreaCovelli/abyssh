@@ -300,6 +300,17 @@ pub fn build(b: *std.Build) void {
         }),
     });
     test_step.dependOn(&b.addRunArtifact(sftp_paths_tests).step);
+    const kitty_notifications_module = b.createModule(.{
+        .root_source_file = b.path("src/bridge/kitty_notifications.zig"),
+        .target = host,
+        .link_libc = true,
+    });
+    kitty_notifications_module.addImport("ghostty-vt", b.dependency("ghostty", .{
+        .target = host,
+        .simd = false,
+    }).module("ghostty-vt"));
+    const kitty_notifications_tests = b.addTest(.{ .name = "kitty-notifications-tests", .root_module = kitty_notifications_module });
+    test_step.dependOn(&b.addRunArtifact(kitty_notifications_tests).step);
     const jump_relay_tests = b.addTest(.{
         .name = "ssh-jump-relay-tests",
         .root_module = b.createModule(.{

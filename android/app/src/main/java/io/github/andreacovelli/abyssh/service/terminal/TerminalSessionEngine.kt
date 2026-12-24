@@ -30,6 +30,7 @@ class TerminalSessionEngine internal constructor(
     publishClipboardText: (String) -> Unit,
     publishNotifications: (List<TerminalNotification>) -> Unit,
     publishProgress: (TerminalProgress) -> Unit,
+    publishKitty: (List<KittyNotification>) -> Unit,
     kittyImages: KittyImageStore,
     // The scrollback budget in bytes, read each time the terminal is created.
     scrollbackLimitBytes: () -> Int,
@@ -94,6 +95,7 @@ class TerminalSessionEngine internal constructor(
                         publishClipboardText,
                         publishNotifications,
                         publishProgress,
+                        publishKitty,
                         scrollbackLimitBytes,
                         onPublished,
                         snapshotIntervalMs,
@@ -118,6 +120,7 @@ class TerminalSessionEngine internal constructor(
                 publishClipboardText,
                 publishNotifications,
                 publishProgress,
+                publishKitty,
                 scrollbackLimitBytes,
                 snapshotIntervalMs = snapshotIntervalMs,
                 echoPredictionMode = echoPredictionMode,

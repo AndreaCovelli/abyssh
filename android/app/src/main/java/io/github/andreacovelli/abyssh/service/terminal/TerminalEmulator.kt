@@ -50,6 +50,7 @@ internal class TerminalEmulator(
     private val publishClipboardText: (String) -> Unit,
     private val publishNotifications: (List<TerminalNotification>) -> Unit,
     private val publishProgress: (TerminalProgress) -> Unit,
+    private val publishKitty: (List<KittyNotification>) -> Unit,
     private val scrollbackLimitBytes: () -> Int,
     // Runs after each update to [state], as when a tmux pane's terminal feeds its window's view.
     private val onPublished: () -> Unit = {},
@@ -331,6 +332,7 @@ internal class TerminalEmulator(
         bridge.nativePollClipboard(handle)?.let { publishClipboard(it.toString(Charsets.UTF_8)) }
         bridge.nativeDrainNotifications(handle)?.let { publishNotifications(decodeTerminalNotifications(it)) }
         bridge.nativePollProgress(handle)?.let { publishProgress(TerminalProgress(it[0], it[1])) }
+        bridge.nativeDrainKittyNotifications(handle)?.let { publishKitty(decodeKittyNotifications(it)) }
         return bridge.nativeDrainBellCount(handle)
     }
 
