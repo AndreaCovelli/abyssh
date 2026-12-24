@@ -1,6 +1,7 @@
 package io.github.andreacovelli.abyssh.service.multiplexer.tmux
 
 import io.github.andreacovelli.abyssh.service.multiplexer.TmuxMultiplexer
+import io.github.andreacovelli.abyssh.service.multiplexer.posixShell
 import io.github.andreacovelli.abyssh.service.multiplexer.shellQuote
 
 private const val SEND_KEYS_CHUNK_BYTES = 256
@@ -60,15 +61,12 @@ internal object TmuxControlCommands {
         startControlMode("attach-session -t", "=$sessionName")
     }
 
-    /**
-     * Runs `tmux -CC` [command] with [target] as its last argument. The login shell, which
-     * may not be a POSIX one, only starts `sh` with quoted arguments; `sh` picks the TERM.
-     */
+    /** Runs `tmux -CC` [command] with [target] as its last argument and a TERM the server knows. */
     private fun startControlMode(command: String, target: String): String {
         val script = "if infocmp $CONTROL_CLIENT_TERM >/dev/null 2>&1; " +
             "then term=$CONTROL_CLIENT_TERM; else term=$FALLBACK_CLIENT_TERM; fi; " +
             "exec env TERM=\$term tmux -CC $command \"\$1\""
-        return "exec sh -c ${shellQuote(script)} sh ${shellQuote(target)}"
+        return posixShell(script, target)
     }
 
     /**
