@@ -196,8 +196,11 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
     }
 
     fun onFocusChanged(focused: Boolean) {
-        if (!focusGate.pass(focused)) return
-        activeEngine?.sendFocusEvent(focused)
+        val engine = activeEngine ?: return
+        // One gate per tab: the state a switch left behind belongs to the tab it was
+        // sent to, not to the tab that is active now.
+        if (!focusGates.getOrPut(engine) { FocusGate() }.pass(focused)) return
+        engine.sendFocusEvent(focused)
     }
 
     fun onColorSchemeChanged(isDark: Boolean) {
@@ -209,7 +212,8 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
     }
 
     // Reports come from the input view's focus listener and from the window's focus.
-    private val focusGate = FocusGate()
+    // A new tab carries its own gate, so a session opening a new terminal starts clean.
+    private val focusGates = mutableMapOf<TerminalSessionEngine, FocusGate>()
 
     private val activeEngine: TerminalSessionEngine?
         get() = sessionRepository.activeTab.value?.engine

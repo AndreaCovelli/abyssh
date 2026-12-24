@@ -97,7 +97,9 @@ internal class TerminalInputController(
         onPrefixChord = { if (live) abysshKeys.togglePrefix() }
         onCapsLockChanged = { capsLockOn = it }
         onUnicodeEntryChanged = { unicodeEntry = it }
-        setOnFocusChangeListener { _, hasFocus -> onFocusChanged(hasFocus) }
+        // The terminal hears the view's focus with the window's together, so a blur
+        // that went to the search bar or a tab manager reaches it too.
+        setOnFocusChangeListener { view, hasFocus -> onFocusChanged(hasFocus && view.hasWindowFocus()) }
         inputView = this
     }
 
@@ -285,9 +287,10 @@ internal class TerminalInputController(
     /** A hardware shortcut chord: the same command as tapping the shortcuts key and then [key]. */
     private fun onShortcutChord(key: Char): Boolean = live && abysshKeys.runShortcut(key)
 
-    private fun onFocusChanged(hasFocus: Boolean) {
-        if (live) input.onFocusChanged(hasFocus)
-        if (hasFocus) requestFocus()
+    /** [focused] is the input view's focus and the window's together. */
+    private fun onFocusChanged(focused: Boolean) {
+        if (live) input.onFocusChanged(focused)
+        if (focused) requestFocus()
     }
 
     private fun releaseHeldShortcutKey(key: Int, action: Int): Boolean {

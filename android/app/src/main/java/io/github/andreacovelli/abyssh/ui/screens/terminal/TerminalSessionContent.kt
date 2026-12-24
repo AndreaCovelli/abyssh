@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -253,10 +254,11 @@ private fun rememberFilesShortcut(vm: TerminalViewModel, filesSupported: Boolean
  * Shows the keyboard while the terminal pane is on screen, and hides it when the pane
  * leaves for the file browser or another screen. The keyboard would otherwise stay up
  * after its input view is gone, with nothing to type into. The keyboard asked for beside
- * a physical one goes too, even if it never came up. The terminal hears where the
- * window's focus went once it is [live]: HOME, another app, the screen off, a system
- * surface, or a split-screen pane taking the focus blur it, and coming back refocuses
- * it, the way leaving for the server list and returning already do.
+ * a physical one goes too, even if it never came up. The terminal hears the window's
+ * focus together with the input view's own once it is [live]: HOME, another app, the
+ * screen off, a system surface, or a split-screen pane taking the window blur it, and
+ * coming back refocuses it, the way leaving for the server list and returning already
+ * do. A focus that went to the search bar or a tab manager keeps the terminal blurred.
  */
 @Composable
 private fun TerminalKeyboardEffect(vm: TerminalViewModel, input: TerminalInputController, live: Boolean) {
@@ -267,15 +269,27 @@ private fun TerminalKeyboardEffect(vm: TerminalViewModel, input: TerminalInputCo
     // The window, not the input view, is what loses the focus: the view keeps it while
     // the app is backgrounded, so only the window reports HOME and its like.
     var windowFocused by remember(hostView) { mutableStateOf(hostView.hasWindowFocus()) }
+    val liveNow by rememberUpdatedState(live)
     DisposableEffect(hostView) {
-        val observer = ViewTreeObserver.OnWindowFocusChangeListener { focused -> windowFocused = focused }
+        val observer = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+            windowFocused = focused
+            // The input view may have given its focus to the search bar or a tab
+            // manager, so the terminal hears the two combined. The call goes straight
+            // from the listener, not through this state: a blur that lands at ON_STOP
+            // meets no frame until the screen returns, and recomposition would hold
+            // it back for all that time.
+            if (liveNow) vm.input.onFocusChanged(focused && input.inputView?.isFocused == true)
+        }
         hostView.viewTreeObserver.addOnWindowFocusChangeListener(observer)
         onDispose { hostView.viewTreeObserver.removeOnWindowFocusChangeListener(observer) }
     }
     LaunchedEffect(input) { input.requestFocus() }
-    // TerminalInput leaves repeats of one state out, so this never doubles the
-    // reports the input view's focus listener sends.
-    LaunchedEffect(input, live, windowFocused) { if (live) vm.input.onFocusChanged(windowFocused) }
+    // The screen coming alive reports the combined state once; the input view's focus
+    // listener reports its own changes. TerminalInput leaves repeats of one state out,
+    // so neither doubles the other.
+    LaunchedEffect(input, live) {
+        if (live) vm.input.onFocusChanged(windowFocused && input.inputView?.isFocused == true)
+    }
     DisposableEffect(input, hostView, context) {
         onDispose {
             input.hideKeyboard(hostView.windowToken)
