@@ -6,6 +6,8 @@ import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.model.UiText
 import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerAvailability
 import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerCommandResult
+import io.github.andreacovelli.abyssh.service.multiplexer.TmuxMultiplexer
+import io.github.andreacovelli.abyssh.service.multiplexer.posixShell
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,8 +16,11 @@ import org.junit.Test
 
 class RemoteMultiplexerProbeTest {
     @Test
-    fun exitEnvelopePrintsTheExitCodeAfterTheCommand() {
-        assertEquals("tmux ls; printf '\nABYSSH_EXIT:%s\n' \"\$?\"", withExitEnvelope("tmux ls"))
+    fun exitEnvelopeRunsTheCommandInShAndPrintsItsExitCode() {
+        assertEquals(
+            "exec sh -c 'tmux ls; printf '\\''\nABYSSH_EXIT:%s\n'\\'' \"\$?\"' sh",
+            withExitEnvelope("tmux ls"),
+        )
     }
 
     @Test
@@ -68,7 +73,10 @@ class RemoteMultiplexerProbeTest {
     @Test
     fun startupCommandNeedsASupportedMultiplexerAndASessionName() {
         val spec = TabSpec(multiplexer = MultiplexerType.Tmux, multiplexerSessionName = "abyssh-1")
-        assertTrue(spec.multiplexerStartupCommand().orEmpty().contains("abyssh-1"))
+        assertEquals(
+            posixShell(TmuxMultiplexer.launchPlain("abyssh-1", create = true)),
+            spec.multiplexerStartupCommand(),
+        )
         assertNull(spec.copy(multiplexerSessionName = " ").multiplexerStartupCommand())
         assertNull(spec.copy(multiplexer = null).multiplexerStartupCommand())
         assertNull(spec.copy(multiplexer = MultiplexerType.Zellij).multiplexerStartupCommand())

@@ -7,4 +7,12 @@ package io.github.andreacovelli.abyssh.service.multiplexer
  */
 internal fun shellQuote(value: String): String = "'" + value.replace(QUOTE_OR_BACKSLASH, "'\\\\$0'") + "'"
 
+/**
+ * The command that runs [script] in `sh`, with [args] as `$1` and up. The server hands
+ * commands to the login shell, which may not be a POSIX one, such as fish; it only has to
+ * parse quoted words here.
+ */
+internal fun posixShell(script: String, vararg args: String): String =
+    (listOf("exec sh -c", shellQuote(script), "sh") + args.map(::shellQuote)).joinToString(" ")
+
 private val QUOTE_OR_BACKSLASH = Regex("['\\\\]")
