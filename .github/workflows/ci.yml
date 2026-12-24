@@ -301,10 +301,13 @@ jobs:
             args=(dev34DebugAndroidTest)
           fi
           # The emulator reaches the server over adb, because its Wi-Fi can drop. Gradle
-          # boots it during the build, so keep asking for the forward until the tests end.
-          # adb fails until then, which would end the loop under the step's `bash -e`.
+          # boots it during the build, on a port that varies, so keep forwarding on every
+          # emulator until the tests end. A failed adb call must not end the loop.
+          adb="$ANDROID_HOME/platform-tools/adb"
           while sleep 1; do
-            "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 reverse tcp:2222 tcp:2222 || true
+            for serial in $("$adb" devices | grep -o '^emulator-[0-9]*'); do
+              "$adb" -s "$serial" reverse tcp:2222 tcp:2222 || true
+            done
           done >/dev/null 2>&1 &
           forward=$!
           trap 'kill "$forward"' EXIT
