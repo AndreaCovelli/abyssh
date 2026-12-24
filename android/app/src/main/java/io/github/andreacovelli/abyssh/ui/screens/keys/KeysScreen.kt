@@ -1,6 +1,6 @@
 package io.github.andreacovelli.abyssh.ui.screens.keys
 
-import android.content.Context
+import android.content.ContentResolver
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -289,7 +289,7 @@ internal fun ImportKeyDialog(onConfirm: (String, String) -> Unit, onDismiss: () 
         rememberPickerLauncher(contract = ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@rememberPickerLauncher
             scope.launch {
-                val content = withContext(Dispatchers.IO) { readKeyFile(context, uri) }
+                val content = withContext(Dispatchers.IO) { readKeyFile(context.contentResolver, uri) }
                 if (content.isNullOrBlank()) {
                     Toast.makeText(
                         context,
@@ -462,4 +462,4 @@ private fun DeleteKeyDialog(item: KeyListItem, onConfirm: () -> Unit, onDismiss:
 private const val MAX_KEY_FILE_BYTES = 64 * 1024
 
 /** The text of the key file at [uri], or null when it can't be read or is too large to be a key. */
-private fun readKeyFile(context: Context, uri: Uri): String? = readTextFile(context, uri, MAX_KEY_FILE_BYTES)
+private fun readKeyFile(resolver: ContentResolver, uri: Uri): String? = readTextFile(resolver, uri, MAX_KEY_FILE_BYTES)

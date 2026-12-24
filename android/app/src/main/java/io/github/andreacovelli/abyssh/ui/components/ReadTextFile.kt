@@ -1,11 +1,11 @@
 package io.github.andreacovelli.abyssh.ui.components
 
-import android.content.Context
+import android.content.ContentResolver
 import android.net.Uri
 
 /** The text of the file at [uri], or null when it can't be read or is over [maxBytes]. */
-internal fun readTextFile(context: Context, uri: Uri, maxBytes: Int): String? = runCatching {
-    context.contentResolver.openInputStream(uri)?.use { input ->
+internal fun readTextFile(resolver: ContentResolver, uri: Uri, maxBytes: Int): String? = runCatching {
+    resolver.openInputStream(uri)?.use { input ->
         val buffer = ByteArray(maxBytes + 1)
         var size = 0
         while (size < buffer.size) {

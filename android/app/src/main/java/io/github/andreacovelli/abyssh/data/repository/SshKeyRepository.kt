@@ -1,6 +1,8 @@
 package io.github.andreacovelli.abyssh.data.repository
 
 import android.database.sqlite.SQLiteConstraintException
+import androidx.room.withTransaction
+import io.github.andreacovelli.abyssh.data.db.AppDatabase
 import io.github.andreacovelli.abyssh.data.db.SshKeyDao
 import io.github.andreacovelli.abyssh.data.uniqueName
 import io.github.andreacovelli.abyssh.model.SshKey
@@ -14,7 +16,8 @@ private const val DEFAULT_GENERATED_KEY_NAME = "android-ed25519"
 private const val MAX_INSERT_ATTEMPTS = 5
 
 class SshKeyRepository(
-    private val dao: SshKeyDao,
+    private val db: AppDatabase,
+    private val dao: SshKeyDao = db.sshKeyDao(),
     private val keyGenerator: Ed25519KeyGenerator = Ed25519KeyGenerator(),
     private val keyImporter: SshKeyImporter = SshKeyImporter(),
 ) {
@@ -22,7 +25,11 @@ class SshKeyRepository(
 
     suspend fun getById(id: Long): SshKey? = dao.getById(id)
 
-    suspend fun deleteById(id: Long) = dao.deleteById(id)
+    /** Deletes key [id], and clears it and its passphrase from the hosts that use it. */
+    suspend fun delete(id: Long) = db.withTransaction {
+        db.hostProfileDao().clearKeyReference(id)
+        dao.deleteById(id)
+    }
 
     /** Generates a new keypair without inserting it yet, using a currently unused name. */
     suspend fun generateUnsaved(nameHint: String, passphrase: String = ""): KeyGenerationResult {
