@@ -509,6 +509,22 @@ test "sequence split across feeds still parses" {
     try testing.expect(std.mem.indexOf(u8, bytes, " world") != null);
 }
 
+test "storm of three one-shots plus a body repeat yields four records" {
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=A1:a=report:c=1;p=title;CPU\x1b\\" ++
+        "\x1b]99;i=A2:a=report:c=1;p=title;Disk\x1b\\" ++
+        "\x1b]99;i=A3:a=report:c=1;p=title;Mem\x1b\\" ++
+        "\x1b]99;i=A1:a=report:c=1:p=body;tap any\x1b\\");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    try testing.expectEqual(@as(u32, 4), std.mem.readInt(u32, bytes[0..4], .big));
+    try testing.expect(std.mem.indexOf(u8, bytes, "CPU") != null);
+    try testing.expect(std.mem.indexOf(u8, bytes, "Disk") != null);
+    try testing.expect(std.mem.indexOf(u8, bytes, "Mem") != null);
+    try testing.expect(std.mem.indexOf(u8, bytes, "tap any") != null);
+}
+
 test "other OSC sequences are swallowed without breaking the next kitty one" {
     var k = KittyNotifications.init(testing.allocator);
     defer k.deinit();

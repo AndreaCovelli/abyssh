@@ -138,9 +138,7 @@ internal class TerminalNotifier private constructor(private val context: Context
         }
     }
 
-    // Kitty ids live in their own positive id range, away from the counter ids
-    // and from the negative progress ids.
-    private fun kittyNotificationId(id: String): Int = ((id.hashCode() and 0x7fffffff) ushr 1) + 0x40000000
+    // Kitty ids map into their own positive id range — kittyNotificationId.
 
     /**
      * Mirrors a tab's OSC 9;4 progress as a quiet notification that updates in
@@ -345,3 +343,13 @@ internal fun decodeKittyNotifications(bytes: ByteArray): List<KittyNotification>
     }
     return result
 }
+
+/**
+ * Maps a kitty id to the notification id it posts under: its own positive range,
+ * away from the counter ids and from the negative progress ids. The low hash bits
+ * stay: dropping any of them collapses ids that differ in a low bit ("S1"/"S2")
+ * onto one notification, and a later one replaces the other on screen. Only the
+ * top hash bit folds, which needs hashes 2^30 apart to collide — outside the ids
+ * programs actually use.
+ */
+internal fun kittyNotificationId(id: String): Int = (id.hashCode() and 0x3fffffff) + 0x20000000
