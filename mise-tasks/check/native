@@ -63,8 +63,9 @@ if [ -n "${CI:-}" ] || [ -z "${ANDROID_NDK_HOME:-}" ]; then
   fi
 fi
 
-mise run native "-Dtarget=$target"
-(cd zig-src && zig build test)
+# One Zig invocation, so that the tests compile on the cores that the library leaves
+# idle: LLVM optimizes and links it mostly on one thread.
+mise run native "-Dtarget=$target" test
 
 nm_tool=$(compgen -G "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/*/bin/llvm-nm" | head -n1 || true)
 nm_tool="${nm_tool:-nm}"
