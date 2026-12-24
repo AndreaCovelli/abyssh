@@ -27,7 +27,9 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      validated: ${{ steps.earlier.outputs.validated }}
+      # A PR ran only the suites its own changes need, so its result stands for the
+      # whole tree only when the commit before it had passed.
+      validated: ${{ steps.earlier.outputs.validated == 'true' && steps.base.outputs.sha == github.event.before }}
       docs: ${{ steps.select.outputs.docs }}
       actions: ${{ steps.select.outputs.actions }}
       android: ${{ steps.select.outputs.android }}
@@ -43,11 +45,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Comparing with the previous commit would let an unrelated push turn main
+      # green after a failed one.
+      - name: Find the last commit that passed
+        id: base
+        uses: AndreaCovelli/repo-baseline/.github/actions/last-green@3cca04e232c6184a9aefe1d70df940a98ba3fa0c # AndreaCovelli/repo-baseline#12
+
       - name: Select suites
         id: select
         env:
-          # Manual runs and force pushes have no base and run every suite.
-          BASE: ${{ github.event.pull_request.base.sha || (!github.event.forced && github.event.before) || '' }}
+          # Manual runs, force pushes, and pushes with no earlier pass have no base
+          # and run every suite.
+          BASE: ${{ github.event.pull_request.base.sha || steps.base.outputs.sha || '' }}
         run: python3 .github/ci/suites.py
 
       - name: Look for an earlier validation
