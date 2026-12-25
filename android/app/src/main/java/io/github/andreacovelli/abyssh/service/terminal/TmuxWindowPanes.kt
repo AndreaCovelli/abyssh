@@ -76,8 +76,8 @@ internal class TmuxWindowPanes(
 
     /**
      * Replaces pane [paneId]'s terminal with a blank one of [size], keeping its Kitty
-     * images, and writes [seed] into it. A pane captured again, as after a resize, stays
-     * the same number of rows from the bottom it was scrolled to.
+     * images and progress, and writes [seed] into it. A pane captured again, as after a
+     * resize, stays the same number of rows from the bottom it was scrolled to.
      */
     fun showPane(
         paneId: Int,
@@ -91,8 +91,8 @@ internal class TmuxWindowPanes(
         val rowsAboveBottom = emulator.rowsAboveBottom()
         pane.passthrough.reset()
         emulator.geometry = paneGeometry(size)
-        // The pane's programs still count on the images they sent.
-        emulator.open(carryImages = true, imagePrefix = imagePrefix, uncertain = uncertain)
+        // The pane's programs still run, and count on the images they sent.
+        emulator.open(carry = true, imagePrefix = imagePrefix, uncertain = uncertain)
         emulator.writeRemote(seed)
         emulator.drainPtyWrites()
         if (rowsAboveBottom > 0) emulator.scrollToRowsAboveBottom(rowsAboveBottom)
@@ -139,13 +139,27 @@ internal class TmuxWindowPanes(
         val emulator = pane.emulator
         val wasImageLoading = emulator.isImageLoading()
         emulator.writeRemote(pane.passthrough.unwrap(data))
-        emulator.alerts.drainReplies().takeIf { it.isNotEmpty() }?.let { sendKeys(paneId, it) }
+        sendKittyReplies(paneId, emulator)
         emulator.drainPtyWrites()
         val isImageLoading = emulator.isImageLoading()
         when {
             wasImageLoading && !isImageLoading -> emulator.requestSnapshot(force = true)
             !isImageLoading -> emulator.requestSnapshot()
         }
+    }
+
+    /**
+     * Reads the notifications and progress in [data] without drawing it, since the capture
+     * on its way has only its text. A pane without a terminal yet can't read them.
+     */
+    fun scanOutput(paneId: Int, data: ByteArray) {
+        val pane = panes[paneId]?.takeIf { it.emulator.isOpen } ?: return
+        pane.emulator.alerts.scan(pane.passthrough.unwrap(data))
+        sendKittyReplies(paneId, pane.emulator)
+    }
+
+    private fun sendKittyReplies(paneId: Int, emulator: TerminalEmulator) {
+        emulator.alerts.drainReplies().takeIf { it.isNotEmpty() }?.let { sendKeys(paneId, it) }
     }
 
     /** Takes the view's cell size; each pane keeps its own grid until tmux resizes it. */

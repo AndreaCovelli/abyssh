@@ -57,7 +57,7 @@ class TmuxWindowBindingsTest {
     }
 
     @Test
-    fun aCaptureFillsThePaneAndDropsTheOutputBeforeIt() {
+    fun aCaptureFillsThePaneAndTheOutputBeforeItIsOnlyScanned() {
         val view = shownWindow()
 
         bindings.output(1, byteArrayOf(1))
@@ -65,6 +65,7 @@ class TmuxWindowBindingsTest {
         bindings.output(1, byteArrayOf(2))
 
         assertEquals(listOf(1 to TmuxPaneSize(80, 24)), view.panes)
+        assertEquals(listOf(1.toByte()), view.scanned.map { it.single() })
         assertEquals(listOf(2.toByte()), view.output.map { it.single() })
     }
 

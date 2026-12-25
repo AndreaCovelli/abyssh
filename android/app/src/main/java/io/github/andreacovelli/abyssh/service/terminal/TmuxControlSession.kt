@@ -78,6 +78,9 @@ internal interface TmuxPaneView {
 
     fun paneOutput(paneId: Int, data: ByteArray)
 
+    /** Reads the notifications and progress in [data], which a capture on its way replaces on screen. */
+    fun scanOutput(paneId: Int, data: ByteArray)
+
     /** Tells the active pane's program that it gained or lost the focus, if it asked for focus events. */
     fun sendFocus(focused: Boolean)
 }

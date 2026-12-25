@@ -10,6 +10,7 @@ internal class FakeTmuxView : TmuxPaneView {
     val panes = mutableListOf<Pair<Int, TmuxPaneSize>>()
     val resized = mutableListOf<Pair<Int, TmuxPaneSize>>()
     val output = mutableListOf<ByteArray>()
+    val scanned = mutableListOf<ByteArray>()
 
     // The pane fills and focus reports, in order.
     val calls = mutableListOf<String>()
@@ -48,6 +49,10 @@ internal class FakeTmuxView : TmuxPaneView {
 
     override fun paneOutput(paneId: Int, data: ByteArray) {
         output += data
+    }
+
+    override fun scanOutput(paneId: Int, data: ByteArray) {
+        scanned += data
     }
 
     override fun sendFocus(focused: Boolean) {

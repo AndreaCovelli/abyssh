@@ -68,7 +68,14 @@ internal class TerminalEmulator(
     private var syncHoldTimeout: Job? = null
 
     /** Notifications and progress. */
-    val alerts = TerminalAlerts(bridge, handle = { handle }, publish = publishNotifications)
+    val alerts = TerminalAlerts(
+        bridge = bridge,
+        scope = scope,
+        dispatcher = dispatcher,
+        handle = { handle },
+        publish = publishNotifications,
+        onProgressExpired = { if (isOpen) publishMetadata() },
+    )
 
     /** What the user types, drawn before the host echoes it, for the connections that turn it on. */
     val echoPredictions = EchoPredictions(
@@ -113,16 +120,17 @@ internal class TerminalEmulator(
 
     /**
      * Replaces the terminal with a blank one of the current size and colors. With
-     * [carryImages], the new terminal keeps the old one's Kitty images, for a remote
-     * session that outlived the old terminal, as tmux does: its programs believe the
-     * terminal still has their images, so they never send them again.
+     * [carry], the new terminal keeps the old one's Kitty images, progress, and unfinished
+     * notifications, for a remote session that outlived the old terminal, as tmux does: its
+     * programs believe the terminal still has their images, so they never send them again.
      */
-    fun open(carryImages: Boolean = false, imagePrefix: String? = null, uncertain: ImageScope? = null) {
+    fun open(carry: Boolean = false, imagePrefix: String? = null, uncertain: ImageScope? = null) {
         val pending = persistence?.checking == true
-        val carried = carryImages && isOpen && !pending && imagePrefix == persistence?.prefix
+        val carried = carry && isOpen && !pending && imagePrefix == persistence?.prefix
         val created = bridge.nativeCreate(geometry.cols, geometry.rows, scrollbackLimitBytes())
         if (carried) bridge.nativeCarryImages(handle, created)
-        destroy(keepImages = carried)
+        if (carry && isOpen) alerts.moveTo(created)
+        destroy(keepImages = carried, keepAlerts = carry)
         check(created != 0L) { "Native terminal creation failed" }
         handle = created
         // A new terminal knows only its grid. Without the cell size its pixel size is 0,
@@ -148,7 +156,7 @@ internal class TerminalEmulator(
 
     val imagePrefix: String? get() = persistence?.prefix
 
-    fun destroy(keepImages: Boolean = false) {
+    fun destroy(keepImages: Boolean = false, keepAlerts: Boolean = false) {
         if (!keepImages) persistence?.detach()
         echoPredictions.forget(publish = false)
         animationFrames.cancel()
@@ -156,10 +164,10 @@ internal class TerminalEmulator(
         syncHoldTimeout?.cancel()
         syncHoldTimeout = null
         if (!isOpen) return
-        alerts.close()
+        if (!keepAlerts) alerts.close()
         bridge.nativeDestroy(handle)
         handle = 0L
-        state.update { it.copy(progress = null) }
+        state.update { it.copy(progress = alerts.progress) }
         lastSnapshot = null
         imageBitmaps = emptyMap()
     }

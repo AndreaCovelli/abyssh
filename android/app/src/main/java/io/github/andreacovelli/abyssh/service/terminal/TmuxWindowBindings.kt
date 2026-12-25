@@ -259,8 +259,8 @@ internal class TmuxWindowBindings(
     }
 
     fun output(paneId: Int, data: ByteArray) {
-        if (captures.pending(paneId)) return
-        bindings.firstOrNull { it.shows(paneId) }?.view?.paneOutput(paneId, data)
+        val view = bindings.firstOrNull { it.shows(paneId) }?.view ?: return
+        if (captures.pending(paneId)) view.scanOutput(paneId, data) else view.paneOutput(paneId, data)
     }
 
     /**

@@ -181,8 +181,8 @@ const AbysshTerminal = struct {
     clipboard_dirty: bool = false,
     bell_count: u32 = 0,
     notifications: terminal_notifications.TerminalNotifications,
-    // The last OSC 9;4 report, until the app polls it.
-    progress: ?ghostty.osc.Command.ProgressReport = null,
+    // Reads the output nativeScanNotifications gets, until the terminal draws again.
+    scan: ?terminal_notifications.ScanStream = null,
     // When the app's current synchronized output hold (mode 2026) began, in
     // monotonic milliseconds. The render state keeps the last finished frame
     // until the hold ends or runs past sync_hold_timeout_ms.
@@ -418,7 +418,7 @@ fn abysshProgressReport(
     handler: *ghostty.TerminalStream.Handler,
     report: ghostty.osc.Command.ProgressReport,
 ) void {
-    terminalFromHandler(handler).progress = report;
+    terminalFromHandler(handler).notifications.progress = report;
 }
 
 fn abysshTitleChanged(handler: *ghostty.TerminalStream.Handler) void {
@@ -606,6 +606,7 @@ fn abyssh_destroy_terminal(handle: c.jlong) void {
     if (terminal.title) |buf| allocator.free(buf);
     if (terminal.pwd) |buf| allocator.free(buf);
     if (terminal.clipboard) |buf| allocator.free(buf);
+    if (terminal.scan) |*scan| scan.deinit();
     terminal.notifications.deinit();
     terminal.render_state.deinit(allocator);
     terminal.stream.deinit();
@@ -647,6 +648,14 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     const target = abysshFromHandle(to) orelse return;
     if (source == target) return;
     kitty_image_cache.carryOver(&source.terminal, &source.image_cache, &target.terminal, &target.image_cache);
+}
+
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeCarryNotifications(env: *c.JNIEnv, thiz: c.jobject, from: c.jlong, to: c.jlong) callconv(.c) void {
+    _ = env;
+    _ = thiz;
+    const source = abysshFromHandle(from) orelse return;
+    const target = abysshFromHandle(to) orelse return;
+    std.mem.swap(terminal_notifications.TerminalNotifications, &source.notifications, &target.notifications);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeImageIndex(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, force: c.jboolean) callconv(.c) c.jbyteArray {
@@ -824,9 +833,25 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativePollProgress(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jintArray {
     _ = thiz;
     const terminal = abysshFromHandle(handle) orelse return null;
-    const report = (terminal.progress orelse return null).cval();
-    terminal.progress = null;
+    const report = (terminal.notifications.takeProgress() orelse return null).cval();
     return jni_util.newIntArray(env, &[_]c.jint{ report.state, report.progress });
+}
+
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeScanNotifications(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, data: c.jbyteArray) callconv(.c) void {
+    _ = thiz;
+    const terminal = abysshFromHandle(handle) orelse return;
+    if (data == null) return;
+    const len = env.*.*.GetArrayLength.?(env, data);
+    if (len <= 0) return;
+    var is_copy: c.jboolean = c.JNI_FALSE;
+    const elements = env.*.*.GetByteArrayElements.?(env, data, &is_copy);
+    if (elements == null) return;
+    defer env.*.*.ReleaseByteArrayElements.?(env, data, elements, c.JNI_ABORT);
+    const bytes: [*c]const u8 = @ptrCast(elements);
+    if (terminal.scan == null) {
+        terminal.scan = .init(.{ .handler = .{ .notifications = &terminal.notifications }, .allocator = allocator });
+    }
+    terminal.notifications.feed(&terminal.scan.?, bytes[0..@intCast(len)]);
 }
 
 // Replies to kitty notification queries. They stay apart from the other pty
@@ -1575,6 +1600,11 @@ fn abyssh_write_remote(handle: c.jlong, data_ptr: [*c]const u8, data_len: usize)
     const terminal = abysshFromHandle(handle) orelse return;
     if (data_ptr == null or data_len == 0) return;
     const data = data_ptr[0..data_len];
+    // The next scan starts afresh, without a sequence the last one left unfinished.
+    if (terminal.scan) |*scan| {
+        scan.deinit();
+        terminal.scan = null;
+    }
     terminal.notifications.feed(&terminal.stream, data);
     update_render_state(terminal);
 }

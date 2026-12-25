@@ -20,8 +20,11 @@ internal data class TerminalNotification(
     val expireMs: Int = -1,
 )
 
-/** The progress a terminal program last reported (OSC 9;4); null once it removes it. */
-data class TerminalProgress(val state: Int, val percent: Int) {
+/**
+ * The progress a terminal program last reported (OSC 9;4), null once it removes it.
+ * [percent] is null while no report had one.
+ */
+data class TerminalProgress(val state: Int, val percent: Int?) {
     companion object {
         // The state codes of [GhosttyBridge.nativePollProgress].
         const val REMOVE = 0
@@ -31,13 +34,13 @@ data class TerminalProgress(val state: Int, val percent: Int) {
         const val PAUSE = 4
 
         /**
-         * The progress after a report of [state] and [percent]. Only [SET] moves the bar: an
-         * error or a pause keeps the percentage [previous] had.
+         * The progress after a report of [state] and [percent], -1 when it has none. An error
+         * or a pause without one keeps the percentage [previous] had.
          */
         fun next(previous: TerminalProgress?, state: Int, percent: Int): TerminalProgress? = when (state) {
             REMOVE -> null
             SET -> TerminalProgress(state, percent.coerceAtLeast(0))
-            else -> TerminalProgress(state, previous?.percent ?: 0)
+            else -> TerminalProgress(state, percent.takeIf { it >= 0 } ?: previous?.percent)
         }
     }
 }

@@ -21,6 +21,9 @@ class GhosttyBridge {
     // Moves the Kitty images of terminal [from] into the new terminal [to]; see TerminalEmulator.open.
     external fun nativeCarryImages(from: Long, to: Long)
 
+    // Moves the notifications and progress of terminal [from] that nothing read yet into the new terminal [to].
+    external fun nativeCarryNotifications(from: Long, to: Long)
+
     // Big-endian triples of image key, transmission and revision. Null means nothing changed.
     external fun nativeImageIndex(handle: Long, force: Boolean): ByteArray?
     external fun nativeExportImage(handle: Long, key: Long): ByteArray?
@@ -60,6 +63,9 @@ class GhosttyBridge {
     // The latest OSC 9;4 progress: [state, percent]. States: 0 remove, 1 set, 2 error, 3 indeterminate, 4 pause;
     // percent is -1 when the state has none. Null means nothing changed since the last call.
     external fun nativePollProgress(handle: Long): IntArray?
+
+    // Reads the notifications, progress, and kitty queries in [data] without drawing it.
+    external fun nativeScanNotifications(handle: Long, data: ByteArray)
 
     // Replies to kitty notification queries, which nativeDrainPtyWrites leaves out. Null means none.
     external fun nativeDrainKittyReplies(handle: Long): ByteArray?

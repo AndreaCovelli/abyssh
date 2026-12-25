@@ -218,7 +218,7 @@ internal class SessionConnection(
         // the images they sent, so attaching to it again keeps them.
         val carry = emulator.isOpen && spec == openedSpec && spec.attachesNamedSession &&
             (spec.plainTmuxSessionName == null || plainImages?.launched == true)
-        emulator.open(carryImages = carry, imagePrefix = emulator.imagePrefix.takeIf { carry })
+        emulator.open(carry = carry, imagePrefix = emulator.imagePrefix.takeIf { carry })
         // Only now, since opening publishes the last notifications of the old terminal.
         runId = UUID.randomUUID().toString()
         openedSpec = spec

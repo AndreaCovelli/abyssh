@@ -1,15 +1,17 @@
-//! The notifications programs ask for, in the order they ask: OSC 9 and OSC 777,
-//! which Ghostty reads for the bridge to `add`, and kitty's OSC 99. Ghostty 1.4
-//! parses OSC 99 but drops the command at the stream layer ("unimplemented OSC
-//! callback"), so `feed` reads the parsed command from the stream each time an OSC
-//! ends. It supports i, d, a, c, e, w, and the title, body, close, and ? values of
-//! p. Chunks join under one id, a repeat of an id replaces the notification on the
-//! Android side, and a close cancels it.
+//! The notifications programs ask for, in the order they ask, and the progress
+//! they report (OSC 9;4). Ghostty reads OSC 9 and OSC 777 for the bridge to
+//! `add`; the rest is kitty's OSC 99. Ghostty 1.4 parses OSC 99 but drops the
+//! command at the stream layer ("unimplemented OSC callback"), so `feed` reads
+//! the parsed command from the stream each time an OSC ends. It supports i, d, a,
+//! c, e, w, and the title, body, close, and ? values of p. Chunks join under one
+//! id, a repeat of an id replaces the notification on the Android side, and a
+//! close cancels it.
 
 const std = @import("std");
 const ghostty = @import("ghostty-vt");
 
 const Osc99 = ghostty.osc.Command.KittyDesktopNotification;
+const ProgressReport = ghostty.osc.Command.ProgressReport;
 
 /// A title or body takes no more chunks once it is this long. Ghostty bounds
 /// each chunk to 4096 bytes, so the text ends at most one chunk past the limit.
@@ -83,6 +85,8 @@ pub const TerminalNotifications = struct {
     inflight: std.ArrayList(Notification) = .empty,
     ready: std.ArrayList(Notification) = .empty,
     responses: std.ArrayList(u8) = .empty,
+    /// The last progress report, until the app takes it.
+    progress: ?ProgressReport = null,
 
     pub fn init(allocator: std.mem.Allocator) TerminalNotifications {
         return .{ .allocator = allocator };
@@ -105,8 +109,13 @@ pub const TerminalNotifications = struct {
         try self.push(&self.ready, max_ready, notification);
     }
 
-    /// Feeds remote output to the terminal's `stream` and collects the kitty
-    /// notifications, close requests, and query replies it contains.
+    pub fn takeProgress(self: *TerminalNotifications) ?ProgressReport {
+        defer self.progress = null;
+        return self.progress;
+    }
+
+    /// Feeds remote output to `stream`, the terminal's or a ScanStream, and collects
+    /// the kitty notifications, close requests, and query replies it contains.
     pub fn feed(self: *TerminalNotifications, stream: anytype, bytes: []const u8) void {
         var rest = bytes;
         while (stream.nextSliceUntil(rest, .initOne(.osc_end))) |stop| {
@@ -225,6 +234,22 @@ pub const TerminalNotifications = struct {
     }
 };
 
+/// Reads output that no terminal draws, such as a tmux pane's while the pane is
+/// being captured, for `feed` to collect the notifications and progress in it.
+pub const ScanStream = ghostty.Stream(struct {
+    notifications: *TerminalNotifications,
+
+    pub fn deinit(_: *@This()) void {}
+
+    pub fn vt(self: *@This(), comptime action: ghostty.StreamAction.Tag, value: ghostty.StreamAction.Value(action)) void {
+        switch (action) {
+            .show_desktop_notification => self.notifications.add(value.title, value.body) catch {},
+            .progress_report => self.notifications.progress = value,
+            else => {},
+        }
+    }
+});
+
 /// The id in the metadata, or an empty one. Kitty requires a terminal to strip
 /// the bytes outside [a-zA-Z0-9_-+.] before it sends an id back; readOption
 /// drops such an id altogether.
@@ -272,37 +297,31 @@ fn decodeBase64(a: std.mem.Allocator, payload: []const u8) ![]u8 {
 
 const testing = std.testing;
 
-/// A terminal stream that keeps only its notifications.
 const TestTerminal = struct {
-    const Handler = struct {
-        notifications: TerminalNotifications = .init(testing.allocator),
-
-        pub fn deinit(self: *Handler) void {
-            self.notifications.deinit();
-        }
-
-        pub fn vt(self: *Handler, comptime action: ghostty.StreamAction.Tag, value: ghostty.StreamAction.Value(action)) void {
-            if (action == .show_desktop_notification) self.notifications.add(value.title, value.body) catch {};
-        }
-    };
-
-    stream: ghostty.Stream(Handler),
+    notifications: TerminalNotifications,
+    stream: ScanStream,
 
     fn init() TestTerminal {
-        return .{ .stream = .init(.{ .handler = .{}, .allocator = testing.allocator }) };
+        return .{
+            .notifications = .init(testing.allocator),
+            .stream = .init(.{ .handler = .{ .notifications = undefined }, .allocator = testing.allocator }),
+        };
     }
 
     fn deinit(self: *TestTerminal) void {
         self.stream.deinit();
+        self.notifications.deinit();
     }
 
     fn feed(self: *TestTerminal, bytes: []const u8) void {
-        self.stream.handler.notifications.feed(&self.stream, bytes);
+        // Set here because init returns the terminal by value.
+        self.stream.handler.notifications = &self.notifications;
+        self.notifications.feed(&self.stream, bytes);
     }
 
     /// Drains the terminal and compares every field.
     fn expectNotifications(self: *TestTerminal, expected: []const TestNotification) !void {
-        const bytes = self.stream.handler.notifications.drain() orelse {
+        const bytes = self.notifications.drain() orelse {
             return testing.expectEqual(expected.len, 0);
         };
         defer testing.allocator.free(bytes);
@@ -319,7 +338,7 @@ const TestTerminal = struct {
     }
 
     fn expectResponse(self: *TestTerminal, expected: ?[]const u8) !void {
-        const response = self.stream.handler.notifications.takeResponses();
+        const response = self.notifications.takeResponses();
         defer if (response) |bytes| testing.allocator.free(bytes);
         try testing.expectEqualDeep(expected, @as(?[]const u8, response));
     }
@@ -357,6 +376,15 @@ test "OSC 9, 777, and 99 notifications keep their order" {
         .{ .flags = close_flag, .id = "a" },
         .{ .body = "Four" },
     });
+}
+
+test "the latest progress report is taken once" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]9;4;1;40\x1b\\\x1b]9;4;2;80\x1b\\");
+    try testing.expectEqualDeep(ProgressReport{ .state = .@"error", .progress = 80 }, t.notifications.takeProgress());
+    try testing.expectEqual(null, t.notifications.takeProgress());
+    try t.expectNotifications(&.{});
 }
 
 test "a full queue drops the oldest notification" {

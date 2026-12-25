@@ -238,7 +238,7 @@ class TerminalNotifierTest {
         assertFalse("Title" in titles)
     }
 
-    private fun connected(state: Int, percent: Int) =
+    private fun connected(state: Int, percent: Int?) =
         SessionState(status = SessionStatus.Connected, title = "Build", progress = TerminalProgress(state, percent))
 
     @Test
@@ -264,6 +264,14 @@ class TerminalNotifierTest {
             val indeterminate = cards.single().extras.getBoolean(NotificationCompat.EXTRA_PROGRESS_INDETERMINATE)
             assertEquals(state == TerminalProgress.INDETERMINATE, indeterminate)
         }
+    }
+
+    @Test
+    fun `an error without a percentage shows no bar`() {
+        postProgress(MutableStateFlow(connected(TerminalProgress.ERROR, null)))
+        scope.advanceUntilIdle()
+        assertEquals(0, cards.single().extras.getInt(NotificationCompat.EXTRA_PROGRESS_MAX))
+        assertFalse(cards.single().extras.getBoolean(NotificationCompat.EXTRA_PROGRESS_INDETERMINATE))
     }
 
     @Test

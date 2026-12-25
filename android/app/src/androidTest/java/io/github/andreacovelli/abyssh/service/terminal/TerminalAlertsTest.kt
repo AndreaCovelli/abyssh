@@ -95,6 +95,45 @@ class TerminalAlertsTest {
     }
 
     @Test
+    fun aRecapturedTerminalKeepsProgressAndUnfinishedNotifications() {
+        print("\\e]9;4;1;40\\e\\\\e]99;i=a:d=0;Build\\e\\")
+
+        terminal.open(carry = true)
+        print("\\e]99;i=a:p=body;done\\e\\")
+        terminal.requestSnapshot(force = true)
+
+        assertEquals(TerminalProgress(TerminalProgress.SET, 40), state.value.progress)
+        assertEquals(listOf(TerminalNotification("Build", "done", id = "a")), notifications)
+    }
+
+    @Test
+    fun scannedOutputNotifiesAndRepliesWithoutBeingDrawn() {
+        val output = "drawn\u001b]9;Do\u001b\\\u001b]9;4;2;80\u001b\\\u001b]99;i=q:p=?;\u001b\\\u001b]99;i=a;Split"
+        terminal.alerts.scan(output.toByteArray())
+        terminal.alerts.scan(" text\u001b\\".toByteArray())
+        terminal.requestSnapshot(force = true)
+
+        assertEquals(
+            listOf(TerminalNotification("", "Do"), TerminalNotification("Split text", "", id = "a")),
+            notifications,
+        )
+        assertEquals(TerminalProgress(TerminalProgress.ERROR, 80), state.value.progress)
+        assertTrue(terminal.alerts.drainReplies().decodeToString().startsWith("\u001b]99;i=q:p=?;"))
+        // The cursor is still in the first cell.
+        print("\\e[6n")
+        assertEquals("\u001b[1;1R", terminal.drainPtyWrites().decodeToString())
+    }
+
+    @Test
+    fun progressGoesWhenNoReportFollows() {
+        print("\\e]9;4;1;40\\e\\")
+        terminal.requestSnapshot(force = true)
+        assertNotNull(state.value.progress)
+
+        waitFor(seconds = 20) { state.value.progress == null }
+    }
+
+    @Test
     fun repliesToKittyQueriesStayApartFromTheOthers() {
         print("\\e]99;i=q:p=?;\\e\\\\e[c")
 
@@ -133,8 +172,8 @@ class TerminalAlertsTest {
     // Without the summary Android adds when an app has several.
     private fun cards() = manager.activeNotifications.filter { it.tag.orEmpty().startsWith("terminal:") }
 
-    private fun waitFor(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + 10_000_000_000
+    private fun waitFor(seconds: Int = 10, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + seconds * 1_000_000_000L
         while (!condition()) {
             check(System.nanoTime() < deadline) { "Timed out" }
             Thread.sleep(50)

@@ -3,6 +3,7 @@ package io.github.andreacovelli.abyssh.service.terminal
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TerminalNotificationsTest {
@@ -66,18 +67,19 @@ class TerminalNotificationsTest {
     }
 
     @Test
-    fun `only a set report moves the progress`() {
-        val set = TerminalProgress.next(null, TerminalProgress.SET, 50)
-        assertEquals(TerminalProgress(TerminalProgress.SET, 50), set)
-        assertEquals(
-            TerminalProgress(TerminalProgress.ERROR, 50),
-            TerminalProgress.next(set, TerminalProgress.ERROR, -1),
-        )
-        assertEquals(
-            TerminalProgress(TerminalProgress.PAUSE, 50),
-            TerminalProgress.next(set, TerminalProgress.PAUSE, 25),
-        )
-        assertEquals(TerminalProgress(TerminalProgress.SET, 0), TerminalProgress.next(set, TerminalProgress.SET, -1))
-        assertEquals(null, TerminalProgress.next(set, TerminalProgress.REMOVE, -1))
+    fun `an error or a pause shows its own percentage, or else the last one`() {
+        fun next(previous: TerminalProgress?, state: Int, percent: Int) =
+            TerminalProgress.next(previous, state, percent)?.also { assertEquals(state, it.state) }?.percent
+
+        val set = TerminalProgress(TerminalProgress.SET, 50)
+        for (state in listOf(TerminalProgress.ERROR, TerminalProgress.PAUSE)) {
+            assertEquals(80, next(set, state, 80))
+            assertEquals(0, next(set, state, 0))
+            assertEquals(50, next(set, state, -1))
+            assertEquals(80, next(null, state, 80))
+            assertNull(next(null, state, -1))
+        }
+        assertEquals(0, next(set, TerminalProgress.SET, -1))
+        assertNull(TerminalProgress.next(set, TerminalProgress.REMOVE, -1))
     }
 }

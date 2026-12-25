@@ -179,11 +179,15 @@ internal class TmuxPaneConnection(
         }
     }
 
-    override fun paneOutput(paneId: Int, data: ByteArray) {
+    override fun paneOutput(paneId: Int, data: ByteArray) = queueOutput(data) { panes.paneOutput(paneId, data) }
+
+    override fun scanOutput(paneId: Int, data: ByteArray) = queueOutput(data) { panes.scanOutput(paneId, data) }
+
+    private fun queueOutput(data: ByteArray, write: () -> Unit) {
         val backlog = control.paneBacklog
         backlog.add(data.size)
         // Also runs when the tab's thread closed before the output was written.
-        onSessionThread { panes.paneOutput(paneId, data) }.invokeOnCompletion { backlog.remove(data.size) }
+        onSessionThread(write).invokeOnCompletion { backlog.remove(data.size) }
     }
 
     override fun sendFocus(focused: Boolean) {

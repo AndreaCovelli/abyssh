@@ -133,7 +133,7 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
             .setContentIntent(openTab(tag, tabId))
         if (progress.state == TerminalProgress.INDETERMINATE) {
             card.setProgress(0, 0, true)
-        } else {
+        } else if (progress.percent != null) {
             card.setProgress(100, progress.percent, false)
         }
         return card.build()
