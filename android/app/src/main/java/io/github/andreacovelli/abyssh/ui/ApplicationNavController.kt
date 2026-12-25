@@ -46,6 +46,7 @@ import io.github.andreacovelli.abyssh.ui.security.verifySessionAccessThen
 import io.github.andreacovelli.abyssh.ui.security.verifyThen
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 
 /** The app's screens. [tappedTab] is the tab whose notification the user tapped, which this shows and then clears. */
 @Composable
@@ -67,7 +68,7 @@ fun ApplicationNavController(tappedTab: MutableStateFlow<String?>) {
             serverEditorRoutes(navController, application)
             terminalRoutes(navController, application)
         }
-        OpenTappedTab(tappedTab, navController, application)
+        OpenTappedTab(tappedTab, navController, application, lockState)
         ReconnectPassphraseDialog(TerminalSessionRepository.getInstance(application).reconnectPassphrases)
     }
 }
@@ -78,33 +79,62 @@ private fun OpenTappedTab(
     tappedTab: MutableStateFlow<String?>,
     navController: NavHostController,
     application: Application,
+    lockState: AppLockState,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    LaunchedEffect(tappedTab, navController) {
+    LaunchedEffect(tappedTab, navController, lockState) {
         val sessions = TerminalSessionRepository.getInstance(application)
+        val settings = SettingsRepository.getInstance(application)
         val hosts = HostRepository(AppDatabase.getInstance(application))
-        tappedTab.filterNotNull().collect { tabId ->
-            tappedTab.value = null
-            val tab = sessions.tabs.value.firstOrNull { it.id == tabId } ?: return@collect
+        fun tab(id: String) = sessions.tabs.value.firstOrNull { it.id == id }
+        collectTappedTabs(
+            tappedTab,
+            requiresVerification = { tabId ->
+                val host = tab(tabId)?.spec?.hostId?.let { hosts.getById(it) }
+                val jumpHost = host?.jumpHostId?.let { hosts.getById(it) }
+                // The lock screen is about to replace this, and its prompt comes first.
+                lockState.value.first { it.unlocked || !settings.appLockEnabled.value }
+                settings.requireAuthOnConnect.value || host?.requiresAuthThrough(jumpHost) == true
+            },
+        ) { tabId, requiresVerification ->
+            val hostId = (tab(tabId) ?: return@collectTappedTabs).spec.hostId
             // The terminal screen shows whichever tab is active.
             if (navController.currentDestination?.route?.startsWith("terminal/") == true) {
                 sessions.selectTab(tabId)
-                return@collect
+                return@collectTappedTabs
             }
-            val host = tab.spec.hostId?.let { hosts.getById(it) }
-            val jumpHost = host?.jumpHostId?.let { hosts.getById(it) }
             verifySessionAccessThen(
                 context = context,
                 resources = resources,
-                required = SettingsRepository.getInstance(application).requireAuthOnConnect.value ||
-                    host?.requiresAuthThrough(jumpHost) == true,
-                localShell = tab.spec.hostId == null,
+                required = requiresVerification,
+                localShell = hostId == null,
             ) {
-                sessions.selectTab(tabId)
-                navController.navigate("terminal/${tab.spec.hostId ?: "local"}")
+                // Without the tab, which may have closed during the prompt, the route would connect again.
+                if (tab(tabId) != null) {
+                    sessions.selectTab(tabId)
+                    navController.navigate("terminal/${hostId ?: "local"}")
+                }
             }
         }
+    }
+}
+
+/**
+ * Passes each tab [tappedTab] names to [open], with what [requiresVerification] says of
+ * it, and clears the tap only then: the lock screen can cancel this while it waits, and
+ * the tap must still be there after the unlock.
+ */
+internal suspend fun collectTappedTabs(
+    tappedTab: MutableStateFlow<String?>,
+    requiresVerification: suspend (tabId: String) -> Boolean,
+    open: (tabId: String, requiresVerification: Boolean) -> Unit,
+) {
+    tappedTab.filterNotNull().collect { tabId ->
+        val required = requiresVerification(tabId)
+        // A later tap stays, and comes next.
+        tappedTab.compareAndSet(tabId, null)
+        open(tabId, required)
     }
 }
 
