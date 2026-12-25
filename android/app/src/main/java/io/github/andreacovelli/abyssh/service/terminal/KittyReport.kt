@@ -8,6 +8,7 @@ import android.content.Intent
 /** The tab a tapped notification belongs to, which every notification of a terminal program carries. */
 internal const val EXTRA_TAB_ID = "tabId"
 
+private const val EXTRA_RUN_ID = "runId"
 private const val EXTRA_PANE_ID = "paneId"
 private const val EXTRA_KITTY_ID = "kittyId"
 private const val EXTRA_ACTIVATED = "activated"
@@ -19,10 +20,11 @@ private val KITTY_ID = Regex("[a-zA-Z0-9_+.-]{0,512}")
 /**
  * What a kitty notification tells the program that posted it, in pane [paneId] of tab
  * [tabId] when the tab shows a tmux window: that the user [activated] it, that it
- * [closed], or both.
+ * [closed], or both. [runId] is the [TabConnection.runId] the program ran under.
  */
 internal data class KittyReport(
     val tabId: String,
+    val runId: String,
     val paneId: Int?,
     val kittyId: String,
     val activated: Boolean,
@@ -41,6 +43,7 @@ internal data class KittyReport(
 
     fun putInto(intent: Intent): Intent = intent
         .putExtra(EXTRA_TAB_ID, tabId)
+        .putExtra(EXTRA_RUN_ID, runId)
         .putExtra(EXTRA_PANE_ID, paneId ?: NO_PANE)
         .putExtra(EXTRA_KITTY_ID, kittyId)
         .putExtra(EXTRA_ACTIVATED, activated)
@@ -55,9 +58,11 @@ internal data class KittyReport(
          */
         fun from(intent: Intent): KittyReport? {
             val tabId = intent.getStringExtra(EXTRA_TAB_ID) ?: return null
+            val runId = intent.getStringExtra(EXTRA_RUN_ID) ?: return null
             val kittyId = intent.getStringExtra(EXTRA_KITTY_ID)?.takeIf(KITTY_ID::matches) ?: return null
             return KittyReport(
                 tabId = tabId,
+                runId = runId,
                 paneId = intent.getIntExtra(EXTRA_PANE_ID, NO_PANE).takeIf { it != NO_PANE },
                 kittyId = kittyId,
                 activated = intent.getBooleanExtra(EXTRA_ACTIVATED, false),
@@ -67,10 +72,10 @@ internal data class KittyReport(
     }
 }
 
-/** Sends [report] to the program that posted the notification, unless its tab closed. */
+/** Sends [report] to the program that posted the notification, unless its tab closed or connected again since. */
 internal fun TerminalSessionRepository.sendKittyReport(report: KittyReport) {
     if (report.isEmpty) return
-    tabs.value.firstOrNull { it.id == report.tabId }?.engine?.sendToPane(report.paneId, report.encode())
+    tabs.value.firstOrNull { it.id == report.tabId }?.engine?.sendToPane(report.paneId, report.runId, report.encode())
 }
 
 /** Reports a kitty notification that went away, or a tap on one that doesn't open the app. */

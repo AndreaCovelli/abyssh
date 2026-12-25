@@ -28,8 +28,9 @@ private const val TMUX_EDGE_SCROLL_MS = 40L
  */
 class TerminalSessionEngine internal constructor(
     publishClipboardText: (String) -> Unit,
-    // Shows notifications of the program in the given tmux pane, or in the tab's only terminal when null.
-    publishNotifications: (paneId: Int?, List<TerminalNotification>) -> Unit,
+    // Shows notifications of the program in the given tmux pane, or in the tab's only terminal when null,
+    // which ran under the given [TabConnection.runId].
+    publishNotifications: (paneId: Int?, runId: String, List<TerminalNotification>) -> Unit,
     kittyImages: KittyImageStore,
     // The scrollback budget in bytes, read each time the terminal is created.
     scrollbackLimitBytes: () -> Int,
@@ -92,7 +93,7 @@ class TerminalSessionEngine internal constructor(
                         dispatcher,
                         paneState,
                         publishClipboardText,
-                        { publishNotifications(paneId, it) },
+                        { publishNotifications(paneId, tmuxControl.runId, it) },
                         scrollbackLimitBytes,
                         onPublished,
                         snapshotIntervalMs,
@@ -109,13 +110,14 @@ class TerminalSessionEngine internal constructor(
             sftp = tmuxControl.sftp
             keepaliveProbe = null
         } else {
+            lateinit var session: SessionConnection
             val emulator = TerminalEmulator(
                 bridge,
                 scope,
                 dispatcher,
                 _state,
                 publishClipboardText,
-                { publishNotifications(null, it) },
+                { publishNotifications(null, session.runId, it) },
                 scrollbackLimitBytes,
                 snapshotIntervalMs = snapshotIntervalMs,
                 echoPredictionMode = echoPredictionMode,
@@ -125,7 +127,7 @@ class TerminalSessionEngine internal constructor(
             val probe = KeepaliveProbe(scope, dispatcher, transports.ssh) {
                 transports.usesSsh && _state.value.status == SessionStatus.Connected
             }
-            connection =
+            session =
                 SessionConnection(
                     scope = scope,
                     dispatcher = dispatcher,
@@ -141,7 +143,8 @@ class TerminalSessionEngine internal constructor(
                     onShellExited = onShellExited,
                     savedSpec = savedSpec,
                 )
-            terminals = SingleTerminal(emulator, connection)
+            connection = session
+            terminals = SingleTerminal(emulator, session)
             sftp = SftpSession(transports.ssh, dispatcher)
             keepaliveProbe = probe
         }
@@ -207,9 +210,12 @@ class TerminalSessionEngine internal constructor(
         }
     }
 
-    /** Sends [data] to the program in tmux pane [paneId], or in the tab's only terminal when null. */
-    internal fun sendToPane(paneId: Int?, data: ByteArray) {
-        scope.launch(dispatcher) { terminals.sendTo(paneId, data) }
+    /**
+     * Sends [data] to the program in tmux pane [paneId], or in the tab's only terminal when
+     * null, unless [runId] says it was meant for the programs of an earlier connection.
+     */
+    internal fun sendToPane(paneId: Int?, runId: String, data: ByteArray) {
+        scope.launch(dispatcher) { if (runId == connection.runId) terminals.sendTo(paneId, data) }
     }
 
     fun sendMouseEvent(

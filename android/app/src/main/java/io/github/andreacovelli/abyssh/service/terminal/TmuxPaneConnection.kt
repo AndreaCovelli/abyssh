@@ -74,6 +74,8 @@ internal class TmuxPaneConnection(
             }
         }
 
+    override val runId: String get() = control.runId
+
     override fun connect(spec: TabSpec, sessionKey: String) {
         scope.launch(dispatcher) {
             if (attached) {

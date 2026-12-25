@@ -53,7 +53,7 @@ class TerminalNotifierTest {
         pane: Int? = null,
         title: String? = "Tab",
     ) {
-        notifier.post(tab, pane, title, notifications.toList())
+        notifier.post(tab, "run", pane, title, notifications.toList())
         scope.advanceUntilIdle()
     }
 
@@ -118,7 +118,7 @@ class TerminalNotifierTest {
     fun `a tap reports what the program asked for, and a dismissal only the close`() {
         post(kitty("a").copy(report = true, closeReport = true), pane = 2)
         val card = cards.single()
-        val report = KittyReport("tab", 2, "a", activated = true, closed = true)
+        val report = KittyReport("tab", "run", 2, "a", activated = true, closed = true)
         assertTrue(card.contentIntent.isActivity)
         assertEquals(report, KittyReport.from(card.contentIntent.saved()))
         assertEquals(report.copy(activated = false), KittyReport.from(card.deleteIntent.saved()))
@@ -157,7 +157,7 @@ class TerminalNotifierTest {
         assertTrue(app.broadcastIntents.isEmpty())
         post(kitty("loud", close = true))
         assertEquals(
-            KittyReport("tab", null, "loud", false, true),
+            KittyReport("tab", "run", null, "loud", false, true),
             KittyReport.from(app.broadcastIntents.single()),
         )
         assertTrue(cards.isEmpty())
@@ -179,7 +179,7 @@ class TerminalNotifierTest {
 
     @Test
     fun `cards show at most four a second, in order`() {
-        notifier.post("tab", null, null, (1..5).map { TerminalNotification("", "$it") })
+        notifier.post("tab", "run", null, null, (1..5).map { TerminalNotification("", "$it") })
         for (shown in 1..5) {
             scope.runCurrent()
             assertEquals(
@@ -193,7 +193,7 @@ class TerminalNotifierTest {
     @Test
     fun `fast updates of a card end on the last one`() {
         for (step in 1..40) {
-            notifier.post("tab", null, null, listOf(kitty("a", "Step $step")))
+            notifier.post("tab", "run", null, null, listOf(kitty("a", "Step $step")))
             scope.advanceTimeBy(10)
         }
         assertNotEquals("Step 40", cards.single().text(NotificationCompat.EXTRA_TITLE))
@@ -208,6 +208,7 @@ class TerminalNotifierTest {
         post(card)
         notifier.post(
             "tab",
+            "run",
             null,
             null,
             listOf(TerminalNotification("", "other"), card, card.copy(close = true)),

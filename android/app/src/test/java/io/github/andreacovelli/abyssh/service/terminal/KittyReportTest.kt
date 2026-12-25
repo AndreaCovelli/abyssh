@@ -11,7 +11,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class KittyReportTest {
-    private val tap = KittyReport("tab", paneId = 3, kittyId = "build-1", activated = true, closed = true)
+    private val tap =
+        KittyReport("tab", runId = "run", paneId = 3, kittyId = "build-1", activated = true, closed = true)
 
     @Test
     fun `a tap reports the activation, then the close`() {
@@ -42,5 +43,6 @@ class KittyReportTest {
     fun `an intent without a report has none`() {
         assertNull(KittyReport.from(Intent()))
         assertNull(KittyReport.from(Intent().putExtra(EXTRA_TAB_ID, "tab")))
+        assertNull(KittyReport.from(tap.putInto(Intent()).apply { removeExtra("runId") }))
     }
 }

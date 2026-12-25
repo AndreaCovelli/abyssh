@@ -10,6 +10,7 @@ import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxClientPane
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxClientPanes
 import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
 import io.github.andreacovelli.abyssh.service.network.NetworkWaiter
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -74,6 +75,9 @@ internal class SessionConnection(
     private val attempts = ReconnectAttempts()
 
     override val activity: TabActivity get() = keepaliveProbe
+
+    override var runId: String = UUID.randomUUID().toString()
+        private set
 
     private val resizer =
         SessionResize(scope, dispatcher, emulator, viewSize, transports::resize, ::flushPtyWrites, ::onResizeFailed)
@@ -215,6 +219,8 @@ internal class SessionConnection(
         val carry = emulator.isOpen && spec == openedSpec && spec.attachesNamedSession &&
             (spec.plainTmuxSessionName == null || plainImages?.launched == true)
         emulator.open(carryImages = carry, imagePrefix = emulator.imagePrefix.takeIf { carry })
+        // Only now, since opening publishes the last notifications of the old terminal.
+        runId = UUID.randomUUID().toString()
         openedSpec = spec
         emulator.echoPredictions.enabled = spec.transport == Transport.SSH || spec.transport == Transport.TailscaleSSH
         resizer.opened(transports.open(spec, resizer::awaitOpeningSize))

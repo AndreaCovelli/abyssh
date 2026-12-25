@@ -17,6 +17,7 @@ import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxWindowLayout
 import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
 import io.github.andreacovelli.abyssh.service.network.NetworkWaiter
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyStore
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -160,6 +161,10 @@ internal class TmuxControlSession(
     var imageAuthority: String? = null
         private set
     var imageSession: TmuxImageSession? = null
+        private set
+
+    /** The [TabConnection.runId] of the session's tabs: this attach's own until tmux says which session it is. */
+    @Volatile var runId: String = UUID.randomUUID().toString()
         private set
     private var readJob: Job? = null
     private var reconnectJob: Job? = null
@@ -497,11 +502,13 @@ internal class TmuxControlSession(
         val firstAttach = !attached
         imageAuthority = TmuxImageSession.authority(spec, link.ssh.serverKey)
         imageSession = null
+        runId = UUID.randomUUID().toString()
         if (!firstAttach) windows.forgetPanes()
         // tmux answers in order, before list-windows and any pane captures it starts.
         link.send("display-message -p '${TmuxImageSession.FORMAT}'") { reply ->
             if (!reply.failed) {
                 imageSession = TmuxImageSession.parse(spec, link.ssh.serverKey, reply.lines.singleOrNull(), id)
+                imageSession?.let { runId = it.prefix }
             }
         }
         TmuxImageInventory.check(spec, link, kittyImages)

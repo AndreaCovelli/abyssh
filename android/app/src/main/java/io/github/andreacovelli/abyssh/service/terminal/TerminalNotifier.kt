@@ -51,9 +51,16 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
 
     /**
      * Shows [notifications] from tab [tabId], and pane [paneId] when it shows a tmux window,
-     * and takes down those they close. One without any text shows the [tabTitle].
+     * and takes down those they close. One without any text shows the [tabTitle]. Reports go
+     * back only to programs of the same [runId].
      */
-    fun post(tabId: String, paneId: Int?, tabTitle: String?, notifications: List<TerminalNotification>) {
+    fun post(
+        tabId: String,
+        runId: String,
+        paneId: Int?,
+        tabTitle: String?,
+        notifications: List<TerminalNotification>,
+    ) {
         for (notification in notifications) {
             // Per the kitty protocol, only a notification with an id can be updated.
             val key = notification.id.ifEmpty { UUID.randomUUID().toString() }
@@ -65,6 +72,7 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
                 // one through the delete intent, so the tap reports both.
                 val tapped = KittyReport(
                     tabId = tabId,
+                    runId = runId,
                     paneId = paneId,
                     kittyId = notification.id,
                     activated = notification.report,
