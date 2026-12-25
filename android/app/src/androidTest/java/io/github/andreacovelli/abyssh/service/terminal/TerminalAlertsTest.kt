@@ -22,7 +22,7 @@ import org.junit.runner.RunWith
 class TerminalAlertsTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val manager = context.getSystemService(NotificationManager::class.java)
-    private val alerts = mutableListOf<TerminalAlert>()
+    private val notifications = mutableListOf<TerminalNotification>()
     private val state = MutableStateFlow(SessionState())
     private val terminal = TerminalEmulator(
         bridge = GhosttyBridge(),
@@ -30,7 +30,7 @@ class TerminalAlertsTest {
         dispatcher = Dispatchers.Unconfined,
         state = state,
         publishClipboardText = {},
-        publishAlerts = { alerts += it },
+        publishNotifications = { notifications += it },
         scrollbackLimitBytes = { 0 },
         snapshotIntervalMs = { 0 },
     )
@@ -56,8 +56,16 @@ class TerminalAlertsTest {
         print("\\e]99;i=a:d=0:a=-focus,report:c=1:w=9000;Build\\e\\text\\e]99;i=a:p=body;done; 0 errors\\e\\")
         terminal.requestSnapshot(force = true)
 
-        val expected = KittyNotification("a", "Build", "done; 0 errors", false, true, true, false, 9000)
-        assertEquals(listOf<TerminalAlert>(expected), alerts)
+        val expected = TerminalNotification(
+            title = "Build",
+            body = "done; 0 errors",
+            id = "a",
+            report = true,
+            closeReport = true,
+            focus = false,
+            expireMs = 9000,
+        )
+        assertEquals(listOf(expected), notifications)
     }
 
     @Test
@@ -67,8 +75,8 @@ class TerminalAlertsTest {
         terminal.destroy()
 
         assertEquals(
-            listOf(TerminalNotification("", "Build done"), KittyNotification("", "Bye", "", false, expireMs = -1)),
-            alerts,
+            listOf(TerminalNotification("", "Build done"), TerminalNotification("Bye", "")),
+            notifications,
         )
     }
 
@@ -95,7 +103,7 @@ class TerminalAlertsTest {
     @Test
     fun aPostedCardKeepsItsCloseReportUntilItsProgramClosesIt() {
         val notifier = TerminalNotifier(context)
-        val card = KittyNotification("a", "Build", "", close = false, closeReport = true)
+        val card = TerminalNotification("Build", "", id = "a", closeReport = true)
         notifier.post("tab", null, null, listOf(card))
         waitFor { cards().size == 1 }
 
@@ -109,18 +117,18 @@ class TerminalAlertsTest {
     @Test
     fun aCardGoesAwayWhenItsTimeIsUpUnlessItIsPostedAgain() {
         val notifier = TerminalNotifier(context)
-        val card = KittyNotification("a", "Short", "", close = false, expireMs = 2000)
+        val card = TerminalNotification("Short", "", id = "a", expireMs = 2000)
         notifier.post("tab", null, null, listOf(card, card.copy(id = "b"), card.copy(id = "b", expireMs = -1)))
         waitFor { cards().size == 2 }
 
         waitFor { cards().size == 1 }
         Thread.sleep(1000)
 
-        assertEquals("kitty:tab::b", cards().single().tag)
+        assertEquals("terminal:tab::b", cards().single().tag)
     }
 
     // Without the summary Android adds when an app has several.
-    private fun cards() = manager.activeNotifications.filter { it.tag.orEmpty().startsWith("kitty:") }
+    private fun cards() = manager.activeNotifications.filter { it.tag.orEmpty().startsWith("terminal:") }
 
     private fun waitFor(condition: () -> Boolean) {
         val deadline = System.nanoTime() + 10_000_000_000

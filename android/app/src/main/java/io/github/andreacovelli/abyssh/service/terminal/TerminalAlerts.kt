@@ -8,7 +8,7 @@ package io.github.andreacovelli.abyssh.service.terminal
 internal class TerminalAlerts(
     private val bridge: GhosttyBridge,
     private val handle: () -> Long,
-    private val publish: (List<TerminalAlert>) -> Unit,
+    private val publish: (List<TerminalNotification>) -> Unit,
 ) {
     /** The progress a program last reported, or null. */
     var progress: TerminalProgress? = null
@@ -19,7 +19,6 @@ internal class TerminalAlerts(
         val handle = handle()
         bridge.nativePollProgress(handle)?.let { progress = TerminalProgress.next(progress, it[0], it[1]) }
         bridge.nativeDrainNotifications(handle)?.let { publish(decodeTerminalNotifications(it)) }
-        bridge.nativeDrainKittyNotifications(handle)?.let { publish(decodeKittyNotifications(it)) }
     }
 
     /** Replies to kitty notification queries, which tmux leaves to the terminal. */

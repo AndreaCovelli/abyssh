@@ -45,11 +45,15 @@ class TerminalNotifierTest {
         shadowOf(context as ContextWrapper).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    private fun post(vararg alerts: TerminalAlert, tab: String = "tab", pane: Int? = null, title: String? = "Tab") =
-        notifier.post(tab, pane, title, alerts.toList())
+    private fun post(
+        vararg notifications: TerminalNotification,
+        tab: String = "tab",
+        pane: Int? = null,
+        title: String? = "Tab",
+    ) = notifier.post(tab, pane, title, notifications.toList())
 
     private fun kitty(id: String, title: String = "Title", close: Boolean = false) =
-        KittyNotification(id, title, "", close)
+        TerminalNotification(title, "", id, close)
 
     private fun Notification.text(key: String): String? = extras.getCharSequence(key)?.toString()
 
@@ -153,8 +157,14 @@ class TerminalNotifierTest {
     fun `a card goes away when its program says, and otherwise after three days`() {
         post(kitty("a").copy(expireMs = 5_000))
         assertEquals(5_000, cards.single().timeoutAfter)
-        post(kitty("a").copy(expireMs = -1))
+        post(kitty("a"))
         assertEquals(TimeUnit.DAYS.toMillis(3), cards.single().timeoutAfter)
+    }
+
+    @Test
+    fun `a card that must never expire stays longer than Android would keep it`() {
+        post(kitty("a").copy(expireMs = 0))
+        assertEquals(TimeUnit.DAYS.toMillis(365), cards.single().timeoutAfter)
     }
 
     private fun connected(state: Int, percent: Int) =

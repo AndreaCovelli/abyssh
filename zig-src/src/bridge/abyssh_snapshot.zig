@@ -5,8 +5,7 @@ const key_encode_options = @import("key_encode_options.zig");
 const ghostty = @import("ghostty-vt");
 const image_record = @import("kitty_image_record.zig");
 const kitty_image_cache = @import("kitty_image_cache.zig");
-const kitty_notifications = @import("kitty_notifications.zig");
-const osc_meta = @import("osc_meta.zig");
+const terminal_notifications = @import("terminal_notifications.zig");
 const zignal_png = @import("zignal_png.zig");
 const image_downscale = @import("image_downscale.zig");
 const hardware_image = @import("hardware_image.zig");
@@ -155,17 +154,6 @@ const SnapshotColors = struct {
     palette: ghostty.color.Palette,
 };
 
-/// One pending desktop notification (OSC 9/777); the strings are bridge-owned copies.
-const AbysshNotification = struct { title: []u8, body: []u8 };
-
-/// The latest OSC 9;4 progress report: state code (0 remove, 1 set, 2 error,
-/// 3 indeterminate, 4 pause) and 0-100, or -1 when the state has no percent.
-/// The shape lives in osc_meta.
-const AbysshProgress = osc_meta.Progress;
-
-/// How many undrained notifications a terminal keeps; the oldest drops when full.
-const MAX_NOTIFICATIONS = 8;
-
 const AbysshTerminal = struct {
     terminal: ghostty.Terminal,
     render_state: ghostty.RenderState = .empty,
@@ -192,12 +180,9 @@ const AbysshTerminal = struct {
     clipboard_len: usize = 0,
     clipboard_dirty: bool = false,
     bell_count: u32 = 0,
-    notifications: [MAX_NOTIFICATIONS]?AbysshNotification = @splat(null),
-    notification_head: usize = 0,
-    notification_count: usize = 0,
-    progress: AbysshProgress = .{ .state = 0, .progress = -1 },
-    progress_dirty: bool = false,
-    kitty: kitty_notifications.KittyNotifications,
+    notifications: terminal_notifications.TerminalNotifications,
+    // The last OSC 9;4 report, until the app polls it.
+    progress: ?ghostty.osc.Command.ProgressReport = null,
     // When the app's current synchronized output hold (mode 2026) began, in
     // monotonic milliseconds. The render state keeps the last finished frame
     // until the hold ends or runs past sync_hold_timeout_ms.
@@ -248,13 +233,55 @@ const AbysshStreamHandler = struct {
 
     fn reportPwd(self: *AbysshStreamHandler, url: []const u8) void {
         var decoded: [MAX_OSC7_PWD_BYTES]u8 = undefined;
-        const pwd = osc_meta.decodeOsc7FilePath(url, &decoded) orelse return;
+        const pwd = decodeOsc7FilePath(url, &decoded) orelse return;
         // Abyssh terminals are remote, so their reported path is useful even when the URL host is not local.
         self.owner.terminal.setPwd(pwd) catch return;
     }
 };
 
 const AbysshTerminalStream = ghostty.Stream(*AbysshStreamHandler);
+
+fn decodeOsc7FilePath(url: []const u8, decoded: *[MAX_OSC7_PWD_BYTES]u8) ?[]const u8 {
+    const prefix = "file://";
+    if (!std.mem.startsWith(u8, url, prefix) or url.len > MAX_OSC7_PWD_BYTES) return null;
+
+    const host_and_path = url[prefix.len..];
+    const path_start = std.mem.indexOfScalar(u8, host_and_path, '/') orelse return null;
+    const encoded_path = host_and_path[path_start..];
+    if (encoded_path.len == 0) return null;
+
+    var encoded_index: usize = 0;
+    var decoded_len: usize = 0;
+    while (encoded_index < encoded_path.len) {
+        const byte = encoded_path[encoded_index];
+        if (byte == '%' and encoded_index + 2 < encoded_path.len) {
+            if (hexValue(encoded_path[encoded_index + 1])) |high| {
+                if (hexValue(encoded_path[encoded_index + 2])) |low| {
+                    decoded[decoded_len] = high * 16 + low;
+                    decoded_len += 1;
+                    encoded_index += 3;
+                    continue;
+                }
+            }
+        }
+        decoded[decoded_len] = byte;
+        decoded_len += 1;
+        encoded_index += 1;
+    }
+
+    const path = decoded[0..decoded_len];
+    if (!std.mem.startsWith(u8, path, "/")) return null;
+    return path;
+}
+
+fn hexValue(byte: u8) ?u8 {
+    return switch (byte) {
+        '0'...'9' => byte - '0',
+        'a'...'f' => byte - 'a' + 10,
+        'A'...'F' => byte - 'A' + 10,
+        else => null,
+    };
+}
 
 fn abysshFromHandle(handle: c.jlong) ?*AbysshTerminal {
     return jni_util.fromHandle(AbysshTerminal, handle);
@@ -384,50 +411,14 @@ fn abysshDesktopNotification(
     handler: *ghostty.TerminalStream.Handler,
     notification: AbysshTerminalStream.Action.ShowDesktopNotification,
 ) void {
-    // Ghostty lends the strings only for the call, so copy both right away.
-    pushNotification(terminalFromHandler(handler), notification.title, notification.body);
-}
-
-fn pushNotification(terminal: *AbysshTerminal, title: []const u8, body: []const u8) void {
-    const title_copy = allocator.dupe(u8, title) catch return;
-    const body_copy = allocator.dupe(u8, body) catch {
-        allocator.free(title_copy);
-        return;
-    };
-    if (terminal.notification_count == MAX_NOTIFICATIONS) {
-        const oldest = &terminal.notifications[terminal.notification_head];
-        freeNotification(oldest.*.?);
-        oldest.* = null;
-        terminal.notification_head = (terminal.notification_head + 1) % MAX_NOTIFICATIONS;
-        terminal.notification_count -= 1;
-    }
-    terminal.notifications[(terminal.notification_head + terminal.notification_count) % MAX_NOTIFICATIONS] =
-        .{ .title = title_copy, .body = body_copy };
-    terminal.notification_count += 1;
-}
-
-fn freeNotification(notification: AbysshNotification) void {
-    allocator.free(notification.title);
-    allocator.free(notification.body);
+    terminalFromHandler(handler).notifications.add(notification.title, notification.body) catch {};
 }
 
 fn abysshProgressReport(
     handler: *ghostty.TerminalStream.Handler,
     report: ghostty.osc.Command.ProgressReport,
 ) void {
-    const terminal = terminalFromHandler(handler);
-    // Only the latest report matters: percent ticks coalesce into one slot.
-    terminal.progress = osc_meta.mapProgress(
-        switch (report.state) {
-            .remove => osc_meta.STATE_REMOVE,
-            .set => osc_meta.STATE_SET,
-            .@"error" => osc_meta.STATE_ERROR,
-            .indeterminate => osc_meta.STATE_INDETERMINATE,
-            .pause => osc_meta.STATE_PAUSE,
-        },
-        if (report.progress) |value| @as(i64, @intCast(value)) else null,
-    );
-    terminal.progress_dirty = true;
+    terminalFromHandler(handler).progress = report;
 }
 
 fn abysshTitleChanged(handler: *ghostty.TerminalStream.Handler) void {
@@ -577,7 +568,7 @@ fn createTerminal(cols: c.jint, rows: c.jint, max_scrollback_bytes: c.jint) !*Ab
         .stream_handler = undefined,
         .stream = undefined,
         .image_cache = .init(allocator),
-        .kitty = kitty_notifications.KittyNotifications.init(allocator),
+        .notifications = .init(allocator),
         .cols = init_cols,
         .rows = init_rows,
         .cell_width = 1,
@@ -615,8 +606,7 @@ fn abyssh_destroy_terminal(handle: c.jlong) void {
     if (terminal.title) |buf| allocator.free(buf);
     if (terminal.pwd) |buf| allocator.free(buf);
     if (terminal.clipboard) |buf| allocator.free(buf);
-    terminal.kitty.deinit();
-    for (terminal.notifications) |maybe| if (maybe) |notification| freeNotification(notification);
+    terminal.notifications.deinit();
     terminal.render_state.deinit(allocator);
     terminal.stream.deinit();
     terminal.image_cache.deinit();
@@ -825,7 +815,8 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeDrainNotifications(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jbyteArray {
     _ = thiz;
-    const bytes = abyssh_drain_notifications(handle) orelse return null;
+    const terminal = abysshFromHandle(handle) orelse return null;
+    const bytes = terminal.notifications.drain() orelse return null;
     defer allocator.free(bytes);
     return jni_util.newByteArray(env, bytes);
 }
@@ -833,18 +824,9 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativePollProgress(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jintArray {
     _ = thiz;
     const terminal = abysshFromHandle(handle) orelse return null;
-    if (!terminal.progress_dirty) return null;
-    terminal.progress_dirty = false;
-    const state_progress = [_]c.jint{ @intCast(terminal.progress.state), terminal.progress.progress };
-    return jni_util.newIntArray(env, &state_progress);
-}
-
-export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeDrainKittyNotifications(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jbyteArray {
-    _ = thiz;
-    const terminal = abysshFromHandle(handle) orelse return null;
-    const bytes = terminal.kitty.drain() orelse return null;
-    defer allocator.free(bytes);
-    return jni_util.newByteArray(env, bytes);
+    const report = (terminal.progress orelse return null).cval();
+    terminal.progress = null;
+    return jni_util.newIntArray(env, &[_]c.jint{ report.state, report.progress });
 }
 
 // Replies to kitty notification queries. They stay apart from the other pty
@@ -852,7 +834,7 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeDrainKittyReplies(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jbyteArray {
     _ = thiz;
     const terminal = abysshFromHandle(handle) orelse return null;
-    const bytes = terminal.kitty.takeResponses() orelse return null;
+    const bytes = terminal.notifications.takeResponses() orelse return null;
     defer allocator.free(bytes);
     return jni_util.newByteArray(env, bytes);
 }
@@ -1545,43 +1527,6 @@ fn abyssh_drain_bell_count(handle: c.jlong) c.jint {
     return @intCast(count);
 }
 
-fn appendU32Be(list: *std.ArrayList(u8), value: u32) !void {
-    try list.appendSlice(allocator, &.{
-        @intCast(value >> 24 & 0xff),
-        @intCast(value >> 16 & 0xff),
-        @intCast(value >> 8 & 0xff),
-        @intCast(value & 0xff),
-    });
-}
-
-/// Drains the pending notifications as count plus big-endian length-prefixed
-/// UTF-8 title and body pairs, or null when none are pending. A failed append
-/// keeps the notifications it did not encode queued.
-fn abyssh_drain_notifications(handle: c.jlong) ?[]u8 {
-    const terminal = abysshFromHandle(handle) orelse return null;
-    if (terminal.notification_count == 0) return null;
-    var out: std.ArrayList(u8) = .empty;
-    appendU32Be(&out, @intCast(terminal.notification_count)) catch {
-        out.deinit(allocator);
-        return null;
-    };
-    while (terminal.notification_count > 0) {
-        const notification = terminal.notifications[terminal.notification_head].?;
-        appendU32Be(&out, @intCast(notification.title.len)) catch break;
-        out.appendSlice(allocator, notification.title) catch break;
-        appendU32Be(&out, @intCast(notification.body.len)) catch break;
-        out.appendSlice(allocator, notification.body) catch break;
-        freeNotification(notification);
-        terminal.notifications[terminal.notification_head] = null;
-        terminal.notification_head = (terminal.notification_head + 1) % MAX_NOTIFICATIONS;
-        terminal.notification_count -= 1;
-    }
-    return out.toOwnedSlice(allocator) catch {
-        out.deinit(allocator);
-        return null;
-    };
-}
-
 fn abyssh_apply_default_colors(handle: c.jlong, has_fg: bool, fg: [*c]const u8, has_bg: bool, bg: [*c]const u8, has_cursor: bool, cursor: [*c]const u8, has_palette: bool, palette: [*c]const u8) void {
     const terminal = abysshFromHandle(handle) orelse return;
 
@@ -1630,7 +1575,7 @@ fn abyssh_write_remote(handle: c.jlong, data_ptr: [*c]const u8, data_len: usize)
     const terminal = abysshFromHandle(handle) orelse return;
     if (data_ptr == null or data_len == 0) return;
     const data = data_ptr[0..data_len];
-    terminal.kitty.feed(&terminal.stream, data);
+    terminal.notifications.feed(&terminal.stream, data);
     update_render_state(terminal);
 }
 

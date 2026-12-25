@@ -26,9 +26,8 @@ import kotlinx.coroutines.launch
 
 private const val TAG = "TerminalNotifier"
 
-private const val CHANNEL_ID = "terminal_notifications_v2"
-private const val CHANNEL_ID_V1 = "terminal_notifications"
-private const val PROGRESS_CHANNEL_ID = "terminal_progress_v1"
+private const val CHANNEL_ID = "terminal_notifications"
+private const val PROGRESS_CHANNEL_ID = "terminal_progress"
 
 // Cards differ by tag; the sessions' own notification has none, so its id can't clash.
 private const val CARD_ID = 1
@@ -39,6 +38,9 @@ private const val ACTION_CLOSED = "io.github.andreacovelli.abyssh.action.KITTY_C
 // How long a card stays when its program sets no limit, as on Android 15 and later. Before
 // that, a card posted again without a timeout still went away at its earlier one.
 private val DEFAULT_TIMEOUT_MS = TimeUnit.DAYS.toMillis(3)
+
+// For a card that must never expire, since without a timeout Android would set its own.
+private val NEVER_TIMEOUT_MS = TimeUnit.DAYS.toMillis(365)
 
 // Android drops a package's notification updates above five a second.
 private const val PROGRESS_INTERVAL_MS = 500L
@@ -61,39 +63,31 @@ internal class TerminalNotifier(private val context: Context) {
     }
 
     /**
-     * Shows [alerts] from tab [tabId], and pane [paneId] when it shows a tmux window. One
-     * without any text shows the [tabTitle].
+     * Shows [notifications] from tab [tabId], and pane [paneId] when it shows a tmux window,
+     * and takes down those they close. One without any text shows the [tabTitle].
      */
-    fun post(tabId: String, paneId: Int?, tabTitle: String?, alerts: List<TerminalAlert>) {
+    fun post(tabId: String, paneId: Int?, tabTitle: String?, notifications: List<TerminalNotification>) {
         if (!canPost()) return
         ensureChannel()
-        for (alert in alerts) {
-            when (alert) {
-                is TerminalNotification -> {
-                    val tag = UUID.randomUUID().toString()
-                    show(tag, card(alert.title, alert.body, tabTitle).setContentIntent(openTab(tag, tabId)))
-                }
-
-                is KittyNotification -> if (alert.close) {
-                    close(kittyTag(tabId, paneId, alert.id))
-                } else {
-                    postKitty(tabId, paneId, tabTitle, alert)
-                }
+        for (notification in notifications) {
+            // Per the kitty protocol, only a notification with an id can be updated.
+            val key = notification.id.ifEmpty { UUID.randomUUID().toString() }
+            val tag = "terminal:$tabId:${paneId ?: ""}:$key"
+            if (notification.close) {
+                close(tag)
+            } else {
+                // A tap also takes the card away, but Android reports only other ways to close
+                // one through the delete intent, so the tap reports both.
+                val tapped = KittyReport(
+                    tabId = tabId,
+                    paneId = paneId,
+                    kittyId = notification.id,
+                    activated = notification.report,
+                    closed = notification.closeReport,
+                )
+                show(tag, card(tag, tabTitle, notification, tapped))
             }
         }
-    }
-
-    private fun postKitty(tabId: String, paneId: Int?, tabTitle: String?, alert: KittyNotification) {
-        // Per the kitty protocol, only a notification with an id can be updated.
-        val tag = if (alert.id.isEmpty()) UUID.randomUUID().toString() else kittyTag(tabId, paneId, alert.id)
-        // A tap also takes the card away, but Android reports only other ways to close one
-        // through the delete intent, so the tap reports both.
-        val tapped = KittyReport(tabId, paneId, alert.id, activated = alert.report, closed = alert.closeReport)
-        val card = card(alert.title, alert.body, tabTitle)
-            .setContentIntent(if (alert.focus) openTab(tag, tabId, tapped) else report(ACTION_TAPPED, tag, tapped))
-        if (alert.closeReport) card.setDeleteIntent(report(ACTION_CLOSED, tag, tapped.copy(activated = false)))
-        if (alert.expireMs > 0) card.setTimeoutAfter(alert.expireMs)
-        show(tag, card)
     }
 
     /** Takes down the card [tag] for its program, which hears of it if it asked to, as when the user does. */
@@ -166,15 +160,32 @@ internal class TerminalNotifier(private val context: Context) {
         show(tag, card)
     }
 
-    /** A card with [title] and [body]; a missing title falls back to the body, then to [tabTitle]. */
-    private fun card(title: String, body: String, tabTitle: String?): NotificationCompat.Builder {
+    /** The card of [notification]; a missing title falls back to the body, then to [tabTitle]. */
+    private fun card(
+        tag: String,
+        tabTitle: String?,
+        notification: TerminalNotification,
+        tapped: KittyReport,
+    ): NotificationCompat.Builder {
+        val title = notification.title
+        val body = notification.body
         val shownTitle = listOf(title, body, tabTitle.orEmpty()).firstOrNull { it.isNotBlank() }
         val card = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(shownTitle ?: context.getString(R.string.app_name))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
-            .setTimeoutAfter(DEFAULT_TIMEOUT_MS)
+            .setTimeoutAfter(
+                when {
+                    notification.expireMs > 0 -> notification.expireMs.toLong()
+                    notification.expireMs == 0 -> NEVER_TIMEOUT_MS
+                    else -> DEFAULT_TIMEOUT_MS
+                },
+            )
+            .setContentIntent(
+                if (notification.focus) openTab(tag, tapped.tabId, tapped) else report(ACTION_TAPPED, tag, tapped),
+            )
+        if (notification.closeReport) card.setDeleteIntent(report(ACTION_CLOSED, tag, tapped.copy(activated = false)))
         if (title.isNotBlank() && body.isNotBlank()) {
             card.setContentText(body)
             card.setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -193,8 +204,6 @@ internal class TerminalNotifier(private val context: Context) {
                 PackageManager.PERMISSION_GRANTED
         return permissionGranted && manager.areNotificationsEnabled()
     }
-
-    private fun kittyTag(tabId: String, paneId: Int?, kittyId: String): String = "kitty:$tabId:${paneId ?: ""}:$kittyId"
 
     /**
      * Opens tab [tabId]. The activity sends [report] itself, since Android blocks a
@@ -215,9 +224,6 @@ internal class TerminalNotifier(private val context: Context) {
     }
 
     private fun ensureChannel() {
-        // The system freezes a channel's importance at creation, so a new id is
-        // the only way to move the channel up to heads-up level.
-        manager.deleteNotificationChannel(CHANNEL_ID_V1)
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,

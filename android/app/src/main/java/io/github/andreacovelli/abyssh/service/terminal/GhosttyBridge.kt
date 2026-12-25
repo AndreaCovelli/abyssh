@@ -51,17 +51,15 @@ class GhosttyBridge {
     external fun nativePollClipboard(handle: Long): ByteArray?
     external fun nativeDrainBellCount(handle: Long): Int
 
-    // Big-endian: count, then per notification the length-prefixed UTF-8 title and body. Null means none.
+    // Big-endian: count, then per notification the flags byte (bit 0 close request, bit 1
+    // activation report, bit 2 close report request, bit 3 no focus on a tap), the
+    // length-prefixed UTF-8 id, title, and body, and the expiry in milliseconds, 0 for
+    // never and -1 when unset. Null means none.
     external fun nativeDrainNotifications(handle: Long): ByteArray?
 
     // The latest OSC 9;4 progress: [state, percent]. States: 0 remove, 1 set, 2 error, 3 indeterminate, 4 pause;
     // percent is -1 when the state has none. Null means nothing changed since the last call.
     external fun nativePollProgress(handle: Long): IntArray?
-
-    // Big-endian: count, then per record the flags byte (bit 0 close request, bit 1 activation
-    // report, bit 2 close report request, bit 3 no focus on a tap), the length-prefixed id,
-    // title, and body, and the auto-expire in milliseconds, -1 when unset. Null means none.
-    external fun nativeDrainKittyNotifications(handle: Long): ByteArray?
 
     // Replies to kitty notification queries, which nativeDrainPtyWrites leaves out. Null means none.
     external fun nativeDrainKittyReplies(handle: Long): ByteArray?

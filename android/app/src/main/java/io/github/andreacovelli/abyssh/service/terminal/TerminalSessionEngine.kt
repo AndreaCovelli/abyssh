@@ -29,7 +29,7 @@ private const val TMUX_EDGE_SCROLL_MS = 40L
 class TerminalSessionEngine internal constructor(
     publishClipboardText: (String) -> Unit,
     // Shows notifications of the program in the given tmux pane, or in the tab's only terminal when null.
-    publishAlerts: (paneId: Int?, List<TerminalAlert>) -> Unit,
+    publishNotifications: (paneId: Int?, List<TerminalNotification>) -> Unit,
     kittyImages: KittyImageStore,
     // The scrollback budget in bytes, read each time the terminal is created.
     scrollbackLimitBytes: () -> Int,
@@ -92,7 +92,7 @@ class TerminalSessionEngine internal constructor(
                         dispatcher,
                         paneState,
                         publishClipboardText,
-                        { alerts -> publishAlerts(paneId, alerts) },
+                        { publishNotifications(paneId, it) },
                         scrollbackLimitBytes,
                         onPublished,
                         snapshotIntervalMs,
@@ -115,7 +115,7 @@ class TerminalSessionEngine internal constructor(
                 dispatcher,
                 _state,
                 publishClipboardText,
-                { alerts -> publishAlerts(null, alerts) },
+                { publishNotifications(null, it) },
                 scrollbackLimitBytes,
                 snapshotIntervalMs = snapshotIntervalMs,
                 echoPredictionMode = echoPredictionMode,

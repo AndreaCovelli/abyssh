@@ -2,29 +2,23 @@ package io.github.andreacovelli.abyssh.service.terminal
 
 import java.nio.ByteBuffer
 
-/** A notification a terminal program asked for. */
-internal sealed interface TerminalAlert
-
-/** A text notification a terminal program asked for through OSC 9 or OSC 777. */
-internal data class TerminalNotification(val title: String, val body: String) : TerminalAlert
-
 /**
- * A kitty (OSC 99) notification: [close] cancels the earlier one with the same [id];
- * [report] asks for an activation report when it is tapped; [closeReport] asks for
- * a close report when it goes away; [focus] opens its tab on a tap; [expireMs] is the
- * kitty w= auto-close after the given number of milliseconds (0 or less leaves it to
- * the system).
+ * A notification a terminal program asked for through OSC 9, OSC 777, or kitty's OSC 99.
+ * Only kitty's sets more than the texts: [id] names it for updates, [close] cancels the
+ * earlier one with the same [id], [report] asks to hear of a tap, [closeReport] asks to
+ * hear when it goes away, [focus] opens its tab on a tap, and [expireMs] takes it away
+ * after that long: 0 means never, and -1 leaves it to the app.
  */
-internal data class KittyNotification(
-    val id: String,
+internal data class TerminalNotification(
     val title: String,
     val body: String,
-    val close: Boolean,
+    val id: String = "",
+    val close: Boolean = false,
     val report: Boolean = false,
     val closeReport: Boolean = false,
     val focus: Boolean = true,
-    val expireMs: Long = 0,
-) : TerminalAlert
+    val expireMs: Int = -1,
+)
 
 /** The progress a terminal program last reported (OSC 9;4); null once it removes it. */
 data class TerminalProgress(val state: Int, val percent: Int) {
@@ -49,64 +43,40 @@ data class TerminalProgress(val state: Int, val percent: Int) {
 }
 
 /**
- * Decodes the buffer [GhosttyBridge.nativeDrainNotifications] returns: the count,
- * then per notification the big-endian length-prefixed UTF-8 title and body. A
- * malformed tail keeps what decoded before it.
+ * Decodes the buffer [GhosttyBridge.nativeDrainNotifications] returns. A malformed tail
+ * keeps what decoded before it.
  */
 internal fun decodeTerminalNotifications(bytes: ByteArray): List<TerminalNotification> {
     val buffer = ByteBuffer.wrap(bytes)
     if (buffer.remaining() < Int.SIZE_BYTES) return emptyList()
-    val count = buffer.int.coerceIn(0, 64)
-    val result = ArrayList<TerminalNotification>(count)
-    repeat(count) {
-        val title = readLengthPrefixed(buffer) ?: return result
-        val body = readLengthPrefixed(buffer) ?: return result
-        result += TerminalNotification(title, body)
-    }
-    return result
+    val count = buffer.int
+    return generateSequence { readNotification(buffer) }.take(count.coerceAtLeast(0)).toList()
 }
 
-private fun readLengthPrefixed(buffer: ByteBuffer): String? {
+private fun readNotification(buffer: ByteBuffer): TerminalNotification? {
+    if (!buffer.hasRemaining()) return null
+    val flags = buffer.get().toInt()
+    val id = readText(buffer) ?: return null
+    val title = readText(buffer) ?: return null
+    val body = readText(buffer) ?: return null
+    if (buffer.remaining() < Int.SIZE_BYTES) return null
+    return TerminalNotification(
+        title = title,
+        body = body,
+        id = id,
+        close = flags and 1 != 0,
+        report = flags and 2 != 0,
+        closeReport = flags and 4 != 0,
+        focus = flags and 8 == 0,
+        expireMs = buffer.int,
+    )
+}
+
+private fun readText(buffer: ByteBuffer): String? {
     if (buffer.remaining() < Int.SIZE_BYTES) return null
     val length = buffer.int
     if (length < 0 || length > buffer.remaining()) return null
-    val chunk = ByteArray(length)
-    buffer.get(chunk)
-    return String(chunk, Charsets.UTF_8)
-}
-
-/**
- * Decodes the buffer [GhosttyBridge.nativeDrainKittyNotifications] returns: the count,
- * then per record the flags byte (bit 0 close request, bit 1 activation report,
- * bit 2 close report request, bit 3 no focus on a tap) and the length-prefixed id,
- * title, and body. A malformed tail keeps what decoded before it.
- */
-internal fun decodeKittyNotifications(bytes: ByteArray): List<KittyNotification> {
-    val buffer = ByteBuffer.wrap(bytes)
-    if (buffer.remaining() < Int.SIZE_BYTES) return emptyList()
-    val count = buffer.int.coerceIn(0, 64)
-    val result = ArrayList<KittyNotification>(count)
-    repeat(count) {
-        if (buffer.remaining() < 1) return result
-        val flags = buffer.get().toInt()
-        val id = readLengthPrefixed(buffer) ?: return result
-        val title = readLengthPrefixed(buffer) ?: return result
-        val body = readLengthPrefixed(buffer) ?: return result
-        // The trailing auto-expire in milliseconds as a signed i32: an
-        // explicit w=0 (never expire) encodes as 0, an absent w and a
-        // ghostty-clamped negative encode as -1 (OS policy); neither
-        // sets a timeout. A truncated tail decodes as no timer.
-        val expireMs = if (buffer.remaining() >= Int.SIZE_BYTES) buffer.int.toLong() else 0L
-        result += KittyNotification(
-            id,
-            title,
-            body,
-            close = flags and 1 != 0,
-            report = flags and 2 != 0,
-            closeReport = flags and 4 != 0,
-            focus = flags and 8 == 0,
-            expireMs = expireMs,
-        )
-    }
-    return result
+    val bytes = ByteArray(length)
+    buffer.get(bytes)
+    return String(bytes, Charsets.UTF_8)
 }

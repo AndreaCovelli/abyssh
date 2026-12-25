@@ -1,0 +1,588 @@
+//! The notifications programs ask for, in the order they ask: OSC 9 and OSC 777,
+//! which Ghostty reads for the bridge to `add`, and kitty's OSC 99. Ghostty 1.4
+//! parses OSC 99 but drops the command at the stream layer ("unimplemented OSC
+//! callback"), so `feed` reads the parsed command from the stream each time an OSC
+//! ends. It supports i, d, a, c, e, w, and the title, body, close, and ? values of
+//! p. Chunks join under one id, a repeat of an id replaces the notification on the
+//! Android side, and a close cancels it.
+
+const std = @import("std");
+const ghostty = @import("ghostty-vt");
+
+const Osc99 = ghostty.osc.Command.KittyDesktopNotification;
+
+/// A title or body takes no more chunks once it is this long. Ghostty bounds
+/// each chunk to 4096 bytes, so the text ends at most one chunk past the limit.
+const max_title_bytes = 4096;
+const max_body_bytes = 8192;
+const max_inflight = 32;
+const max_ready = 64;
+/// As in kitty, longer ids are cut to this length.
+const max_id_bytes = 512;
+
+const Notification = struct {
+    /// Kitty's id, or empty. Owned, as are the texts.
+    id: []const u8 = "",
+    title: std.ArrayList(u8) = .empty,
+    body: std.ArrayList(u8) = .empty,
+    /// Asks to take down the notification with this id rather than to show one.
+    close: bool = false,
+    focus: bool = true,
+    report: bool = false,
+    close_report: bool = false,
+    /// 0 never expires, and -1 leaves it to Android.
+    expire_ms: i32 = -1,
+
+    fn deinit(self: *Notification, allocator: std.mem.Allocator) void {
+        allocator.free(self.id);
+        self.title.deinit(allocator);
+        self.body.deinit(allocator);
+    }
+
+    /// Takes the options this chunk carries. An absent one keeps the value of
+    /// an earlier chunk, which readOption can't tell from the default.
+    fn readOptions(self: *Notification, osc: Osc99) void {
+        if (metadataOption(osc.metadata, 'a') != null) {
+            const action = osc.readOption(.a);
+            self.focus = action.focus;
+            self.report = action.report;
+        }
+        if (metadataOption(osc.metadata, 'c') != null) self.close_report = osc.readOption(.c);
+        if (metadataOption(osc.metadata, 'w') != null) self.expire_ms = osc.readOption(.w);
+    }
+
+    /// The flags byte nativeDrainNotifications sends.
+    const Flags = packed struct(u8) {
+        close: bool,
+        report: bool,
+        close_report: bool,
+        no_focus: bool,
+        _: u4 = 0,
+    };
+
+    fn encode(self: Notification, writer: *std.Io.Writer) !void {
+        const flags: Flags = .{
+            .close = self.close,
+            .report = self.report,
+            .close_report = self.close_report,
+            .no_focus = !self.focus,
+        };
+        try writer.writeByte(@bitCast(flags));
+        for ([_][]const u8{ self.id, self.title.items, self.body.items }) |text| {
+            try writer.writeInt(u32, @intCast(text.len), .big);
+            try writer.writeAll(text);
+        }
+        try writer.writeInt(i32, self.expire_ms, .big);
+    }
+};
+
+pub const TerminalNotifications = struct {
+    allocator: std.mem.Allocator,
+    /// Kitty notifications waiting for their last chunk. The one that has
+    /// waited longest since its latest chunk is first.
+    inflight: std.ArrayList(Notification) = .empty,
+    ready: std.ArrayList(Notification) = .empty,
+    responses: std.ArrayList(u8) = .empty,
+
+    pub fn init(allocator: std.mem.Allocator) TerminalNotifications {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn deinit(self: *TerminalNotifications) void {
+        for ([_]*std.ArrayList(Notification){ &self.inflight, &self.ready }) |list| {
+            for (list.items) |*notification| notification.deinit(self.allocator);
+            list.deinit(self.allocator);
+        }
+        self.responses.deinit(self.allocator);
+    }
+
+    /// Adds an OSC 9 or OSC 777 notification, copying its texts.
+    pub fn add(self: *TerminalNotifications, title: []const u8, body: []const u8) !void {
+        var notification: Notification = .{};
+        errdefer notification.deinit(self.allocator);
+        try notification.title.appendSlice(self.allocator, title);
+        try notification.body.appendSlice(self.allocator, body);
+        try self.push(&self.ready, max_ready, notification);
+    }
+
+    /// Feeds remote output to the terminal's `stream` and collects the kitty
+    /// notifications, close requests, and query replies it contains.
+    pub fn feed(self: *TerminalNotifications, stream: anytype, bytes: []const u8) void {
+        var rest = bytes;
+        while (stream.nextSliceUntil(rest, .initOne(.osc_end))) |stop| {
+            // The parser keeps the command until the next OSC starts, and has
+            // `.invalid` here when this one was malformed or cancelled.
+            switch (stream.parser.osc_parser.command) {
+                // Without memory for it, the notification is lost.
+                .kitty_desktop_notification => |osc| self.handle(osc) catch {},
+                else => {},
+            }
+            rest = rest[stop.consumed..];
+        }
+    }
+
+    fn handle(self: *TerminalNotifications, osc: Osc99) !void {
+        const a = self.allocator;
+        const kind = osc.readOption(.p);
+        var id_buffer: [max_id_bytes]u8 = undefined;
+        const id = readId(osc.metadata, &id_buffer);
+        switch (kind) {
+            .query => {
+                // A reply carries the capabilities as its payload, and a tty
+                // with echo on returns those bytes to us: ignore it.
+                if (osc.payload.len != 0) return;
+                // Advertise exactly what is implemented. o=always says that the
+                // unfocused and invisible policies aren't.
+                try self.responses.print(
+                    a,
+                    "\x1b]99;i={s}:p=?;a=report,focus:c=1:o=always:p=title,body,close,?:w=1\x1b\\",
+                    .{if (id.len == 0) "0" else id},
+                );
+            },
+            .close => if (id.len > 0) {
+                // A close also discards the chunks that came before it.
+                var chunks = self.takeInflight(id) orelse Notification{};
+                chunks.deinit(a);
+                var notification: Notification = .{ .id = try a.dupe(u8, id), .close = true };
+                errdefer notification.deinit(a);
+                try self.push(&self.ready, max_ready, notification);
+            },
+            .title, .body => {
+                // A payload that doesn't decode adds no text, but its chunk
+                // still counts: it may be the one that completes the notification.
+                const decoded: ?[]u8 = if (osc.readOption(.e)) decodeBase64(a, osc.payload) catch &.{} else null;
+                defer if (decoded) |text| a.free(text);
+                try self.addChunk(osc, id, kind == .body, decoded orelse osc.payload);
+            },
+            // Not shown, but their chunk can still complete the notification.
+            .icon, .buttons, .unknown => try self.addChunk(osc, id, false, ""),
+            // Not advertised: the bridge doesn't know what is still on screen.
+            .alive => {},
+        }
+    }
+
+    fn addChunk(self: *TerminalNotifications, osc: Osc99, id: []const u8, is_body: bool, text: []const u8) !void {
+        const a = self.allocator;
+        var notification = self.takeInflight(id) orelse Notification{ .id = try a.dupe(u8, id) };
+        errdefer notification.deinit(a);
+        notification.readOptions(osc);
+        const list = if (is_body) &notification.body else &notification.title;
+        const limit: usize = if (is_body) max_body_bytes else max_title_bytes;
+        if (list.items.len < limit) try list.appendSlice(a, text);
+
+        // Without an id, no later chunk can add to it.
+        if (id.len > 0 and !osc.readOption(.d)) {
+            try self.push(&self.inflight, max_inflight, notification);
+        } else if (notification.title.items.len == 0 and notification.body.items.len == 0) {
+            notification.deinit(a);
+        } else {
+            try self.push(&self.ready, max_ready, notification);
+        }
+    }
+
+    fn takeInflight(self: *TerminalNotifications, id: []const u8) ?Notification {
+        for (self.inflight.items, 0..) |notification, index| {
+            if (std.mem.eql(u8, notification.id, id)) return self.inflight.orderedRemove(index);
+        }
+        return null;
+    }
+
+    /// Appends the notification to `list`, in place of the first when it is full.
+    fn push(self: *TerminalNotifications, list: *std.ArrayList(Notification), limit: usize, notification: Notification) !void {
+        if (list.items.len >= limit) {
+            var first = list.orderedRemove(0);
+            first.deinit(self.allocator);
+        }
+        try list.append(self.allocator, notification);
+    }
+
+    /// The finished notifications the way nativeDrainNotifications sends them, or
+    /// null when there are none: the count, then for each the flags byte, the
+    /// length-prefixed id, title, and body, and the expiry in milliseconds, all
+    /// big-endian. The caller frees the slice.
+    pub fn drain(self: *TerminalNotifications) ?[]u8 {
+        if (self.ready.items.len == 0) return null;
+        defer {
+            for (self.ready.items) |*notification| notification.deinit(self.allocator);
+            self.ready.clearRetainingCapacity();
+        }
+        var out: std.Io.Writer.Allocating = .init(self.allocator);
+        defer out.deinit();
+        self.encodeReady(&out.writer) catch return null;
+        return out.toOwnedSlice() catch null;
+    }
+
+    fn encodeReady(self: *TerminalNotifications, writer: *std.Io.Writer) !void {
+        try writer.writeInt(u32, @intCast(self.ready.items.len), .big);
+        for (self.ready.items) |notification| try notification.encode(writer);
+    }
+
+    /// Query replies to write back to the pty, or null.
+    /// The caller frees the returned slice.
+    pub fn takeResponses(self: *TerminalNotifications) ?[]u8 {
+        if (self.responses.items.len == 0) return null;
+        return self.responses.toOwnedSlice(self.allocator) catch null;
+    }
+};
+
+/// The id in the metadata, or an empty one. Kitty requires a terminal to strip
+/// the bytes outside [a-zA-Z0-9_-+.] before it sends an id back; readOption
+/// drops such an id altogether.
+fn readId(metadata: []const u8, buffer: *[max_id_bytes]u8) []const u8 {
+    var len: usize = 0;
+    for (metadataOption(metadata, 'i') orelse "") |byte| {
+        if (len == buffer.len) break;
+        switch (byte) {
+            'a'...'z', 'A'...'Z', '0'...'9', '_', '-', '+', '.' => {
+                buffer[len] = byte;
+                len += 1;
+            },
+            else => {},
+        }
+    }
+    return buffer[0..len];
+}
+
+/// Returns the value of the first `key=value` field in the raw metadata, or
+/// null when the key is absent.
+fn metadataOption(metadata: []const u8, key: u8) ?[]const u8 {
+    var it = std.mem.splitScalar(u8, metadata, ':');
+    while (it.next()) |field| {
+        if (field.len >= 2 and field[0] == key and field[1] == '=') return field[2..];
+    }
+    return null;
+}
+
+fn decodeBase64(a: std.mem.Allocator, payload: []const u8) ![]u8 {
+    const decoders = [_]std.base64.Base64Decoder{
+        std.base64.standard.Decoder,
+        std.base64.standard_no_pad.Decoder,
+    };
+    for (decoders) |decoder| {
+        const size = decoder.calcSizeForSlice(payload) catch continue;
+        const decoded = try a.alloc(u8, size);
+        decoder.decode(decoded, payload) catch {
+            a.free(decoded);
+            continue;
+        };
+        return decoded;
+    }
+    return error.BadBase64;
+}
+
+const testing = std.testing;
+
+/// A terminal stream that keeps only its notifications.
+const TestTerminal = struct {
+    const Handler = struct {
+        notifications: TerminalNotifications = .init(testing.allocator),
+
+        pub fn deinit(self: *Handler) void {
+            self.notifications.deinit();
+        }
+
+        pub fn vt(self: *Handler, comptime action: ghostty.StreamAction.Tag, value: ghostty.StreamAction.Value(action)) void {
+            if (action == .show_desktop_notification) self.notifications.add(value.title, value.body) catch {};
+        }
+    };
+
+    stream: ghostty.Stream(Handler),
+
+    fn init() TestTerminal {
+        return .{ .stream = .init(.{ .handler = .{}, .allocator = testing.allocator }) };
+    }
+
+    fn deinit(self: *TestTerminal) void {
+        self.stream.deinit();
+    }
+
+    fn feed(self: *TestTerminal, bytes: []const u8) void {
+        self.stream.handler.notifications.feed(&self.stream, bytes);
+    }
+
+    /// Drains the terminal and compares every field.
+    fn expectNotifications(self: *TestTerminal, expected: []const TestNotification) !void {
+        const bytes = self.stream.handler.notifications.drain() orelse {
+            return testing.expectEqual(expected.len, 0);
+        };
+        defer testing.allocator.free(bytes);
+        var reader: std.Io.Reader = .fixed(bytes);
+        try testing.expectEqual(expected.len, try reader.takeInt(u32, .big));
+        for (expected) |notification| {
+            try testing.expectEqual(notification.flags, try reader.takeByte());
+            for ([_][]const u8{ notification.id, notification.title, notification.body }) |text| {
+                try testing.expectEqualStrings(text, try reader.take(try reader.takeInt(u32, .big)));
+            }
+            try testing.expectEqual(notification.expire_ms, try reader.takeInt(i32, .big));
+        }
+        try testing.expectEqual(bytes.len, reader.seek);
+    }
+
+    fn expectResponse(self: *TestTerminal, expected: ?[]const u8) !void {
+        const response = self.stream.handler.notifications.takeResponses();
+        defer if (response) |bytes| testing.allocator.free(bytes);
+        try testing.expectEqualDeep(expected, @as(?[]const u8, response));
+    }
+};
+
+const close_flag = 1;
+const report_flag = 2;
+const close_report_flag = 4;
+const no_focus_flag = 8;
+
+const TestNotification = struct {
+    flags: u8 = 0,
+    id: []const u8 = "",
+    title: []const u8 = "",
+    body: []const u8 = "",
+    expire_ms: i32 = -1,
+};
+
+test "a sequence without metadata is a title" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;;Hello world\x1b\\");
+    try t.expectNotifications(&.{.{ .title = "Hello world" }});
+    try t.expectNotifications(&.{});
+}
+
+test "OSC 9, 777, and 99 notifications keep their order" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]9;One\x1b\\\x1b]99;i=a;Two\x1b\\\x1b]777;notify;Three;Body\x1b\\\x1b]99;i=a:p=close;\x1b\\\x1b]9;Four\x07");
+    try t.expectNotifications(&.{
+        .{ .body = "One" },
+        .{ .id = "a", .title = "Two" },
+        .{ .title = "Three", .body = "Body" },
+        .{ .flags = close_flag, .id = "a" },
+        .{ .body = "Four" },
+    });
+}
+
+test "a full queue drops the oldest notification" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;;Dropped\x1b\\");
+    var expected: [max_ready]TestNotification = undefined;
+    for (&expected) |*notification| {
+        t.feed("\x1b]99;;Kept\x1b\\");
+        notification.* = .{ .title = "Kept" };
+    }
+    try t.expectNotifications(&expected);
+}
+
+test "chunks under one id complete on the default done flag" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=1:d=0;Hello world\x1b\\");
+    try t.expectNotifications(&.{});
+    t.feed("\x1b]99;i=1:p=body;This is cool\x1b\\");
+    try t.expectNotifications(&.{.{ .id = "1", .title = "Hello world", .body = "This is cool" }});
+}
+
+test "a close discards the chunks before it" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=up:d=0;partial\x1b\\" ++
+        "\x1b]99;i=up:p=close;\x1b\\" ++
+        "\x1b]99;i=up:d=1;more\x1b\\");
+    try t.expectNotifications(&.{ .{ .flags = close_flag, .id = "up" }, .{ .id = "up", .title = "more" } });
+}
+
+test "a close without an id does nothing" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;p=close;\x1b\\");
+    try t.expectNotifications(&.{});
+}
+
+test "a base64 payload decodes" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;e=1;SGVsbG8=\x1b\\\x1b]99;e=1;SGVsbG8\x1b\\");
+    try t.expectNotifications(&.{ .{ .title = "Hello" }, .{ .title = "Hello" } });
+}
+
+const capabilities = "a=report,focus:c=1:o=always:p=title,body,close,?:w=1\x1b\\";
+
+test "a query is answered with what is implemented" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=q1:p=?;\x1b\\\x1b]99;p=?;\x1b\\");
+    try t.expectNotifications(&.{});
+    try t.expectResponse("\x1b]99;i=q1:p=?;" ++ capabilities ++ "\x1b]99;i=0:p=?;" ++ capabilities);
+    try t.expectResponse(null);
+}
+
+test "an echoed reply is not answered again" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=q1:p=?;" ++ capabilities);
+    try t.expectNotifications(&.{});
+    try t.expectResponse(null);
+}
+
+test "a reply strips the id of bytes that kitty doesn't allow" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=bad#id:p=?;\x1b\\");
+    try t.expectResponse("\x1b]99;i=badid:p=?;" ++ capabilities);
+}
+
+test "a query for live notifications is not answered" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=a;Shown\x1b\\\x1b]99;i=q:p=alive;\x1b\\");
+    try t.expectNotifications(&.{.{ .id = "a", .title = "Shown" }});
+    try t.expectResponse(null);
+}
+
+test "a sequence split across writes still parses" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=");
+    t.feed("split:d=0;Hel");
+    t.feed("lo\x1b\\");
+    t.feed("\x1b]99;i=split:p=body; world\x1b\\");
+    try t.expectNotifications(&.{.{ .id = "split", .title = "Hello", .body = " world" }});
+}
+
+test "a finished id starts a new notification" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=A1;CPU\x1b\\\x1b]99;i=A2;Disk\x1b\\\x1b]99;i=A1:p=body;any\x1b\\");
+    try t.expectNotifications(&.{
+        .{ .id = "A1", .title = "CPU" },
+        .{ .id = "A2", .title = "Disk" },
+        .{ .id = "A1", .body = "any" },
+    });
+}
+
+test "text and other sequences around a notification don't matter" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]52;c;base64junk\x1b\\\x1b[2J$ printf '\\033]99;;typed\\033\\\\'\r\n" ++
+        "\x1b]99;;тело\x1b\\\r\n$ \x1b]99;;Bell\x07");
+    try t.expectNotifications(&.{ .{ .title = "тело" }, .{ .title = "Bell" } });
+}
+
+test "an expiry survives later chunks, and never differs from unset" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=a:w=3000:d=0;Title\x1b\\\x1b]99;i=a:p=body;Body\x1b\\" ++
+        "\x1b]99;w=0;Never\x1b\\\x1b]99;;Unset\x1b\\\x1b]99;w=-42;Negative\x1b\\");
+    try t.expectNotifications(&.{
+        .{ .id = "a", .title = "Title", .body = "Body", .expire_ms = 3000 },
+        .{ .title = "Never", .expire_ms = 0 },
+        .{ .title = "Unset" },
+        .{ .title = "Negative" },
+    });
+}
+
+test "control bytes never reach the text" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;;a\x02b\x1b\\");
+    try t.expectNotifications(&.{.{ .title = "ab" }});
+}
+
+test "options on the first chunk survive later chunks without them" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=F:d=0:a=-focus,report:c=1;Title\x1b\\\x1b]99;i=F:p=body;Body\x1b\\");
+    const flags = report_flag | close_report_flag | no_focus_flag;
+    try t.expectNotifications(&.{.{ .flags = flags, .id = "F", .title = "Title", .body = "Body" }});
+}
+
+test "a later chunk changes the options it carries" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=F:d=0:a=report:c=1;Title\x1b\\\x1b]99;i=F:c=0:p=body;Body\x1b\\");
+    try t.expectNotifications(&.{.{ .flags = report_flag, .id = "F", .title = "Title", .body = "Body" }});
+}
+
+test "everything after the metadata is payload" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;;x=5 is the answer\x1b\\" ++
+        "\x1b]99;i=T;p=close\x1b\\" ++
+        "\x1b]99;i=T:p=body;a=report;p=title;x\x1b\\");
+    try t.expectNotifications(&.{
+        .{ .title = "x=5 is the answer" },
+        .{ .id = "T", .title = "p=close" },
+        .{ .id = "T", .body = "a=report;p=title;x" },
+    });
+}
+
+test "unfinished notifications give way to new ones, oldest first" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    var buffer: [32]u8 = undefined;
+    for (0..max_inflight + 1) |i| {
+        t.feed(try std.fmt.bufPrint(&buffer, "\x1b]99;i=N{d}:d=0;Title\x1b\\", .{i}));
+    }
+    t.feed("\x1b]99;i=N0:p=body;Body\x1b\\\x1b]99;i=N32:p=body;Body\x1b\\");
+    try t.expectNotifications(&.{
+        .{ .id = "N0", .body = "Body" },
+        .{ .id = "N32", .title = "Title", .body = "Body" },
+    });
+}
+
+test "text past the limit is cut off and the notification still completes" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    const chunk: [2048]u8 = @splat('x');
+    for (0..5) |_| t.feed("\x1b]99;i=L:d=0:p=body;" ++ &chunk ++ "\x1b\\");
+    t.feed("\x1b]99;i=L;Title\x1b\\");
+    const body: [max_body_bytes]u8 = @splat('x');
+    try t.expectNotifications(&.{.{ .id = "L", .title = "Title", .body = &body }});
+}
+
+test "a last chunk without usable text completes the notification" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=I:d=0;Icon\x1b\\\x1b]99;i=I:p=icon:e=1;AAAA\x1b\\" ++
+        "\x1b]99;i=B:d=0;Base64\x1b\\\x1b]99;i=B:p=body:e=1;*\x1b\\" ++
+        "\x1b]99;i=U:d=0;Unknown\x1b\\\x1b]99;i=U:p=new;Text\x1b\\");
+    try t.expectNotifications(&.{
+        .{ .id = "I", .title = "Icon" },
+        .{ .id = "B", .title = "Base64" },
+        .{ .id = "U", .title = "Unknown" },
+    });
+}
+
+test "a long id is cut" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    const id: [max_id_bytes]u8 = @splat('i');
+    t.feed("\x1b]99;i=" ++ &id ++ "more;Title\x1b\\");
+    try t.expectNotifications(&.{.{ .id = &id, .title = "Title" }});
+}
+
+test "a sequence right after an unterminated one is read" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]0;title\x1b]99;;Shown\x1b\\");
+    try t.expectNotifications(&.{.{ .title = "Shown" }});
+}
+
+test "CAN and SUB cancel a sequence" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;;One\x18\x1b]99;;Two\x1a\x1b]99;;Three\x07");
+    try t.expectNotifications(&.{.{ .title = "Three" }});
+}
+
+test "running out of memory loses notifications but leaks nothing" {
+    try testing.checkAllAllocationFailures(testing.allocator, struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            var notifications: TerminalNotifications = .init(allocator);
+            defer notifications.deinit();
+            try notifications.add("Title", "Body");
+            try notifications.handle(.{ .metadata = "i=a:d=0", .payload = "Title", .terminator = .st });
+            try notifications.handle(.{ .metadata = "i=a:p=body:e=1", .payload = "SGVsbG8=", .terminator = .st });
+            try notifications.handle(.{ .metadata = "i=a:p=close", .payload = "", .terminator = .st });
+            allocator.free(notifications.drain() orelse return error.OutOfMemory);
+        }
+    }.run, .{});
+}

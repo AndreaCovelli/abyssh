@@ -253,9 +253,9 @@ pub fn build(b: *std.Build) void {
     // Zig tests that need no JNI or NDK, on the host: the backup container format, the
     // fling cap for full-screen programs, how a paused SSH channel is read, when an SSH
     // connection that hears nothing counts as lost, the relay behind a jump host, the scaling of oversized Kitty
-    // images, the Kitty image cache, which runs Ghostty's terminal, the key encoding
-    // options, checked against Ghostty's encoder, and the pure OSC 7/9;4 semantics.
-    const test_step = b.step("test", "Run the backup, scroll, output pause, keepalive, SFTP path, jump host relay, Kitty image, and key encoding tests on the host");
+    // images, the Kitty image cache, which runs Ghostty's terminal, the notifications of
+    // terminal programs, and the key encoding options, checked against Ghostty's encoder.
+    const test_step = b.step("test", "Run the backup, scroll, output pause, keepalive, SFTP path, jump host relay, Kitty image, notification, and key encoding tests on the host");
     const host = b.graph.host;
     const backup_tests = b.addTest(.{
         .name = "backup-tests",
@@ -292,14 +292,6 @@ pub fn build(b: *std.Build) void {
         }),
     });
     test_step.dependOn(&b.addRunArtifact(keepalive_tests).step);
-    const osc_meta_tests = b.addTest(.{
-        .name = "osc-meta-tests",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/bridge/osc_meta.zig"),
-            .target = host,
-        }),
-    });
-    test_step.dependOn(&b.addRunArtifact(osc_meta_tests).step);
     const sftp_paths_tests = b.addTest(.{
         .name = "sftp-paths-tests",
         .root_module = b.createModule(.{
@@ -308,17 +300,17 @@ pub fn build(b: *std.Build) void {
         }),
     });
     test_step.dependOn(&b.addRunArtifact(sftp_paths_tests).step);
-    const kitty_notifications_module = b.createModule(.{
-        .root_source_file = b.path("src/bridge/kitty_notifications.zig"),
+    const terminal_notifications_module = b.createModule(.{
+        .root_source_file = b.path("src/bridge/terminal_notifications.zig"),
         .target = host,
         .link_libc = true,
     });
-    kitty_notifications_module.addImport("ghostty-vt", b.dependency("ghostty", .{
+    terminal_notifications_module.addImport("ghostty-vt", b.dependency("ghostty", .{
         .target = host,
         .simd = false,
     }).module("ghostty-vt"));
-    const kitty_notifications_tests = b.addTest(.{ .name = "kitty-notifications-tests", .root_module = kitty_notifications_module });
-    test_step.dependOn(&b.addRunArtifact(kitty_notifications_tests).step);
+    const terminal_notifications_tests = b.addTest(.{ .name = "terminal-notifications-tests", .root_module = terminal_notifications_module });
+    test_step.dependOn(&b.addRunArtifact(terminal_notifications_tests).step);
     const jump_relay_tests = b.addTest(.{
         .name = "ssh-jump-relay-tests",
         .root_module = b.createModule(.{

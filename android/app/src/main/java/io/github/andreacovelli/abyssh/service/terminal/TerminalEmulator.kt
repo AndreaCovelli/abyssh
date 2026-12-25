@@ -48,7 +48,7 @@ internal class TerminalEmulator(
     private val dispatcher: CoroutineDispatcher,
     private val state: MutableStateFlow<SessionState>,
     private val publishClipboardText: (String) -> Unit,
-    publishAlerts: (List<TerminalAlert>) -> Unit,
+    publishNotifications: (List<TerminalNotification>) -> Unit,
     private val scrollbackLimitBytes: () -> Int,
     // Runs after each update to [state], as when a tmux pane's terminal feeds its window's view.
     private val onPublished: () -> Unit = {},
@@ -68,7 +68,7 @@ internal class TerminalEmulator(
     private var syncHoldTimeout: Job? = null
 
     /** Notifications and progress. */
-    val alerts = TerminalAlerts(bridge, handle = { handle }, publish = publishAlerts)
+    val alerts = TerminalAlerts(bridge, handle = { handle }, publish = publishNotifications)
 
     /** What the user types, drawn before the host echoes it, for the connections that turn it on. */
     val echoPredictions = EchoPredictions(
