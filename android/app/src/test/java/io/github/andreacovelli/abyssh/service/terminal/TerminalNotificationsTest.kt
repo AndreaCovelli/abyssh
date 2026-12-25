@@ -153,6 +153,15 @@ class TerminalNotificationsTest {
     }
 
     @Test
+    fun `an absent expire rides the wire as -1 (OS policy)`() {
+        // The G1 wire contract, pinned on the decoding side: an absent w and
+        // a ghostty-clamped negative ride as -1; the decoder must keep the
+        // sign, since only positives schedule a local expiry timer.
+        val decoded = decodeKittyNotifications(encodeKitty(Triple("w3", "T\nB", false), expireMs = -1))
+        assertEquals(listOf(KittyNotification("w3", "T", "B", false, expireMs = -1)), decoded)
+    }
+
+    @Test
     fun `a truncated expire decodes as no timer`() {
         val full = encodeKitty(Triple("w2", "T\nB", false), expireMs = 3000)
         val decoded = decodeKittyNotifications(full.copyOfRange(0, full.size - 2))

@@ -17,8 +17,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 
-/** Reproductions for the demo-zig-burst review findings that need a real
- *  notification manager: the cross-tab id sharing and the tab-close gap. */
+/** Pins the cross-tab notification behavior: per-tab id identity, per-tab
+ *  expiry, the tab-close hook, and focus on tap. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TerminalNotificationCrossTabTest {
@@ -70,6 +70,21 @@ class TerminalNotificationCrossTabTest {
     }
 
     @Test
+    fun `closing a tab takes its kitty cards down`() {
+        // tabClosed takes the closed tab's kitty cards down the same way as
+        // its progress card, and cancels their expiry timers in the same
+        // hook, so nothing of the tab is left on the shade.
+        notifier.postKitty(
+            "tab-k",
+            "Tab K",
+            listOf(KittyNotification("k-1", "Built", "", close = false, expireMs = 5_000)),
+        )
+        assertEquals(1, manager.activeNotifications.size)
+        notifier.tabClosed("tab-k")
+        assertEquals(0, manager.activeNotifications.size)
+    }
+
+    @Test
     fun `a tap card wires activation through the activity and close through deleteIntent`() {
         notifier.postKitty(
             "tab-c",
@@ -89,11 +104,29 @@ class TerminalNotificationCrossTabTest {
     }
 
     @Test
-    fun `a tap without a=report opens no specific tab - focus is unimplemented`() {
+    fun `unnamed notifications are always unique (spec)`() {
+        // Spec: "if no i key is specified, no updating must take place" —
+        // two unnamed notifications are two unique cards, never a replace.
+        notifier.postKitty("tab-u", "Tab U", listOf(KittyNotification("", "First", "", close = false)))
+        notifier.postKitty("tab-u", "Tab U", listOf(KittyNotification("", "Second", "", close = false)))
+        assertEquals(2, manager.activeNotifications.size)
+    }
+
+    @Test
+    fun `a repeat of the same kitty id in one tab replaces the card`() {
+        // Spec: updating is a post with the same i; the card is replaced on
+        // screen, not stacked.
+        notifier.postKitty("tab-r", "Tab R", listOf(KittyNotification("rep-1", "First", "", close = false)))
+        notifier.postKitty("tab-r", "Tab R", listOf(KittyNotification("rep-1", "Second", "", close = false)))
+        assertEquals(1, manager.activeNotifications.size)
+    }
+
+    @Test
+    fun `a tap without a=report opens the posting tab (focus)`() {
         notifier.postKitty("tab-d", "Tab D", listOf(KittyNotification("dup-4", "Plain", "", close = false)))
         val saved = shadowOf(manager.activeNotifications[0].notification.contentIntent).getSavedIntent()
-        // Focus is the kitty default action: a tap must surface the tab that
-        // posted the notification; today the intent selects no tab at all.
+        // Focus is the kitty default action: a tap surfaces the tab that
+        // posted the notification.
         assertTrue(saved.hasExtra(KittyReportReceiver.EXTRA_TAB_ID))
     }
 }

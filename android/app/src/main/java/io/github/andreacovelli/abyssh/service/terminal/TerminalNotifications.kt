@@ -104,7 +104,14 @@ internal class TerminalNotifier private constructor(private val context: Context
         if (!canPost(manager)) return
         ensureChannel(manager)
         for (notification in notifications) {
-            val id = kittyNotificationId(tabId, notification.id)
+            val id = if (notification.id.isEmpty()) {
+                // Spec: with no i key no updating may take place — every
+                // unnamed notification is unique, so it gets a fresh id
+                // instead of a (tab, kitty id) hash that would collide.
+                nextNotificationId.getAndIncrement()
+            } else {
+                kittyNotificationId(tabId, notification.id)
+            }
             if (notification.close) {
                 cancelExpire(id)
                 manager.cancel(id)

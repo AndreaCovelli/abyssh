@@ -225,12 +225,14 @@ pub const KittyNotifications = struct {
                 const raw_id = metadataOption(osc.metadata, 'i') orelse "0";
                 const sanitized = sanitizeId(a, raw_id) catch return;
                 defer a.free(sanitized);
-                // Advertise exactly what is implemented: report actions, close
-                // requests, and w= auto-expire; the focus action does not
-                // exist, so the occasions value stays o=always per the spec.
+                // Advertise exactly what is implemented: report actions,
+                // close requests, w= auto-expire, and the focus action (a
+                // tap surfaces the tab that posted the card). The occasions
+                // value stays o=always: the o=unfocused/invisible show
+                // policies are not implemented.
                 const response = std.fmt.allocPrint(
                     a,
-                    "\x1b]99;i={s}:p=?;a=report:c=1:o=always:w=1\x1b\\",
+                    "\x1b]99;i={s}:p=?;a=report,focus:c=1:o=always:w=1\x1b\\",
                     .{sanitized},
                 ) catch return;
                 defer a.free(response);
@@ -852,8 +854,9 @@ test "an option-shaped payload with no metadata section is dropped silently (kno
 
 test "capability query advertises exactly what is implemented" {
     // Spec: "If no occasions are supported, the value o=always must be sent";
-    // w=1 must be announced because auto-expire is implemented; focus must
-    // not be announced until the action exists.
+    // w=1 must be announced because auto-expire is implemented; focus is
+    // announced now that a tap surfaces the posting tab. The show-policy
+    // occasions stay o=always until unfocused/invisible filtering lands.
     var k = KittyNotifications.init(testing.allocator);
     defer k.deinit();
     k.feed("\x1b]99;i=q1:p=?;\x1b\\");
@@ -862,7 +865,17 @@ test "capability query advertises exactly what is implemented" {
     defer testing.allocator.free(response);
     try testing.expect(std.mem.indexOf(u8, response, "o=always") != null);
     try testing.expect(std.mem.indexOf(u8, response, "w=1") != null);
-    try testing.expect(std.mem.indexOf(u8, response, "focus") == null);
+    try testing.expect(std.mem.indexOf(u8, response, "a=report,focus") != null);
+    try testing.expect(std.mem.indexOf(u8, response, "focus") != null);
+}
+
+test "a close without an id is a no-op (spec)" {
+    // Spec: "If no i key is specified, this must be a no-op." The close
+    // must not put anything on the drain.
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;p=close;\x1b\\");
+    try testing.expect(k.drain() == null);
 }
 
 test "w=0 never-expire stays distinct from absent w on the wire" {
