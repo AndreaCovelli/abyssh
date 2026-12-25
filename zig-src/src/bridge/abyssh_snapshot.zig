@@ -6,6 +6,7 @@ const ghostty = @import("ghostty-vt");
 const image_record = @import("kitty_image_record.zig");
 const kitty_image_cache = @import("kitty_image_cache.zig");
 const kitty_notifications = @import("kitty_notifications.zig");
+const osc_meta = @import("osc_meta.zig");
 const zignal_png = @import("zignal_png.zig");
 const image_downscale = @import("image_downscale.zig");
 const hardware_image = @import("hardware_image.zig");
@@ -159,7 +160,8 @@ const AbysshNotification = struct { title: []u8, body: []u8 };
 
 /// The latest OSC 9;4 progress report: state code (0 remove, 1 set, 2 error,
 /// 3 indeterminate, 4 pause) and 0-100, or -1 when the state has no percent.
-const AbysshProgress = struct { state: u8, progress: i16 };
+/// The shape lives in osc_meta.
+const AbysshProgress = osc_meta.Progress;
 
 /// How many undrained notifications a terminal keeps; the oldest drops when full.
 const MAX_NOTIFICATIONS = 8;
@@ -246,55 +248,13 @@ const AbysshStreamHandler = struct {
 
     fn reportPwd(self: *AbysshStreamHandler, url: []const u8) void {
         var decoded: [MAX_OSC7_PWD_BYTES]u8 = undefined;
-        const pwd = decodeOsc7FilePath(url, &decoded) orelse return;
+        const pwd = osc_meta.decodeOsc7FilePath(url, &decoded) orelse return;
         // Abyssh terminals are remote, so their reported path is useful even when the URL host is not local.
         self.owner.terminal.setPwd(pwd) catch return;
     }
 };
 
 const AbysshTerminalStream = ghostty.Stream(*AbysshStreamHandler);
-
-fn decodeOsc7FilePath(url: []const u8, decoded: *[MAX_OSC7_PWD_BYTES]u8) ?[]const u8 {
-    const prefix = "file://";
-    if (!std.mem.startsWith(u8, url, prefix) or url.len > MAX_OSC7_PWD_BYTES) return null;
-
-    const host_and_path = url[prefix.len..];
-    const path_start = std.mem.indexOfScalar(u8, host_and_path, '/') orelse return null;
-    const encoded_path = host_and_path[path_start..];
-    if (encoded_path.len == 0) return null;
-
-    var encoded_index: usize = 0;
-    var decoded_len: usize = 0;
-    while (encoded_index < encoded_path.len) {
-        const byte = encoded_path[encoded_index];
-        if (byte == '%' and encoded_index + 2 < encoded_path.len) {
-            if (hexValue(encoded_path[encoded_index + 1])) |high| {
-                if (hexValue(encoded_path[encoded_index + 2])) |low| {
-                    decoded[decoded_len] = high * 16 + low;
-                    decoded_len += 1;
-                    encoded_index += 3;
-                    continue;
-                }
-            }
-        }
-        decoded[decoded_len] = byte;
-        decoded_len += 1;
-        encoded_index += 1;
-    }
-
-    const path = decoded[0..decoded_len];
-    if (!std.mem.startsWith(u8, path, "/")) return null;
-    return path;
-}
-
-fn hexValue(byte: u8) ?u8 {
-    return switch (byte) {
-        '0'...'9' => byte - '0',
-        'a'...'f' => byte - 'a' + 10,
-        'A'...'F' => byte - 'A' + 10,
-        else => null,
-    };
-}
 
 fn abysshFromHandle(handle: c.jlong) ?*AbysshTerminal {
     return jni_util.fromHandle(AbysshTerminal, handle);
@@ -457,16 +417,16 @@ fn abysshProgressReport(
 ) void {
     const terminal = terminalFromHandler(handler);
     // Only the latest report matters: percent ticks coalesce into one slot.
-    terminal.progress = .{
-        .state = switch (report.state) {
-            .remove => 0,
-            .set => 1,
-            .@"error" => 2,
-            .indeterminate => 3,
-            .pause => 4,
+    terminal.progress = osc_meta.mapProgress(
+        switch (report.state) {
+            .remove => osc_meta.STATE_REMOVE,
+            .set => osc_meta.STATE_SET,
+            .@"error" => osc_meta.STATE_ERROR,
+            .indeterminate => osc_meta.STATE_INDETERMINATE,
+            .pause => osc_meta.STATE_PAUSE,
         },
-        .progress = if (report.progress) |value| @intCast(value) else -1,
-    };
+        if (report.progress) |value| @as(i64, @intCast(value)) else null,
+    );
     terminal.progress_dirty = true;
 }
 
