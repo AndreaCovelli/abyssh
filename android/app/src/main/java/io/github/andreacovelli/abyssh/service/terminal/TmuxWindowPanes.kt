@@ -23,8 +23,8 @@ internal class TmuxWindowPanes(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
     private val state: MutableStateFlow<SessionState>,
-    // A terminal that publishes to the given state and calls the given function after each update.
-    private val newEmulator: (MutableStateFlow<SessionState>, () -> Unit) -> TerminalEmulator,
+    // The terminal of the given pane, which publishes to the given state and calls the given function after each update.
+    private val newEmulator: (paneId: Int, MutableStateFlow<SessionState>, () -> Unit) -> TerminalEmulator,
     private val sendKeys: (paneId: Int, data: ByteArray) -> Unit,
     private val selectPane: (paneId: Int) -> Unit,
     // The shortest time between two compositions of the window, read each time one is due.
@@ -70,7 +70,7 @@ internal class TmuxWindowPanes(
         this.activePane = activePane
         val paneIds = layout.panes.map { it.paneId }.toSet()
         panes.keys.filter { it !in paneIds }.forEach { paneId -> panes.remove(paneId)?.emulator?.destroy() }
-        paneIds.filter { it !in panes }.forEach { paneId -> panes[paneId] = newPane() }
+        paneIds.filter { it !in panes }.forEach { paneId -> panes[paneId] = newPane(paneId) }
         compose()
     }
 
@@ -133,12 +133,13 @@ internal class TmuxWindowPanes(
         return true
     }
 
-    // The terminal's replies are dropped, since tmux already answered the program.
+    // The terminal's other replies are dropped, since tmux already answered the program.
     fun paneOutput(paneId: Int, data: ByteArray) {
         val pane = panes[paneId]?.takeIf { it.emulator.isOpen } ?: return
         val emulator = pane.emulator
         val wasImageLoading = emulator.isImageLoading()
         emulator.writeRemote(pane.passthrough.unwrap(data))
+        emulator.alerts.drainReplies().takeIf { it.isNotEmpty() }?.let { sendKeys(paneId, it) }
         emulator.drainPtyWrites()
         val isImageLoading = emulator.isImageLoading()
         when {
@@ -177,6 +178,10 @@ internal class TmuxWindowPanes(
 
     override fun at(col: Int, row: Int): TerminalTarget? = layout?.paneAt(col, row)?.paneId?.let(::target)
 
+    override fun sendTo(paneId: Int?, data: ByteArray) {
+        if (paneId != null) sendKeys(paneId, data)
+    }
+
     override fun addViewer() {
         viewers++
         panes.values.forEach { it.emulator.addViewer() }
@@ -208,10 +213,10 @@ internal class TmuxWindowPanes(
         pendingBells = 0
     }
 
-    private fun newPane(): Pane {
+    private fun newPane(paneId: Int): Pane {
         val paneState = MutableStateFlow(SessionState())
         lateinit var pane: Pane
-        val emulator = newEmulator(paneState) { onPanePublished(pane) }
+        val emulator = newEmulator(paneId, paneState) { onPanePublished(pane) }
         pane = Pane(emulator, paneState)
         isDark?.let(emulator::setColorScheme)
         colors?.let(emulator::setDefaultColors)
@@ -253,6 +258,7 @@ internal class TmuxWindowPanes(
         val snapshots = panes.mapNotNull { (paneId, pane) -> pane.state.value.snapshot?.let { paneId to it } }.toMap()
         val snapshot = compositor.compose(layout, snapshots, activePane ?: -1) ?: return
         val activeState = active?.state?.value
+        val progress = activeState?.progress ?: panes.values.firstNotNullOfOrNull { it.state.value.progress }
         val bellCount = pendingBells
         pendingBells = 0
         lastComposeAtMs = monotonicMillis()
@@ -262,6 +268,7 @@ internal class TmuxWindowPanes(
                 title = windowLabel ?: activeState?.title,
                 pwd = activeState?.pwd,
                 bellCount = bellCount,
+                progress = progress,
                 handle = active?.emulator?.handle ?: 0L,
             )
         }

@@ -20,13 +20,14 @@ private const val TAG = "TmuxPane"
 /**
  * A tab that shows one window of [control], with a terminal per pane kept at the pane's
  * size, whatever the view's. The terminals' replies to programs are dropped, since tmux
- * already answered; only what the user does goes to a pane, through `send-keys`.
+ * already answered, except to kitty notification queries, which tmux passes on unanswered.
+ * Those and what the user does go to a pane through `send-keys`.
  */
 internal class TmuxPaneConnection(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
     private val state: MutableStateFlow<SessionState>,
-    newEmulator: (MutableStateFlow<SessionState>, () -> Unit) -> TerminalEmulator,
+    newEmulator: (paneId: Int, MutableStateFlow<SessionState>, () -> Unit) -> TerminalEmulator,
     val control: TmuxControlSession,
     windowId: Int?,
     snapshotIntervalMs: () -> Long = { DEFAULT_SNAPSHOT_INTERVAL_MS },
@@ -51,6 +52,7 @@ internal class TmuxPaneConnection(
     private var statusJob: Job? = null
     private var attached = false
     private var quiet = false
+    private var pauseHiddenOutput = false
 
     // Whether anything has shown the tab yet; until then tmux sends nothing for its panes.
     private var shown = false
@@ -87,12 +89,13 @@ internal class TmuxPaneConnection(
                             status = status.status,
                             error = status.error,
                             reconnectAttempt = status.reconnectAttempt,
+                            progress = it.progress.takeIf { status.status == SessionStatus.Connected },
                         )
                     }
                 }
             }
             control.attach(this@TmuxPaneConnection, windowId, shown)
-            if (quiet) control.setWindowVisibility(this@TmuxPaneConnection, shown, quiet = true)
+            if (quiet) updateVisibility()
             if (visible) control.keepaliveProbe.setVisible(this@TmuxPaneConnection, true)
         }
     }
@@ -123,15 +126,24 @@ internal class TmuxPaneConnection(
 
     // Pauses this window's panes rather than the control session's connection, which
     // carries every window.
+    override fun setPauseHiddenOutput(enabled: Boolean) {
+        pauseHiddenOutput = enabled
+        updateVisibility()
+    }
+
     override fun setQuiet(quiet: Boolean) {
         this.quiet = quiet
-        if (attached) control.setWindowVisibility(this, shown, quiet)
+        updateVisibility()
     }
 
     private fun onShown() {
         if (shown) return
         shown = true
-        if (attached) control.setWindowVisibility(this, shown = true, quiet)
+        updateVisibility()
+    }
+
+    private fun updateVisibility() {
+        if (attached) control.setWindowVisibility(this, shown, quiet, pauseHiddenOutput)
     }
 
     override fun bindWindow(windowId: Int) {

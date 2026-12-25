@@ -48,9 +48,7 @@ internal class TerminalEmulator(
     private val dispatcher: CoroutineDispatcher,
     private val state: MutableStateFlow<SessionState>,
     private val publishClipboardText: (String) -> Unit,
-    private val publishNotifications: (List<TerminalNotification>) -> Unit,
-    private val publishProgress: (TerminalProgress) -> Unit,
-    private val publishKitty: (List<KittyNotification>) -> Unit,
+    publishAlerts: (List<TerminalAlert>) -> Unit,
     private val scrollbackLimitBytes: () -> Int,
     // Runs after each update to [state], as when a tmux pane's terminal feeds its window's view.
     private val onPublished: () -> Unit = {},
@@ -68,6 +66,9 @@ internal class TerminalEmulator(
     private var lastSnapshotAtMs: Long? = null
     private var snapshotScheduled = false
     private var syncHoldTimeout: Job? = null
+
+    /** Notifications and progress. */
+    val alerts = TerminalAlerts(bridge, handle = { handle }, publish = publishAlerts)
 
     /** What the user types, drawn before the host echoes it, for the connections that turn it on. */
     val echoPredictions = EchoPredictions(
@@ -155,8 +156,10 @@ internal class TerminalEmulator(
         syncHoldTimeout?.cancel()
         syncHoldTimeout = null
         if (!isOpen) return
+        alerts.close()
         bridge.nativeDestroy(handle)
         handle = 0L
+        state.update { it.copy(progress = null) }
         lastSnapshot = null
         imageBitmaps = emptyMap()
     }
@@ -230,7 +233,7 @@ internal class TerminalEmulator(
         persistence?.saveChanges(handle, invalidated)
     }
 
-    /** Bytes the terminal wants to send back to the pty, such as replies to queries. */
+    /** Bytes the terminal wants to send back to the pty, such as replies to queries, but for those of [alerts]. */
     fun drainPtyWrites(): ByteArray = if (isOpen) bridge.nativeDrainPtyWrites(handle) else ByteArray(0)
 
     /** Publishes a snapshot now when [force] or a frame has passed, and otherwise schedules one. */
@@ -315,6 +318,7 @@ internal class TerminalEmulator(
                         title = title,
                         pwd = pwd,
                         bellCount = bellCount,
+                        progress = alerts.progress,
                         handle = handle,
                     )
                 }
@@ -330,16 +334,14 @@ internal class TerminalEmulator(
         bridge.nativePollTitle(handle)?.let { title = it }
         bridge.nativePollPwd(handle)?.let { pwd = it }
         bridge.nativePollClipboard(handle)?.let { publishClipboard(it.toString(Charsets.UTF_8)) }
-        bridge.nativeDrainNotifications(handle)?.let { publishNotifications(decodeTerminalNotifications(it)) }
-        bridge.nativePollProgress(handle)?.let { publishProgress(TerminalProgress(it[0], it[1])) }
-        bridge.nativeDrainKittyNotifications(handle)?.let { publishKitty(decodeKittyNotifications(it)) }
+        alerts.read()
         return bridge.nativeDrainBellCount(handle)
     }
 
     /** Publishes what [pollMetadata] reads and keeps the last snapshot. */
     private fun publishMetadata() {
         val bellCount = pollMetadata()
-        state.update { it.copy(title = title, pwd = pwd, bellCount = bellCount) }
+        state.update { it.copy(title = title, pwd = pwd, bellCount = bellCount, progress = alerts.progress) }
         onPublished()
     }
 

@@ -169,16 +169,27 @@ class TerminalNotificationsTest {
     }
 
     @Test
-    fun `kitty notification ids keep ids apart that differ in a low bit`() {
-        // "S1" and "S2" hash to 2622 and 2623; compressing the hash dropped the
-        // differing bit and the second notification replaced the first on screen.
-        assertTrue(kittyNotificationId("tab-a", "S1") != kittyNotificationId("tab-a", "S2"))
-        assertTrue(kittyNotificationId("tab-a", "A1") != kittyNotificationId("tab-a", "A2"))
-        // Two tabs are two independent terminals that may legally use the same
-        // kitty id; each tab keeps its own notification.
-        assertTrue(kittyNotificationId("tab-a", "dup") != kittyNotificationId("tab-b", "dup"))
-        for (id in listOf("S1", "S2", "S3", "A1", "A2", "A3", "LOG1", "DEMO01")) {
-            assertTrue(kittyNotificationId("tab-a", id) >= 0x20000000)
-        }
+    fun `decodes the no-focus flag`() {
+        val golden = byteArrayOf(0, 0, 0, 1, 8, 0, 0, 0, 0, 0, 0, 0, 1, 'T'.code.toByte(), 0, 0, 0, 0, -1, -1, -1, -1)
+        assertEquals(
+            listOf(KittyNotification("", "T", "", close = false, focus = false, expireMs = -1)),
+            decodeKittyNotifications(golden),
+        )
+    }
+
+    @Test
+    fun `only a set report moves the progress`() {
+        val set = TerminalProgress.next(null, TerminalProgress.SET, 50)
+        assertEquals(TerminalProgress(TerminalProgress.SET, 50), set)
+        assertEquals(
+            TerminalProgress(TerminalProgress.ERROR, 50),
+            TerminalProgress.next(set, TerminalProgress.ERROR, -1),
+        )
+        assertEquals(
+            TerminalProgress(TerminalProgress.PAUSE, 50),
+            TerminalProgress.next(set, TerminalProgress.PAUSE, 25),
+        )
+        assertEquals(TerminalProgress(TerminalProgress.SET, 0), TerminalProgress.next(set, TerminalProgress.SET, -1))
+        assertEquals(null, TerminalProgress.next(set, TerminalProgress.REMOVE, -1))
     }
 }

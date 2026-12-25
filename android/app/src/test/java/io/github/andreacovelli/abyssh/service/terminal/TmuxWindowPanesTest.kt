@@ -19,9 +19,8 @@ class TmuxWindowPanesTest {
             scope = backgroundScope,
             dispatcher = dispatcher,
             state = MutableStateFlow(SessionState()),
-            newEmulator = { state, onPublished ->
-                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {
-                }, {}, {}, {}, { 0 }, onPublished)
+            newEmulator = { _, state, onPublished ->
+                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {}, {}, { 0 }, onPublished)
             },
             sendKeys = { _, _ -> },
             selectPane = { selected += it },
@@ -50,9 +49,8 @@ class TmuxWindowPanesTest {
             scope = backgroundScope,
             dispatcher = dispatcher,
             state = MutableStateFlow(SessionState()),
-            newEmulator = { state, onPublished ->
-                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {
-                }, {}, {}, {}, { 0 }, onPublished)
+            newEmulator = { _, state, onPublished ->
+                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {}, {}, { 0 }, onPublished)
             },
             sendKeys = { _, _ -> },
             selectPane = {},
@@ -66,5 +64,26 @@ class TmuxWindowPanesTest {
         panes.addViewer()
 
         assertEquals(2, shown)
+    }
+
+    @Test
+    fun `data for a pane goes to that pane, not the active one`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val sent = mutableListOf<Pair<Int, String>>()
+        val panes = TmuxWindowPanes(
+            scope = backgroundScope,
+            dispatcher = dispatcher,
+            state = MutableStateFlow(SessionState()),
+            newEmulator = { _, state, onPublished ->
+                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {}, {}, { 0 }, onPublished)
+            },
+            sendKeys = { paneId, data -> sent += paneId to data.decodeToString() },
+            selectPane = {},
+        )
+        panes.showLayout(layout, activePane = 1)
+
+        panes.sendTo(2, "report".toByteArray())
+
+        assertEquals(listOf(2 to "report"), sent)
     }
 }

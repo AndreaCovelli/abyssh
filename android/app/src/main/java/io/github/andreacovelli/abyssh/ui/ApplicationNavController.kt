@@ -19,6 +19,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import io.github.andreacovelli.abyssh.R
+import io.github.andreacovelli.abyssh.data.db.AppDatabase
+import io.github.andreacovelli.abyssh.data.repository.HostRepository
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.data.secure.DataResetNotice
 import io.github.andreacovelli.abyssh.model.QuickConnectTarget
@@ -42,9 +44,12 @@ import io.github.andreacovelli.abyssh.ui.security.AppLockGate
 import io.github.andreacovelli.abyssh.ui.security.AppLockState
 import io.github.andreacovelli.abyssh.ui.security.verifySessionAccessThen
 import io.github.andreacovelli.abyssh.ui.security.verifyThen
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 
+/** The app's screens. [tappedTab] is the tab whose notification the user tapped, which this shows and then clears. */
 @Composable
-fun ApplicationNavController() {
+fun ApplicationNavController(tappedTab: MutableStateFlow<String?>) {
     val navController = rememberNavController()
     val application = LocalContext.current.applicationContext as Application
     val lockState: AppLockState = viewModel()
@@ -62,7 +67,44 @@ fun ApplicationNavController() {
             serverEditorRoutes(navController, application)
             terminalRoutes(navController, application)
         }
+        OpenTappedTab(tappedTab, navController, application)
         ReconnectPassphraseDialog(TerminalSessionRepository.getInstance(application).reconnectPassphrases)
+    }
+}
+
+/** Shows each tab [tappedTab] names, after the same check as opening its host from the server list. */
+@Composable
+private fun OpenTappedTab(
+    tappedTab: MutableStateFlow<String?>,
+    navController: NavHostController,
+    application: Application,
+) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
+    LaunchedEffect(tappedTab, navController) {
+        val sessions = TerminalSessionRepository.getInstance(application)
+        val hosts = HostRepository(AppDatabase.getInstance(application))
+        tappedTab.filterNotNull().collect { tabId ->
+            tappedTab.value = null
+            val tab = sessions.tabs.value.firstOrNull { it.id == tabId } ?: return@collect
+            // The terminal screen shows whichever tab is active.
+            if (navController.currentDestination?.route?.startsWith("terminal/") == true) {
+                sessions.selectTab(tabId)
+                return@collect
+            }
+            val host = tab.spec.hostId?.let { hosts.getById(it) }
+            val jumpHost = host?.jumpHostId?.let { hosts.getById(it) }
+            verifySessionAccessThen(
+                context = context,
+                resources = resources,
+                required = SettingsRepository.getInstance(application).requireAuthOnConnect.value ||
+                    host?.requiresAuthThrough(jumpHost) == true,
+                localShell = tab.spec.hostId == null,
+            ) {
+                sessions.selectTab(tabId)
+                navController.navigate("terminal/${tab.spec.hostId ?: "local"}")
+            }
+        }
     }
 }
 

@@ -28,9 +28,8 @@ private const val TMUX_EDGE_SCROLL_MS = 40L
  */
 class TerminalSessionEngine internal constructor(
     publishClipboardText: (String) -> Unit,
-    publishNotifications: (List<TerminalNotification>) -> Unit,
-    publishProgress: (TerminalProgress) -> Unit,
-    publishKitty: (List<KittyNotification>) -> Unit,
+    // Shows notifications of the program in the given tmux pane, or in the tab's only terminal when null.
+    publishAlerts: (paneId: Int?, List<TerminalAlert>) -> Unit,
     kittyImages: KittyImageStore,
     // The scrollback budget in bytes, read each time the terminal is created.
     scrollbackLimitBytes: () -> Int,
@@ -38,7 +37,7 @@ class TerminalSessionEngine internal constructor(
     snapshotIntervalMs: () -> Long = { DEFAULT_SNAPSHOT_INTERVAL_MS },
     // Whether typed text shows before its echo, read each time a key is typed or a snapshot published.
     echoPredictionMode: () -> EchoPredictionMode = { EchoPredictionMode.Off },
-    // Whether a hidden SSH tab pauses its output; the tab follows each change.
+    // Whether a hidden SSH or tmux tab pauses its output; the tab follows each change.
     pauseHiddenOutput: Flow<Boolean> = flowOf(false),
     private val scope: CoroutineScope,
     localShellService: NativeLocalShellService,
@@ -86,16 +85,14 @@ class TerminalSessionEngine internal constructor(
                 scope = scope,
                 dispatcher = dispatcher,
                 state = _state,
-                newEmulator = { paneState, onPublished ->
+                newEmulator = { paneId, paneState, onPublished ->
                     TerminalEmulator(
                         bridge,
                         scope,
                         dispatcher,
                         paneState,
                         publishClipboardText,
-                        publishNotifications,
-                        publishProgress,
-                        publishKitty,
+                        { alerts -> publishAlerts(paneId, alerts) },
                         scrollbackLimitBytes,
                         onPublished,
                         snapshotIntervalMs,
@@ -118,9 +115,7 @@ class TerminalSessionEngine internal constructor(
                 dispatcher,
                 _state,
                 publishClipboardText,
-                publishNotifications,
-                publishProgress,
-                publishKitty,
+                { alerts -> publishAlerts(null, alerts) },
                 scrollbackLimitBytes,
                 snapshotIntervalMs = snapshotIntervalMs,
                 echoPredictionMode = echoPredictionMode,
@@ -179,8 +174,6 @@ class TerminalSessionEngine internal constructor(
     /** The tab's view of its tmux window, when it is part of a control session. */
     internal val tmuxView: TmuxPaneView? get() = connection as? TmuxPaneConnection
 
-    internal fun showsTmuxView(view: TmuxPaneView): Boolean = connection === view
-
     /** Opens [spec], replacing whatever this session had open. */
     fun connect(spec: TabSpec, sessionKey: String) {
         // The screen swaps what it shows for the tab's status, which can move the terminal's
@@ -214,9 +207,9 @@ class TerminalSessionEngine internal constructor(
         }
     }
 
-    /** Reports to the program that its kitty notification was tapped or dismissed. */
-    val sendKittyReport: (kittyId: String, activation: Boolean) -> Unit = { kittyId, activation ->
-        sendEncoded { handle -> bridge.nativeSendKittyReport(handle, kittyId, activation) }
+    /** Sends [data] to the program in tmux pane [paneId], or in the tab's only terminal when null. */
+    internal fun sendToPane(paneId: Int?, data: ByteArray) {
+        scope.launch(dispatcher) { terminals.sendTo(paneId, data) }
     }
 
     fun sendMouseEvent(
@@ -265,9 +258,9 @@ class TerminalSessionEngine internal constructor(
      * Something now shows this tab's terminal, such as its pane or the tab switcher's
      * preview; pair each call with [removeViewer]. While nothing shows it, output builds
      * no snapshots, the title and bell update about once a second, and Kitty animations
-     * pause. After [QUIET_AFTER_HIDDEN_MS] hidden, a tmux window's panes pause until it is
-     * shown again, as does an SSH tab's output when the pauseHiddenOutput setting is on. An SSH connection shown again after that
-     * long checks that its server still answers.
+     * pause. After [QUIET_AFTER_HIDDEN_MS] hidden, the output of an SSH or tmux tab pauses
+     * until it is shown again, when the pauseHiddenOutput setting is on. An SSH connection
+     * shown again after that long checks that its server still answers.
      */
     fun addViewer() {
         scope.launch(dispatcher) {

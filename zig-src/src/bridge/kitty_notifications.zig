@@ -1,26 +1,30 @@
+//! Kitty desktop notifications (OSC 99). Ghostty 1.4 fully parses the
+//! sequence but drops the command at the stream layer ("unimplemented OSC
+//! callback"), so `feed` reads the parsed command from the stream each time an
+//! OSC ends and accumulates the basic subset app-side: i, d, a, c, p (title,
+//! body, close, ?, alive), w (auto-expire, forwarded to Android), e=1 payloads.
+//! Chunked title and body concatenate under one id, a repeat of an id replaces
+//! the notification on the Android side, and a close cancels it.
+
 const std = @import("std");
 const ghostty = @import("ghostty-vt");
 
-/// Kitty desktop notifications (OSC 99). Ghostty 1.4 fully parses the
-/// sequence but drops the command at the stream layer ("unimplemented OSC
-/// callback"), so this bridge-side watcher replays the same bytes through
-/// libghostty's own OSC parser and accumulates the basic subset app-side:
-/// i, d, p (title, body, close, ?, alive), w (auto-expire, forwarded to
-/// Android), e=1 payloads. Chunked title and body
-/// concatenate under one id, a repeat of an id replaces the notification on
-/// the Android side, and a close cancels it.
-///
-/// The scan states below only find the OSC boundaries; every byte between
-/// "99;" and the terminator goes to libghostty's parser untouched.
+/// A title or body takes no more chunks once it is this long. Ghostty bounds
+/// each chunk to 4096 bytes, so the text ends at most one chunk past the limit.
 const max_title_bytes = 4096;
 const max_body_bytes = 8192;
 const max_inflight = 32;
 const max_ready = 64;
 const max_active = 256;
+/// As in kitty, longer ids are cut to this length.
+const max_id_bytes = 512;
 
 const Entry = struct {
     title: std.ArrayList(u8) = .empty,
     body: std.ArrayList(u8) = .empty,
+    focus: bool = true,
+    report: bool = false,
+    close_report: bool = false,
     expire_ms: i32 = -1,
 };
 
@@ -29,28 +33,16 @@ const Ready = struct {
     title: []u8,
     body: []u8,
     close: bool,
-    report: bool,
-    close_report: bool,
+    focus: bool = true,
+    report: bool = false,
+    close_report: bool = false,
     expire_ms: i32 = -1,
-};
-
-const Scan = union(enum) {
-    ground,
-    esc,
-    prefix: void, // right after ESC], matching "99;"
-    skip: void, // another OSC, swallowed to its terminator
-    skip_esc: void, // inside a skipped OSC, saw ESC
-    kitty: void, // feeding libghostty's OSC parser
-    kitty_esc: void, // inside a kitty OSC, saw ESC
 };
 
 pub const KittyNotifications = struct {
     allocator: std.mem.Allocator,
-    scan: Scan = .ground,
-    prefix_seen: usize = 0,
-    raw: std.ArrayList(u8) = .empty, // the kitty OSC body, bytes between "99;" and the terminator
-    parser: ghostty.osc.Parser,
-    inflight: std.StringHashMapUnmanaged(Entry) = .empty,
+    /// Notifications waiting for their last chunk, oldest first.
+    inflight: std.array_hash_map.String(Entry) = .empty,
     ready: std.ArrayList(Ready) = .empty,
     responses: std.ArrayList(u8) = .empty,
     /// Kitty ids of the notifications posted and not yet closed, for p=alive
@@ -59,13 +51,11 @@ pub const KittyNotifications = struct {
     active: std.StringHashMapUnmanaged(void) = .empty,
 
     pub fn init(allocator: std.mem.Allocator) KittyNotifications {
-        return .{ .allocator = allocator, .parser = ghostty.osc.Parser.init(allocator) };
+        return .{ .allocator = allocator };
     }
 
     pub fn deinit(self: *KittyNotifications) void {
         const a = self.allocator;
-        self.parser.deinit();
-        self.raw.deinit(a);
         var it = self.inflight.iterator();
         while (it.next()) |slot| {
             a.free(slot.key_ptr.*);
@@ -80,163 +70,39 @@ pub const KittyNotifications = struct {
         self.active.deinit(a);
     }
 
-    /// Feeds remote output bytes; collects completed notifications, close
-    /// requests, and capability query replies. Split sequences survive
-    /// across calls; a failure drops the current sequence only.
-    pub fn feed(self: *KittyNotifications, bytes: []const u8) void {
-        for (bytes) |byte| self.feedByte(byte);
-    }
-
-    fn feedByte(self: *KittyNotifications, byte: u8) void {
-        switch (self.scan) {
-            .ground => if (byte == 0x1b) {
-                self.scan = .esc;
-            },
-            .esc => switch (byte) {
-                0x1b => {},
-                ']' => {
-                    self.parser.reset();
-                    self.prefix_seen = 0;
-                    self.raw.clearRetainingCapacity();
-                    self.scan = .prefix;
-                },
-                else => self.scan = .ground,
-            },
-            .prefix => {
-                const prefix = "99;";
-                if (byte == prefix[self.prefix_seen]) {
-                    self.raw.append(self.allocator, byte) catch {};
-                    self.prefix_seen += 1;
-                    if (self.prefix_seen == prefix.len) self.scan = .kitty;
-                } else {
-                    self.scan = .skip;
-                }
-            },
-            .skip => switch (byte) {
-                0x07 => self.scan = .ground,
-                0x1b => self.scan = .skip_esc,
+    /// Feeds remote output to the terminal's `stream` and collects the completed
+    /// notifications, close requests, and query replies it contains.
+    pub fn feed(self: *KittyNotifications, stream: anytype, bytes: []const u8) void {
+        var rest = bytes;
+        while (stream.nextSliceUntil(rest, .initOne(.osc_end))) |stop| {
+            // The parser keeps the command until the next OSC starts, and has
+            // `.invalid` here when this one was malformed or cancelled.
+            switch (stream.parser.osc_parser.command) {
+                .kitty_desktop_notification => |osc| self.handle(osc),
                 else => {},
-            },
-            .skip_esc => switch (byte) {
-                '\\' => self.scan = .ground,
-                0x1b => self.scan = .esc,
-                else => self.scan = .ground,
-            },
-            .kitty => switch (byte) {
-                0x07 => self.dispatch(0x07),
-                0x1b => self.scan = .kitty_esc,
-                else => self.raw.append(self.allocator, byte) catch {},
-            },
-            .kitty_esc => switch (byte) {
-                '\\' => self.dispatch(0x1b),
-                0x1b => {
-                    self.raw.clearRetainingCapacity();
-                    self.scan = .esc;
-                },
-                else => {
-                    self.raw.clearRetainingCapacity();
-                    self.scan = .ground;
-                },
-            },
-        }
-    }
-
-    /// The sequence terminated: let libghostty decode it and, if it is a
-    /// kitty notification, dispatch it to the accumulator.
-    fn dispatch(self: *KittyNotifications, terminator: u8) void {
-        self.scan = .ground;
-        defer self.raw.clearRetainingCapacity();
-        self.parser.reset();
-        const normalized = self.normalizedSequence() orelse return;
-        defer self.allocator.free(normalized);
-        for (normalized) |byte| self.parser.next(byte);
-        const cmd = self.parser.end(terminator) orelse return;
-        switch (cmd.*) {
-            .kitty_desktop_notification => |osc| {
-                self.dispatchNotification(osc);
-                self.parser.reset();
-            },
-            else => {},
-        }
-    }
-
-    /// libghostty's OSC 99 grammar keeps the metadata in the first
-    /// semicolon-separated field, so `i=ID;a=report;p=title;text` would
-    /// demote every option after the first into the payload. Some clients
-    /// send options as several semicolon fields (the spec form is
-    /// colon-joined pairs inside one field); join them into the metadata
-    /// field with colons before handing the sequence to the parser. The
-    /// option section ends at the first field that is not a `key=value`
-    /// pair; everything after it is payload, semicolons included.
-    fn normalizedSequence(self: *KittyNotifications) ?[]u8 {
-        const a = self.allocator;
-        const data = self.raw.items;
-        if (!std.mem.startsWith(u8, data, "99;")) return null;
-        var meta: std.ArrayList(u8) = .empty;
-        var payload: std.ArrayList(u8) = .empty;
-        defer meta.deinit(a);
-        defer payload.deinit(a);
-        var it = std.mem.splitScalar(u8, data[3..], ';');
-        var in_payload = false;
-        while (it.next()) |field| {
-            if (!in_payload and isOptionField(field)) {
-                if (meta.items.len > 0) meta.append(a, ':') catch return null;
-                meta.appendSlice(a, field) catch return null;
-            } else {
-                in_payload = true;
-                if (payload.items.len > 0) payload.append(a, ';') catch return null;
-                payload.appendSlice(a, field) catch return null;
             }
+            rest = rest[stop.consumed..];
         }
-        var out: std.ArrayList(u8) = .empty;
-        errdefer out.deinit(a);
-        out.appendSlice(a, "99;") catch return null;
-        out.appendSlice(a, meta.items) catch return null;
-        out.append(a, ';') catch return null;
-        out.appendSlice(a, payload.items) catch return null;
-        return out.toOwnedSlice(a) catch null;
     }
 
-    fn isOptionField(field: []const u8) bool {
-        return field.len >= 2 and field[1] == '=' and
-            std.ascii.isLower(field[0]) and std.ascii.isAlphabetic(field[0]);
-    }
-
-    fn dispatchNotification(self: *KittyNotifications, osc: ghostty.osc.Command.KittyDesktopNotification) void {
+    fn handle(self: *KittyNotifications, osc: ghostty.osc.Command.KittyDesktopNotification) void {
         const a = self.allocator;
         const kind = osc.readOption(.p);
-        const id = osc.readOption(.i);
-        const report = osc.readOption(.a).report;
-        const close_report = osc.readOption(.c);
+        var id_buffer: [max_id_bytes]u8 = undefined;
+        const id = readId(osc.metadata, &id_buffer);
+        const reply_id = if (id.len == 0) "0" else id;
         switch (kind) {
             .query => {
-                // Our replies carry the capabilities as their payload, and a
-                // tty with echo on returns those bytes to us. Normalization
-                // turns the echoed options into metadata with an empty
-                // payload, so besides a non-empty payload the echo is also
-                // recognized by the capability options it now carries:
-                // only a bare query (no a=, no c=) gets a reply.
+                // A reply carries the capabilities as its payload, and a tty
+                // with echo on returns those bytes to us: ignore it.
                 if (osc.payload.len != 0) return;
-                if (osc.readOption(.a).report) return;
-                if (osc.readOption(.c)) return;
-                // ghostty drops an option whose id violates the id charset,
-                // so the echoed id is read from the raw metadata and
-                // sanitized here instead of trusting readOption.
-                const raw_id = metadataOption(osc.metadata, 'i') orelse "0";
-                const sanitized = sanitizeId(a, raw_id) catch return;
-                defer a.free(sanitized);
-                // Advertise exactly what is implemented: report actions,
-                // close requests, w= auto-expire, and the focus action (a
-                // tap surfaces the tab that posted the card). The occasions
-                // value stays o=always: the o=unfocused/invisible show
-                // policies are not implemented.
-                const response = std.fmt.allocPrint(
-                    a,
-                    "\x1b]99;i={s}:p=?;a=report,focus:c=1:o=always:w=1\x1b\\",
-                    .{sanitized},
-                ) catch return;
-                defer a.free(response);
-                self.responses.appendSlice(a, response) catch {};
+                // Advertise exactly what is implemented. The occasions value
+                // stays o=always: the o=unfocused/invisible show policies are
+                // not implemented.
+                self.respond(
+                    "\x1b]99;i={s}:p=?;a=report,focus:c=1:o=always:p=title,body,close,alive,?:w=1\x1b\\",
+                    .{reply_id},
+                );
             },
             .alive => {
                 // A reply carries the id list as its payload; ignore it. An
@@ -247,105 +113,101 @@ pub const KittyNotifications = struct {
                 var list: std.ArrayList(u8) = .empty;
                 defer list.deinit(a);
                 var live = self.active.keyIterator();
-                var first = true;
                 while (live.next()) |slot| {
-                    const clean = sanitizeId(a, slot.*) catch return;
-                    defer a.free(clean);
-                    if (!first) list.append(a, ',') catch return;
-                    list.appendSlice(a, clean) catch return;
-                    first = false;
+                    if (list.items.len > 0) list.append(a, ',') catch return;
+                    list.appendSlice(a, slot.*) catch return;
                 }
-                const raw_id = metadataOption(osc.metadata, 'i') orelse "0";
-                const sanitized = sanitizeId(a, raw_id) catch return;
-                defer a.free(sanitized);
-                const response = std.fmt.allocPrint(
-                    a,
-                    "\x1b]99;i={s}:p=alive;{s}\x1b\\",
-                    .{ sanitized, list.items },
-                ) catch return;
-                defer a.free(response);
-                self.responses.appendSlice(a, response) catch {};
+                self.respond("\x1b]99;i={s}:p=alive;{s}\x1b\\", .{ reply_id, list.items });
             },
-            .close => if (id) |i| {
-                const rid = a.dupe(u8, i) catch return;
-                const title = a.dupe(u8, "") catch {
-                    a.free(rid);
-                    return;
-                };
-                const body = a.dupe(u8, "") catch {
-                    a.free(rid);
-                    a.free(title);
-                    return;
-                };
+            .close => if (id.len > 0) {
                 // A close also discards chunks still accumulating for the id
                 // and takes it off the alive list.
-                if (self.inflight.fetchRemove(i)) |kv| {
+                if (self.inflight.fetchOrderedRemove(id)) |kv| {
                     var stale = kv.value;
                     a.free(kv.key);
                     freeEntry(a, &stale);
                 }
-                self.untrackActive(i);
-                const record = Ready{ .id = rid, .title = title, .body = body, .close = true, .report = false, .close_report = false };
+                self.untrackActive(id);
+                const record = Ready{ .id = a.dupe(u8, id) catch return, .title = &.{}, .body = &.{}, .close = true };
                 self.pushReady(record) catch freeReady(a, record);
             },
             .title, .body => {
-                var text = osc.payload;
-                var owned: ?[]const u8 = null;
-                if (osc.readOption(.e)) {
-                    text = decodeBase64(a, osc.payload) catch return;
-                    owned = text;
-                }
-                defer if (owned) |decoded| a.free(decoded);
-                const expire: ?i32 = if (hasOption(osc.metadata, 'w')) osc.readOption(.w) else null;
-                self.appendChunk(kind == .body, id, osc.readOption(.d), report, close_report, expire, text) catch {};
+                // A payload that doesn't decode adds no text, but its chunk
+                // still counts: it may be the one that completes the entry.
+                const decoded: ?[]u8 = if (osc.readOption(.e)) decodeBase64(a, osc.payload) catch &.{} else null;
+                defer if (decoded) |text| a.free(text);
+                self.appendChunk(osc, id, kind == .body, decoded orelse osc.payload) catch {};
             },
-            // buttons, icon, and unknown payload types: not in the supported
-            // subset, ignored.
-            else => {},
+            // Not shown, but their chunk can still complete the notification.
+            .icon, .buttons, .unknown => self.appendChunk(osc, id, false, "") catch {},
         }
     }
 
-    fn appendChunk(self: *KittyNotifications, is_body: bool, id: ?[]const u8, done: bool, report: bool, close_report: bool, expire: ?i32, text: []const u8) !void {
+    fn respond(self: *KittyNotifications, comptime format: []const u8, args: anytype) void {
+        self.responses.print(self.allocator, format, args) catch {};
+    }
+
+    fn appendChunk(
+        self: *KittyNotifications,
+        osc: ghostty.osc.Command.KittyDesktopNotification,
+        id: []const u8,
+        is_body: bool,
+        text: []const u8,
+    ) !void {
         const a = self.allocator;
-        if (id == null) {
+        if (id.len == 0) {
             // Unnamed notifications cannot update: each is its own, done per
             // the d default.
             var entry = Entry{};
-            if (expire) |ms| entry.expire_ms = ms;
+            readEntryOptions(&entry, osc);
             try appendEntryText(a, &entry, is_body, text);
-            try self.pushEntry("", &entry, report, close_report);
+            try self.pushEntry("", &entry);
             return;
         }
-        if (!self.inflight.contains(id.?) and self.inflight.count() >= max_inflight) return;
-        const slot = try self.inflight.getOrPut(a, id.?);
+        if (!self.inflight.contains(id) and self.inflight.count() >= max_inflight) {
+            const oldest = self.inflight.keys()[0];
+            freeEntry(a, &self.inflight.values()[0]);
+            self.inflight.orderedRemoveAt(0);
+            a.free(oldest);
+        }
+        const slot = try self.inflight.getOrPut(a, id);
         if (!slot.found_existing) {
-            slot.key_ptr.* = a.dupe(u8, id.?) catch {
-                _ = self.inflight.remove(id.?);
+            slot.key_ptr.* = a.dupe(u8, id) catch {
+                _ = self.inflight.pop();
                 return error.OutOfMemory;
             };
             slot.value_ptr.* = .{};
         }
-        if (expire) |ms| slot.value_ptr.expire_ms = ms;
+        readEntryOptions(slot.value_ptr, osc);
         try appendEntryText(a, slot.value_ptr, is_body, text);
-        if (done) {
-            var entry = slot.value_ptr.*;
-            const key = slot.key_ptr.*;
-            _ = self.inflight.remove(id.?);
-            a.free(key);
-            try self.pushEntry(id.?, &entry, report, close_report);
+        if (osc.readOption(.d)) {
+            var done = self.inflight.fetchOrderedRemove(id).?;
+            a.free(done.key);
+            try self.pushEntry(id, &done.value);
         }
     }
 
+    /// Takes the options this chunk carries. An absent one keeps the value of
+    /// an earlier chunk, which readOption can't tell from the default.
+    fn readEntryOptions(entry: *Entry, osc: ghostty.osc.Command.KittyDesktopNotification) void {
+        if (metadataOption(osc.metadata, 'a') != null) {
+            const action = osc.readOption(.a);
+            entry.focus = action.focus;
+            entry.report = action.report;
+        }
+        if (metadataOption(osc.metadata, 'c') != null) entry.close_report = osc.readOption(.c);
+        if (metadataOption(osc.metadata, 'w') != null) entry.expire_ms = osc.readOption(.w);
+    }
+
     fn appendEntryText(a: std.mem.Allocator, entry: *Entry, is_body: bool, text: []const u8) !void {
-        if (text.len == 0) return;
         const list = if (is_body) &entry.body else &entry.title;
-        const cap: usize = if (is_body) max_body_bytes else max_title_bytes;
-        if (list.items.len + text.len > cap) return error.TooLong;
+        const limit: usize = if (is_body) max_body_bytes else max_title_bytes;
+        if (list.items.len >= limit) return;
         try list.appendSlice(a, text);
     }
 
     /// Moves a finished entry into the ready queue, taking its buffers.
-    fn pushEntry(self: *KittyNotifications, id: []const u8, entry: *Entry, report: bool, close_report: bool) !void {
+    fn pushEntry(self: *KittyNotifications, id: []const u8, entry: *Entry) !void {
         const a = self.allocator;
         if (entry.title.items.len == 0 and entry.body.items.len == 0) {
             freeEntry(a, entry);
@@ -365,7 +227,7 @@ pub const KittyNotifications = struct {
             a.free(body);
             return;
         };
-        const record = Ready{ .id = id_copy, .title = title, .body = body, .close = false, .report = report, .close_report = close_report, .expire_ms = entry.expire_ms };
+        const record = Ready{ .id = id_copy, .title = title, .body = body, .close = false, .focus = entry.focus, .report = entry.report, .close_report = entry.close_report, .expire_ms = entry.expire_ms };
         try self.pushReady(record);
         if (id_copy.len > 0) self.trackActive(id_copy);
     }
@@ -397,9 +259,9 @@ pub const KittyNotifications = struct {
     }
 
     /// Encodes the ready records the way nativeDrainKittyNotifications sends
-    /// them: count, then per record the close flag first and the
-    /// length-prefixed id, title, and body after it, and the auto-expire in
-    /// milliseconds as a trailing signed Be32 i32: an absent w and a
+    /// them: count, then per record the flags (1 close, 2 report, 4 close
+    /// report, 8 no focus), the length-prefixed id, title, and body, and the
+    /// auto-expire in milliseconds as a trailing signed Be32 i32: an absent w and a
     /// ghostty-clamped negative encode as -1 (OS policy), an explicit w=0
     /// (never expire) stays 0. Frees the records; null
     /// when nothing is ready. A broken append leaves a truncated record for
@@ -419,6 +281,7 @@ pub const KittyNotifications = struct {
             if (record.close) flags |= 1;
             if (record.report) flags |= 2;
             if (record.close_report) flags |= 4;
+            if (!record.focus) flags |= 8;
             out.append(a, flags) catch {
                 broken = true;
             };
@@ -452,7 +315,7 @@ pub const KittyNotifications = struct {
         };
     }
 
-    /// Bytes to write back to the pty (capability query replies), or null.
+    /// Query replies to write back to the pty, or null.
     /// The caller frees the returned slice.
     pub fn takeResponses(self: *KittyNotifications) ?[]u8 {
         if (self.responses.items.len == 0) return null;
@@ -474,39 +337,32 @@ fn freeEntry(a: std.mem.Allocator, entry: *Entry) void {
     entry.body.deinit(a);
 }
 
-/// Kitty requires ids to stay within [a-zA-Z0-9_-+.]; any reply that echoes
-/// an id back strips the bytes outside that set first.
-fn sanitizeId(a: std.mem.Allocator, id: []const u8) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(a);
-    for (id) |byte| {
-        const ok = std.ascii.isAlphanumeric(byte) or
-            byte == '_' or byte == '-' or byte == '+' or byte == '.';
-        if (ok) try out.append(a, byte);
+/// The id in the metadata, or an empty one. Kitty requires a terminal to strip
+/// the bytes outside [a-zA-Z0-9_-+.] before it sends an id back; readOption
+/// drops such an id altogether.
+fn readId(metadata: []const u8, buffer: *[max_id_bytes]u8) []const u8 {
+    var len: usize = 0;
+    for (metadataOption(metadata, 'i') orelse "") |byte| {
+        if (len == buffer.len) break;
+        switch (byte) {
+            'a'...'z', 'A'...'Z', '0'...'9', '_', '-', '+', '.' => {
+                buffer[len] = byte;
+                len += 1;
+            },
+            else => {},
+        }
     }
-    return out.toOwnedSlice(a);
+    return buffer[0..len];
 }
 
 /// Returns the value of the first `key=value` field in the raw metadata, or
-/// null. Unlike readOption this never drops the field, so a reply can echo
-/// (and sanitize) even an id the parser rejected.
+/// null when the key is absent.
 fn metadataOption(metadata: []const u8, key: u8) ?[]const u8 {
     var it = std.mem.splitScalar(u8, metadata, ':');
     while (it.next()) |field| {
         if (field.len >= 2 and field[0] == key and field[1] == '=') return field[2..];
     }
     return null;
-}
-
-/// True when the raw metadata carries the key at least once: readOption cannot
-/// tell an absent key from its protocol default, and an expire set on an
-/// earlier chunk must survive later chunks without one.
-fn hasOption(metadata: []const u8, key: u8) bool {
-    var it = std.mem.splitScalar(u8, metadata, ':');
-    while (it.next()) |field| {
-        if (field.len >= 2 and field[0] == key and field[1] == '=') return true;
-    }
-    return false;
 }
 
 fn freeReady(a: std.mem.Allocator, record: Ready) void {
@@ -522,7 +378,6 @@ fn decodeBase64(a: std.mem.Allocator, payload: []const u8) ![]u8 {
     };
     for (decoders) |decoder| {
         const size = decoder.calcSizeForSlice(payload) catch continue;
-        if (size > max_body_bytes) return error.TooLong;
         const decoded = try a.alloc(u8, size);
         decoder.decode(decoded, payload) catch {
             a.free(decoded);
@@ -535,8 +390,61 @@ fn decodeBase64(a: std.mem.Allocator, payload: []const u8) ![]u8 {
 
 const testing = std.testing;
 
+/// A stream whose handler does nothing, with the notifications read from it.
+const TestTerminal = struct {
+    const Handler = struct {
+        pub fn deinit(_: *Handler) void {}
+        pub fn vt(_: *Handler, comptime action: ghostty.StreamAction.Tag, _: ghostty.StreamAction.Value(action)) void {}
+    };
+
+    stream: ghostty.Stream(Handler),
+    kitty: KittyNotifications,
+
+    fn init() TestTerminal {
+        return .{
+            .stream = .init(.{ .handler = .{}, .allocator = testing.allocator }),
+            .kitty = .init(testing.allocator),
+        };
+    }
+
+    fn deinit(self: *TestTerminal) void {
+        self.stream.deinit();
+        self.kitty.deinit();
+    }
+
+    fn feed(self: *TestTerminal, bytes: []const u8) void {
+        self.kitty.feed(&self.stream, bytes);
+    }
+
+    fn drain(self: *TestTerminal) ?[]u8 {
+        return self.kitty.drain();
+    }
+
+    fn takeResponses(self: *TestTerminal) ?[]u8 {
+        return self.kitty.takeResponses();
+    }
+};
+
+const TestRecord = struct { flags: u8, id: []const u8 = "", title: []const u8 = "", body: []const u8 = "" };
+
+/// Drains the terminal and compares every field but the expiry.
+fn expectRecords(terminal: *TestTerminal, expected: []const TestRecord) !void {
+    const bytes = terminal.drain() orelse return error.TestUnexpectedResult;
+    defer testing.allocator.free(bytes);
+    var reader: std.Io.Reader = .fixed(bytes);
+    try testing.expectEqual(expected.len, try reader.takeInt(u32, .big));
+    for (expected) |record| {
+        try testing.expectEqual(record.flags, try reader.takeByte());
+        for ([_][]const u8{ record.id, record.title, record.body }) |field| {
+            try testing.expectEqualStrings(field, try reader.take(try reader.takeInt(u32, .big)));
+        }
+        _ = try reader.takeInt(i32, .big);
+    }
+    try testing.expectEqual(bytes.len, reader.seek);
+}
+
 test "simple one-shot notification becomes title" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;;Hello world\x1b\\");
     const bytes = k.drain().?;
@@ -548,7 +456,7 @@ test "simple one-shot notification becomes title" {
 }
 
 test "chunked title and body under one id complete on the default done flag" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=1:d=0;Hello world\x1b\\");
     try testing.expect(k.drain() == null);
@@ -561,7 +469,7 @@ test "chunked title and body under one id complete on the default done flag" {
 }
 
 test "close request carries the id and a flag" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=test-1:p=close;\x1b\\");
     const bytes = k.drain().?;
@@ -573,7 +481,7 @@ test "close request carries the id and a flag" {
 }
 
 test "close discards chunks still accumulating for the id" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=up:d=0;partial\x1b\\");
     k.feed("\x1b]99;i=up:p=close;\x1b\\");
@@ -591,7 +499,7 @@ test "close discards chunks still accumulating for the id" {
 }
 
 test "base64 payload decodes" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;e=1;SGVsbG8=\x1b\\");
     const bytes = k.drain().?;
@@ -600,7 +508,7 @@ test "base64 payload decodes" {
 }
 
 test "capability query writes a pty response and nothing to drain" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=q1:p=?;\x1b\\");
     try testing.expect(k.drain() == null);
@@ -614,15 +522,15 @@ test "capability query writes a pty response and nothing to drain" {
 }
 
 test "an echoed reply is not answered again" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
-    k.feed("\x1b]99;i=q1:p=?;a=focus,report:c=1:p=title,body,close\x1b\\");
+    k.feed("\x1b]99;i=q1:p=?;a=report,focus:c=1:o=always:p=title,body,close,alive,?:w=1\x1b\\");
     try testing.expect(k.drain() == null);
     try testing.expect(k.takeResponses() == null);
 }
 
 test "sequence split across feeds still parses" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=");
     k.feed("split:d=0;Hel");
@@ -637,11 +545,11 @@ test "sequence split across feeds still parses" {
 }
 
 test "storm of three one-shots plus a body repeat yields four records" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
-    k.feed("\x1b]99;i=A1:a=report:c=1;p=title;CPU\x1b\\" ++
-        "\x1b]99;i=A2:a=report:c=1;p=title;Disk\x1b\\" ++
-        "\x1b]99;i=A3:a=report:c=1;p=title;Mem\x1b\\" ++
+    k.feed("\x1b]99;i=A1:a=report:c=1:p=title;CPU\x1b\\" ++
+        "\x1b]99;i=A2:a=report:c=1:p=title;Disk\x1b\\" ++
+        "\x1b]99;i=A3:a=report:c=1:p=title;Mem\x1b\\" ++
         "\x1b]99;i=A1:a=report:c=1:p=body;tap any\x1b\\");
     const bytes = k.drain().?;
     defer testing.allocator.free(bytes);
@@ -653,7 +561,7 @@ test "storm of three one-shots plus a body repeat yields four records" {
 }
 
 test "other OSC sequences are swallowed without breaking the next kitty one" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]52;c;base64junk\x1b\\");
     k.feed("\x1b[2J");
@@ -664,7 +572,7 @@ test "other OSC sequences are swallowed without breaking the next kitty one" {
 }
 
 test "bel terminator works like ST" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;;Bell terminated\x07");
     const bytes = k.drain().?;
@@ -672,39 +580,10 @@ test "bel terminator works like ST" {
     try testing.expect(std.mem.indexOf(u8, bytes, "Bell terminated") != null);
 }
 
-test "semicolon-separated options in one burst assemble a clean notification" {
-    var k = KittyNotifications.init(testing.allocator);
-    defer k.deinit();
-    // One SSH read delivers several sequences; options arrive as several
-    // semicolon-separated fields, as some clients send them. The spec form is
-    // colon-joined pairs inside one metadata field; the normalizer accepts
-    // both.
-    const burst = "\x1b]99;i=LOG1:d=0;p=title;Лог сборки v4.2\x1b\\" ++
-        "\x1b]99;i=LOG1:d=0;p=body;строка 1: компиляция ядра…\x1b\\" ++
-        "\x1b]99;i=LOG1:d=0;p=body;строка 2: линковка модулей…\x1b\\" ++
-        "\x1b]99;i=LOG1;p=body;строка 3: готово, тесты зелёные\x07";
-    k.feed(burst);
-    const bytes = k.drain() orelse return error.TestUnexpectedResult;
-    defer testing.allocator.free(bytes);
-    // count(Be32) + flags(1) + idLen(Be32) + id + titleLen(Be32) + title + bodyLen(Be32) + body
-    const id_len = std.mem.readInt(u32, bytes[5..9], .big);
-    const id = bytes[9 .. 9 + id_len];
-    const tl = std.mem.readInt(u32, bytes[9 + id_len ..][0..4], .big);
-    const title = bytes[13 + id_len ..][0..tl];
-    const bl = std.mem.readInt(u32, bytes[13 + id_len + tl ..][0..4], .big);
-    const body = bytes[17 + id_len + tl ..][0..bl];
-    try testing.expectEqualStrings("LOG1", id);
-    try testing.expectEqualStrings("Лог сборки v4.2", title);
-    try testing.expectEqualStrings(
-        "строка 1: компиляция ядра…строка 2: линковка модулей…строка 3: готово, тесты зелёные",
-        body,
-    );
-}
-
 test "semicolon inside payload stays payload" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
-    k.feed("\x1b]99;i=X;p=body;а;б; ещё\x1b\\");
+    k.feed("\x1b]99;i=X:p=body;а;б; ещё\x1b\\");
     const bytes = k.drain() orelse return error.TestUnexpectedResult;
     defer testing.allocator.free(bytes);
     const id_len = std.mem.readInt(u32, bytes[5..9], .big);
@@ -715,7 +594,7 @@ test "semicolon inside payload stays payload" {
 }
 
 test "activation and close-report flags ride the drain flags" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=tap:a=report:c=1;Hello\x1b\\");
     const bytes = k.drain().?;
@@ -726,7 +605,7 @@ test "activation and close-report flags ride the drain flags" {
 }
 
 test "a positive w rides the drain buffer" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=W1:w=3000:a=report;Fast\x1b\\");
     const bytes = k.drain().?;
@@ -740,7 +619,7 @@ test "a positive w rides the drain buffer" {
 }
 
 test "w on an inflight chunk survives later chunks without w" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=W4:w=1000:d=0;a\x1b\\");
     k.feed("\x1b]99;i=W4:p=body;b\x1b\\");
@@ -750,7 +629,7 @@ test "w on an inflight chunk survives later chunks without w" {
 }
 
 test "realistic script stream: prompts between kitty commands" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     // Step 6-7 of the demo as the app receives them: separate writes per SSH
     // packet, shell prompts and echoes between, Cyrillic payloads.
@@ -782,7 +661,7 @@ test "realistic script stream: prompts between kitty commands" {
 }
 
 test "alive query lists posted ids and shrinks after a close" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=A1:a=report;One\x1b\\" ++
         "\x1b]99;i=A2:a=report;Two\x1b\\");
@@ -800,7 +679,7 @@ test "an empty alive list stays silent (spec gap)" {
     // but an empty reply echoed back by a tty with echo on is byte-identical
     // to the query itself and would loop — so silence wins. A fix must give
     // the echo guard another distinguishing feature before replying.
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=qq:p=alive;\x1b\\");
     try testing.expect(k.drain() == null);
@@ -808,7 +687,7 @@ test "an empty alive list stays silent (spec gap)" {
 }
 
 test "an echoed alive reply is not answered again" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=A1:a=report;One\x1b\\");
     if (k.drain()) |bytes| testing.allocator.free(bytes);
@@ -818,7 +697,7 @@ test "an echoed alive reply is not answered again" {
 }
 
 test "unnamed notifications never join the alive list" {
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;;Lonely\x1b\\");
     if (k.drain()) |bytes| testing.allocator.free(bytes);
@@ -831,7 +710,7 @@ test "a drained w= record never leaves the alive set (known gap)" {
     // The client side dismisses the card when its w= window runs out, but
     // nothing reports that back to the bridge, so the id stays alive here and
     // p=alive keeps listing it.
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=EXP:w=50;Gone soon\x1b\\");
     if (k.drain()) |bytes| testing.allocator.free(bytes);
@@ -841,23 +720,12 @@ test "a drained w= record never leaves the alive set (known gap)" {
     try testing.expect(std.mem.indexOf(u8, response, "i=qq:p=alive;EXP") != null);
 }
 
-test "an option-shaped payload with no metadata section is dropped silently (known gap)" {
-    // Under the two-semicolon rule `99;a=report` carries the payload
-    // "a=report"; the option heuristics classify that field as metadata, the
-    // payload comes out empty, and pushEntry discards it without a trace.
-    var k = KittyNotifications.init(testing.allocator);
-    defer k.deinit();
-    k.feed("\x1b]99;a=report\x1b\\");
-    try testing.expect(k.drain() == null);
-    try testing.expect(k.takeResponses() == null);
-}
-
 test "capability query advertises exactly what is implemented" {
     // Spec: "If no occasions are supported, the value o=always must be sent";
     // w=1 must be announced because auto-expire is implemented; focus is
     // announced now that a tap surfaces the posting tab. The show-policy
     // occasions stay o=always until unfocused/invisible filtering lands.
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=q1:p=?;\x1b\\");
     try testing.expect(k.drain() == null);
@@ -866,13 +734,13 @@ test "capability query advertises exactly what is implemented" {
     try testing.expect(std.mem.indexOf(u8, response, "o=always") != null);
     try testing.expect(std.mem.indexOf(u8, response, "w=1") != null);
     try testing.expect(std.mem.indexOf(u8, response, "a=report,focus") != null);
-    try testing.expect(std.mem.indexOf(u8, response, "focus") != null);
+    try testing.expect(std.mem.indexOf(u8, response, ":p=title,body,close,alive,?") != null);
 }
 
 test "a close without an id is a no-op (spec)" {
     // Spec: "If no i key is specified, this must be a no-op." The close
     // must not put anything on the drain.
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;p=close;\x1b\\");
     try testing.expect(k.drain() == null);
@@ -882,7 +750,7 @@ test "w=0 never-expire stays distinct from absent w on the wire" {
     // Spec: w=-1/absent defers to the OS policy, w=0 means never expire; the
     // drain record must keep the two apart (absent encodes as -1). Ghostty
     // clamps w=-42 to -1, and the clamp result rides the wire unchanged.
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=Z0:w=0;Hold\x1b\\" ++
         "\x1b]99;i=ZA;Policy\x1b\\" ++
@@ -903,7 +771,7 @@ test "query response sanitizes the echoed id" {
     // Spec MUST: ids outside [a-zA-Z0-9_-+.] must be sanitized before they
     // are sent back; '#' is legal in the metadata grammar, illegal in an id,
     // and passes through today.
-    var k = KittyNotifications.init(testing.allocator);
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;i=bad#id:p=?;\x1b\\");
     try testing.expect(k.drain() == null);
@@ -913,13 +781,100 @@ test "query response sanitizes the echoed id" {
     try testing.expect(std.mem.indexOf(u8, response, "i=badid") != null);
 }
 
-test "a payload with C0 bytes is dropped by the parser (no leak)" {
-    // The spec puts the no-C0/C1 burden on the client payload; libghostty
-    // rejects the whole sequence ("payload is not escape code safe UTF-8"),
-    // so control bytes never reach the Android notification text.
-    var k = KittyNotifications.init(testing.allocator);
+test "control bytes never reach the text" {
+    var k = TestTerminal.init();
     defer k.deinit();
     k.feed("\x1b]99;;a\x02b\x1b\\");
+    try expectRecords(&k, &.{.{ .flags = 0, .title = "ab" }});
+}
+
+test "options on the first chunk survive later chunks without them" {
+    var k = TestTerminal.init();
+    defer k.deinit();
+    k.feed("\x1b]99;i=F:d=0:a=-focus,report:c=1;Title\x1b\\");
+    k.feed("\x1b]99;i=F:p=body;Body\x1b\\");
+    try expectRecords(&k, &.{.{ .flags = 2 | 4 | 8, .id = "F", .title = "Title", .body = "Body" }});
+}
+
+test "a later chunk changes the options it carries" {
+    var k = TestTerminal.init();
+    defer k.deinit();
+    k.feed("\x1b]99;i=F:d=0:a=report:c=1;Title\x1b\\");
+    k.feed("\x1b]99;i=F:c=0:p=body;Body\x1b\\");
+    try expectRecords(&k, &.{.{ .flags = 2, .id = "F", .title = "Title", .body = "Body" }});
+}
+
+test "everything after the metadata is payload" {
+    var k = TestTerminal.init();
+    defer k.deinit();
+    k.feed("\x1b]99;;x=5 is the answer\x1b\\" ++
+        "\x1b]99;i=T;p=close\x1b\\" ++
+        "\x1b]99;i=T:p=body;a=report;p=title;x\x1b\\");
+    try expectRecords(&k, &.{
+        .{ .flags = 0, .title = "x=5 is the answer" },
+        .{ .flags = 0, .id = "T", .title = "p=close" },
+        .{ .flags = 0, .id = "T", .body = "a=report;p=title;x" },
+    });
+}
+
+test "unfinished notifications give way to new ones, oldest first" {
+    var k = TestTerminal.init();
+    defer k.deinit();
+    var buffer: [32]u8 = undefined;
+    for (0..max_inflight + 1) |i| {
+        k.feed(try std.fmt.bufPrint(&buffer, "\x1b]99;i=N{d}:d=0;Title\x1b\\", .{i}));
+    }
+    k.feed("\x1b]99;i=N0:p=body;Body\x1b\\" ++
+        "\x1b]99;i=N32:p=body;Body\x1b\\");
+    try expectRecords(&k, &.{
+        .{ .flags = 0, .id = "N0", .body = "Body" },
+        .{ .flags = 0, .id = "N32", .title = "Title", .body = "Body" },
+    });
+}
+
+test "text past the limit is cut off and the notification still completes" {
+    var k = TestTerminal.init();
+    defer k.deinit();
+    const chunk: [2048]u8 = @splat('x');
+    for (0..5) |_| k.feed("\x1b]99;i=L:d=0:p=body;" ++ &chunk ++ "\x1b\\");
+    k.feed("\x1b]99;i=L;Title\x1b\\");
+    const body: [max_body_bytes]u8 = @splat('x');
+    try expectRecords(&k, &.{.{ .flags = 0, .id = "L", .title = "Title", .body = &body }});
+}
+
+test "a last chunk without usable text completes the notification" {
+    var k = TestTerminal.init();
+    defer k.deinit();
+    k.feed("\x1b]99;i=I:d=0;Icon\x1b\\\x1b]99;i=I:p=icon:e=1;AAAA\x1b\\" ++
+        "\x1b]99;i=B:d=0;Base64\x1b\\\x1b]99;i=B:p=body:e=1;*\x1b\\" ++
+        "\x1b]99;i=U:d=0;Unknown\x1b\\\x1b]99;i=U:p=new;Text\x1b\\");
+    try expectRecords(&k, &.{
+        .{ .flags = 0, .id = "I", .title = "Icon" },
+        .{ .flags = 0, .id = "B", .title = "Base64" },
+        .{ .flags = 0, .id = "U", .title = "Unknown" },
+    });
+}
+
+test "a long id is cut" {
+    var k = TestTerminal.init();
+    defer k.deinit();
+    const id: [max_id_bytes]u8 = @splat('i');
+    k.feed("\x1b]99;i=" ++ &id ++ "more;Title\x1b\\");
+    try expectRecords(&k, &.{.{ .flags = 0, .id = &id, .title = "Title" }});
+}
+
+test "a sequence right after an unterminated one is read" {
+    var k = TestTerminal.init();
+    defer k.deinit();
+    k.feed("\x1b]0;title\x1b]99;;Shown\x1b\\");
+    try expectRecords(&k, &.{.{ .flags = 0, .title = "Shown" }});
+}
+
+test "CAN and SUB cancel a sequence" {
+    var k = TestTerminal.init();
+    defer k.deinit();
+    k.feed("\x1b]99;;One\x18\x1b]99;;Two\x1a");
     try testing.expect(k.drain() == null);
-    try testing.expect(k.takeResponses() == null);
+    k.feed("\x1b]99;;Three\x07");
+    try expectRecords(&k, &.{.{ .flags = 0, .title = "Three" }});
 }

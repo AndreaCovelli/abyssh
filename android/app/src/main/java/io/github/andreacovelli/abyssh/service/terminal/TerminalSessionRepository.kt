@@ -57,7 +57,7 @@ class TerminalSessionRepository internal constructor(
     private val localNetwork = LocalNetworkAccess(appContext)
     private val network = NetworkAvailability(appContext)
     private val clipboard = appContext.getSystemService(ClipboardManager::class.java)
-    private val notifier = TerminalNotifier.getInstance(appContext)
+    private val notifier = TerminalNotifier(appContext)
     internal val kittyImages = KittyImageStore(java.io.File(appContext.noBackupFilesDir, "kitty")) {
         database.secretBox
     }
@@ -205,6 +205,7 @@ class TerminalSessionRepository internal constructor(
             }.collect(foreground::update)
         }
         scope.launch { activeTab.collect(tmuxTabs::activeTabChanged) }
+        scope.launch { notifier.mirrorProgress(_tabs) }
         // After a network change, each SSH connection checks that its server still
         // answers, so one left on the old network reconnects within seconds.
         scope.launch {
@@ -273,30 +274,13 @@ class TerminalSessionRepository internal constructor(
         select: Boolean = true,
     ): TabSession {
         val id = UUID.randomUUID().toString()
+        lateinit var tab: TabSession
         val engine =
             TerminalSessionEngine(
                 publishClipboardText = { text -> publishTerminalClipboard(id, text) },
-                publishNotifications = { notifications ->
-                    notifier.post(
-                        _tabs.value.firstOrNull { it.id == id }?.engine?.state?.value?.title,
-                        notifications,
-                    )
-                },
-                publishProgress = { progress ->
-                    notifier.postProgress(
-                        id,
-                        _tabs.value.firstOrNull {
-                            it.id == id
-                        }?.engine?.state?.value?.title,
-                        progress,
-                    )
-                },
-                publishKitty = { notifications ->
-                    notifier.postKitty(
-                        id,
-                        _tabs.value.firstOrNull { it.id == id }?.engine?.state?.value?.title,
-                        notifications,
-                    )
+                publishAlerts = { paneId, alerts ->
+                    // A tab that is closing still posts what its program sent last.
+                    notifier.post(id, paneId, tab.sessionState.value.title, alerts)
                 },
                 kittyImages = kittyImages,
                 scrollbackLimitBytes = {
@@ -316,7 +300,7 @@ class TerminalSessionRepository internal constructor(
                 tmuxWindowId = tmuxWindowId,
                 savedSpec = { _tabs.value.firstOrNull { it.id == id }?.spec },
             )
-        val tab = TabSession(id, spec, engine, number = nextTabNumber(_tabs.value, spec))
+        tab = TabSession(id, spec, engine, number = nextTabNumber(_tabs.value, spec))
         _tabs.value += tab
         if (select || _activeTabId.value == null) _activeTabId.value = id
         reconnectTab(tab)
@@ -343,7 +327,6 @@ class TerminalSessionRepository internal constructor(
         if (tab !in tabs) return
         _activeTabId.value = tabAfterClose(tabs, tab.id, _activeTabId.value)
         _tabs.value = tabs - tab
-        notifier.tabClosed(tab.id)
         fileTransfers.releaseTabThen(tab.id, tab.engine.sftp, tab.engine::dispose)
     }
 
@@ -493,12 +476,6 @@ class TerminalSessionRepository internal constructor(
             _activeTabId.value == tabId
         if (allowed) clipboard?.setPrimaryClip(plainTextClip("terminal clipboard", text, sensitive = true))
     }
-
-    /** Reports to the program of the tab that its kitty notification was tapped or dismissed. */
-    val sendKittyReport: (tabId: String, kittyId: String, activation: Boolean) -> Unit =
-        { tabId, kittyId, activation ->
-            _tabs.value.firstOrNull { it.id == tabId }?.engine?.sendKittyReport(kittyId, activation)
-        }
 
     companion object {
         @Volatile private var instance: TerminalSessionRepository? = null

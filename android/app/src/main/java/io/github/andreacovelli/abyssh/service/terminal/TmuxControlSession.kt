@@ -239,14 +239,13 @@ internal class TmuxControlSession(
     }
 
     /**
-     * Pauses the panes of [view]'s window while [quiet] or until it has been [shown], and
-     * resumes and captures them once it is shown and not quiet. While every tab is quiet,
-     * the connection sends keepalives less often and a failed reconnect waits for one to
-     * be shown.
+     * Pauses the panes of [view]'s window until it has been [shown], and while [quiet] with
+     * [pauseHiddenOutput] on, then resumes and captures them. While every tab is quiet, the
+     * connection sends keepalives less often and a failed reconnect waits for one to be shown.
      */
-    fun setWindowVisibility(view: TmuxPaneView, shown: Boolean, quiet: Boolean) = onThread {
+    fun setWindowVisibility(view: TmuxPaneView, shown: Boolean, quiet: Boolean, pauseHiddenOutput: Boolean) = onThread {
         if (shown) windows.show(view)
-        windows.setQuiet(view, quiet)
+        windows.setQuiet(view, quiet, pauseHiddenOutput)
         link.ssh.setQuiet(windows.allQuiet)
         reconnectWait.setHidden(windows.allQuiet)
     }

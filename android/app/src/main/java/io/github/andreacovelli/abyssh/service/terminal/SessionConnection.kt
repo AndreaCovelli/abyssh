@@ -152,7 +152,7 @@ internal class SessionConnection(
     @Suppress("TooGenericExceptionCaught")
     override fun flushPtyWrites() {
         repeat(MAX_PTY_DRAINS) {
-            val ptyWrites = emulator.drainPtyWrites()
+            val ptyWrites = emulator.alerts.drainReplies() + emulator.drainPtyWrites()
             if (ptyWrites.isEmpty()) return
             try {
                 transports.write(ptyWrites)

@@ -1,0 +1,132 @@
+package io.github.andreacovelli.abyssh.service.terminal
+
+import android.app.NotificationManager
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** The notifications of terminal programs, from the native library to Android's notification service. */
+@RunWith(AndroidJUnit4::class)
+class TerminalAlertsTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val manager = context.getSystemService(NotificationManager::class.java)
+    private val alerts = mutableListOf<TerminalAlert>()
+    private val state = MutableStateFlow(SessionState())
+    private val terminal = TerminalEmulator(
+        bridge = GhosttyBridge(),
+        scope = CoroutineScope(Dispatchers.Unconfined),
+        dispatcher = Dispatchers.Unconfined,
+        state = state,
+        publishClipboardText = {},
+        publishAlerts = { alerts += it },
+        scrollbackLimitBytes = { 0 },
+        snapshotIntervalMs = { 0 },
+    )
+
+    @Before
+    fun openTerminal() {
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .grantRuntimePermission(context.packageName, "android.permission.POST_NOTIFICATIONS")
+        manager.cancelAll()
+        terminal.open()
+    }
+
+    @After
+    fun closeTerminal() {
+        terminal.destroy()
+        manager.cancelAll()
+    }
+
+    private fun print(data: String) = terminal.writeRemote(data.replace("\\e", "\u001b").toByteArray())
+
+    @Test
+    fun chunksWithTheirOptionsArriveAsOneNotification() {
+        print("\\e]99;i=a:d=0:a=-focus,report:c=1:w=9000;Build\\e\\text\\e]99;i=a:p=body;done; 0 errors\\e\\")
+        terminal.requestSnapshot(force = true)
+
+        val expected = KittyNotification("a", "Build", "done; 0 errors", false, true, true, false, 9000)
+        assertEquals(listOf<TerminalAlert>(expected), alerts)
+    }
+
+    @Test
+    fun whatAProgramSendsRightBeforeTheShellExitsArrives() {
+        print("\\e]9;Build done\\e\\\\e]99;;Bye\\e\\")
+
+        terminal.destroy()
+
+        assertEquals(
+            listOf(TerminalNotification("", "Build done"), KittyNotification("", "Bye", "", false, expireMs = -1)),
+            alerts,
+        )
+    }
+
+    @Test
+    fun progressIsPartOfTheStateUntilTheTerminalGoes() {
+        print("\\e]9;4;1;40\\e\\\\e]9;4;2\\e\\")
+        terminal.requestSnapshot(force = true)
+        assertEquals(TerminalProgress.ERROR, state.value.progress?.state)
+
+        terminal.destroy()
+
+        assertNull(state.value.progress)
+    }
+
+    @Test
+    fun repliesToKittyQueriesStayApartFromTheOthers() {
+        print("\\e]99;i=q:p=?;\\e\\\\e[c")
+
+        assertTrue(terminal.alerts.drainReplies().decodeToString().startsWith("\u001b]99;i=q:p=?;"))
+        assertTrue(terminal.drainPtyWrites().decodeToString().startsWith("\u001b[?"))
+        assertEquals(0, terminal.alerts.drainReplies().size)
+    }
+
+    @Test
+    fun aPostedCardKeepsItsCloseReportUntilItsProgramClosesIt() {
+        val notifier = TerminalNotifier(context)
+        val card = KittyNotification("a", "Build", "", close = false, closeReport = true)
+        notifier.post("tab", null, null, listOf(card))
+        waitFor { cards().size == 1 }
+
+        // TerminalNotifier reports a close through the intent Android returns here.
+        assertNotNull(cards().single().notification.deleteIntent)
+        notifier.post("tab", null, null, listOf(card.copy(close = true)))
+
+        waitFor { cards().isEmpty() }
+    }
+
+    @Test
+    fun aCardGoesAwayWhenItsTimeIsUpUnlessItIsPostedAgain() {
+        val notifier = TerminalNotifier(context)
+        val card = KittyNotification("a", "Short", "", close = false, expireMs = 2000)
+        notifier.post("tab", null, null, listOf(card, card.copy(id = "b"), card.copy(id = "b", expireMs = -1)))
+        waitFor { cards().size == 2 }
+
+        waitFor { cards().size == 1 }
+        Thread.sleep(1000)
+
+        assertEquals("kitty:tab::b", cards().single().tag)
+    }
+
+    // Without the summary Android adds when an app has several.
+    private fun cards() = manager.activeNotifications.filter { it.tag.orEmpty().startsWith("kitty:") }
+
+    private fun waitFor(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 10_000_000_000
+        while (!condition()) {
+            check(System.nanoTime() < deadline) { "Timed out" }
+            Thread.sleep(50)
+        }
+    }
+}

@@ -34,8 +34,9 @@ internal interface TabConnection {
     val activity: TabActivity
 
     /**
-     * Whether a quiet tab also pauses its output, so programs writing to it wait until it
-     * is shown. Only a shell over the tab's own SSH connection pauses.
+     * Whether a quiet tab also pauses its output until it is shown. Programs writing to a
+     * shell over the tab's own SSH connection then wait; in a tmux window they keep running,
+     * and the tab catches up from tmux's history. A local shell doesn't pause.
      */
     fun setPauseHiddenOutput(enabled: Boolean) {}
 

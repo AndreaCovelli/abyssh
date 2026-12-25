@@ -146,12 +146,34 @@ class TmuxWindowBindingsTest {
         answerCapture(1, TmuxPaneSize(80, 24))
         sink.clear()
 
-        bindings.setQuiet(view, true)
+        bindings.setQuiet(view, quiet = true, pauseHiddenOutput = true)
 
         assertEquals(listOf(TmuxControlCommands.pausePane(1)), sink.sent)
         sink.clear()
 
-        bindings.setQuiet(view, false)
+        bindings.setQuiet(view, quiet = false, pauseHiddenOutput = true)
+
+        assertEquals(TmuxControlCommands.continuePane(1), sink.sent.first())
+        assertEquals(listOf(1), sink.captured())
+    }
+
+    @Test
+    fun aQuietTabPausesOnlyWhileTheUserWantsHiddenOutputPaused() {
+        val view = shownWindow()
+        answerCapture(1, TmuxPaneSize(80, 24))
+        sink.clear()
+
+        bindings.setQuiet(view, quiet = true, pauseHiddenOutput = false)
+
+        assertTrue(sink.sent.isEmpty())
+        assertTrue(bindings.allQuiet)
+
+        bindings.setQuiet(view, quiet = true, pauseHiddenOutput = true)
+
+        assertEquals(listOf(TmuxControlCommands.pausePane(1)), sink.sent)
+        sink.clear()
+
+        bindings.setQuiet(view, quiet = true, pauseHiddenOutput = false)
 
         assertEquals(TmuxControlCommands.continuePane(1), sink.sent.first())
         assertEquals(listOf(1), sink.captured())
@@ -302,10 +324,10 @@ class TmuxWindowBindingsTest {
         val view = shownWindow()
         answerCapture(1, TmuxPaneSize(80, 24))
         bindings.focusReports.report(view, focused = false)
-        bindings.setQuiet(view, true)
+        bindings.setQuiet(view, quiet = true, pauseHiddenOutput = true)
         view.calls.clear()
 
-        bindings.setQuiet(view, false)
+        bindings.setQuiet(view, quiet = false, pauseHiddenOutput = true)
         bindings.focusReports.report(view, focused = true)
         assertTrue(view.calls.isEmpty())
         answerCapture(1, TmuxPaneSize(80, 24), privateModes = "7,25,1004")

@@ -34,9 +34,10 @@ internal class TmuxWindowBinding(val view: TmuxPaneView, var shown: Boolean) {
     // The size each pane was last captured at.
     val captured = mutableMapOf<Int, TmuxPaneSize>()
 
-    // Whether the tab has been hidden long enough to pause its panes, and the panes
-    // this client paused for it.
+    // Whether the tab has been hidden for a while, whether the user wants the output of
+    // such tabs paused, and the panes this client paused.
     var quiet = false
+    var pauseHiddenOutput = false
     val paused = mutableSetOf<Int>()
 
     // The tab's last focus report, until it is passed on, and what the window's program
@@ -44,8 +45,8 @@ internal class TmuxWindowBinding(val view: TmuxPaneView, var shown: Boolean) {
     var focusReport: Boolean? = null
     var focusHeard: Boolean? = null
 
-    // Whether the tab's panes stay paused: it is quiet, or nothing has shown it yet.
-    val held: Boolean get() = quiet || !shown
+    // Whether the tab's panes stay paused.
+    val held: Boolean get() = (quiet && pauseHiddenOutput) || !shown
 
     fun shows(paneId: Int): Boolean = layout?.pane(paneId) != null
 
@@ -67,13 +68,14 @@ internal class TmuxWindowBinding(val view: TmuxPaneView, var shown: Boolean) {
  * Which tab shows which tmux window, and where the window's panes sit. Keeps the tabs in
  * step with the session's windows: closes tabs whose window is gone, asks [tabs] to
  * open one for each new window, labels, numbers, and orders them as tmux numbers the
- * windows, and fills each pane in from `capture-pane` when it appears or its size changes. The panes of a quiet tab, and of a tab nothing has shown
- * yet, are paused, so tmux sends nothing for them, and captured once the tab is shown:
- * attaching to a session with many windows downloads only the windows the user looks
- * at. When only a pane's height changes, as when the keyboard shows or hides, its
- * terminal keeps the history and only the screens are captured. Every call runs on the
- * control session's thread, which [onThread] runs a block on; commands go out only
- * while [attached] says tmux has reported the session.
+ * windows, and fills each pane in from `capture-pane` when it appears or its size
+ * changes. The panes of a tab nothing has shown yet, and of a quiet tab when the user
+ * wants hidden output paused, are paused, so tmux sends nothing for them, and captured
+ * once the tab is shown: attaching to a session with many windows downloads only the
+ * windows the user looks at. When only a pane's height changes, as when the keyboard
+ * shows or hides, its terminal keeps the history and only the screens are captured.
+ * Every call runs on the control session's thread, which [onThread] runs a block on;
+ * commands go out only while [attached] says tmux has reported the session.
  */
 internal class TmuxWindowBindings(
     private val link: TmuxCommandSink,
@@ -180,13 +182,15 @@ internal class TmuxWindowBindings(
     }
 
     /**
-     * Pauses the panes of [view]'s window while [quiet], so tmux stops sending their
-     * output, and resumes and captures them again once it isn't.
+     * Pauses the panes of [view]'s window while [quiet] with [pauseHiddenOutput] on, so
+     * tmux stops sending their output, then resumes and captures them again.
      */
-    fun setQuiet(view: TmuxPaneView, quiet: Boolean) {
+    fun setQuiet(view: TmuxPaneView, quiet: Boolean, pauseHiddenOutput: Boolean) {
         val binding = bindings.firstOrNull { it.view === view } ?: return
-        if (binding.quiet == quiet) return
-        changeHold(binding) { binding.quiet = quiet }
+        changeHold(binding) {
+            binding.quiet = quiet
+            binding.pauseHiddenOutput = pauseHiddenOutput
+        }
     }
 
     /** Something showed [view]'s tab for the first time: its panes resume and are captured. */
