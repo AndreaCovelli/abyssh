@@ -58,6 +58,10 @@ internal class TerminalNotifier private constructor(private val context: Context
     private val expireHandler = Handler(Looper.getMainLooper())
     private val expireTasks = mutableMapOf<Int, Runnable>()
 
+    /** The kitty cards each tab has on the shade, so a tab close can take
+     *  them down. */
+    private val kittyIdsByTab = mutableMapOf<String, MutableSet<Int>>()
+
     /** Shows [notifications], falling back to the [tabTitle] when a title is missing. */
     fun post(tabTitle: String?, notifications: List<TerminalNotification>) {
         for (notification in notifications) postOne(tabTitle, notification)
@@ -100,10 +104,11 @@ internal class TerminalNotifier private constructor(private val context: Context
         if (!canPost(manager)) return
         ensureChannel(manager)
         for (notification in notifications) {
-            val id = kittyNotificationId(notification.id)
+            val id = kittyNotificationId(tabId, notification.id)
             if (notification.close) {
                 cancelExpire(id)
                 manager.cancel(id)
+                kittyIdsByTab[tabId.orEmpty()]?.remove(id)
                 continue
             }
             // Kitty spec: a notification without a title uses its body as the title.
@@ -112,7 +117,7 @@ internal class TerminalNotifier private constructor(private val context: Context
                 notification.body.isNotBlank() -> notification.body
                 else -> tabTitle?.takeIf { it.isNotBlank() } ?: context.getString(R.string.app_name)
             }
-            val generation = KittyReportTracker.next(notification.id)
+            val generation = KittyReportTracker.next(tabId, notification.id)
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
@@ -122,7 +127,7 @@ internal class TerminalNotifier private constructor(private val context: Context
                     if (notification.report) {
                         reportAndOpenIntent(tabId, notification.id, generation, id)
                     } else {
-                        tapIntent()
+                        tapIntent(tabId)
                     },
                 )
             if (notification.closeReport) {
@@ -144,6 +149,7 @@ internal class TerminalNotifier private constructor(private val context: Context
             }
             // A repeat of the same kitty id replaces the notification on screen
             // and restarts its auto-expire timer.
+            kittyIdsByTab.getOrPut(tabId.orEmpty()) { mutableSetOf() }.add(id)
             manager.notify(id, builder.build())
             scheduleExpire(id, notification.expireMs)
         }
@@ -164,6 +170,25 @@ internal class TerminalNotifier private constructor(private val context: Context
 
     private fun cancelExpire(id: Int) {
         expireTasks.remove(id)?.let { expireHandler.removeCallbacks(it) }
+    }
+
+    /** A closed tab takes its notifications down: the ongoing progress card,
+     *  every kitty card it posted, their pending expiry timers, and its
+     *  pending report generations. An ongoing card cannot be swiped away, so
+     *  this hook is the only path that can take it down. */
+    @Synchronized
+    fun tabClosed(tabId: String) {
+        val progress = progressId(tabId)
+        lastProgressPercent.remove(progress)
+        NotificationManagerCompat.from(context).cancel(progress)
+        val cards = kittyIdsByTab.remove(tabId)
+        if (cards != null) {
+            for (id in cards) {
+                cancelExpire(id)
+                NotificationManagerCompat.from(context).cancel(id)
+            }
+        }
+        KittyReportTracker.dropTab(tabId)
     }
 
     // Kitty ids map into their own positive id range — kittyNotificationId.
@@ -229,10 +254,18 @@ internal class TerminalNotifier private constructor(private val context: Context
         flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
 
-    private fun tapIntent(): PendingIntent = PendingIntent.getActivity(
+    private fun tapIntent(): PendingIntent = tapIntent(null)
+
+    /** A tap on a card that asks for no report still surfaces the tab that
+     *  posted it — focus is the kitty default action. */
+    private fun tapIntent(tabId: String?): PendingIntent = PendingIntent.getActivity(
         context,
         0,
-        tapActivityIntent(),
+        if (tabId == null) {
+            tapActivityIntent()
+        } else {
+            tapActivityIntent().putExtra(KittyReportReceiver.EXTRA_TAB_ID, tabId)
+        },
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
@@ -360,8 +393,10 @@ internal fun decodeKittyNotifications(bytes: ByteArray): List<KittyNotification>
         val id = readLengthPrefixed(buffer) ?: return result
         val title = readLengthPrefixed(buffer) ?: return result
         val body = readLengthPrefixed(buffer) ?: return result
-        // The trailing auto-expire in milliseconds, 0 = no timer; a truncated
-        // tail decodes as no timer.
+        // The trailing auto-expire in milliseconds as a signed i32: an
+        // explicit w=0 (never expire) encodes as 0, an absent w and a
+        // ghostty-clamped negative encode as -1 (OS policy); neither
+        // schedules a local timer. A truncated tail decodes as no timer.
         val expireMs = if (buffer.remaining() >= Int.SIZE_BYTES) buffer.int.toLong() else 0L
         result += KittyNotification(
             id,
@@ -377,11 +412,12 @@ internal fun decodeKittyNotifications(bytes: ByteArray): List<KittyNotification>
 }
 
 /**
- * Maps a kitty id to the notification id it posts under: its own positive range,
- * away from the counter ids and from the negative progress ids. The low hash bits
- * stay: dropping any of them collapses ids that differ in a low bit ("S1"/"S2")
- * onto one notification, and a later one replaces the other on screen. Only the
- * top hash bit folds, which needs hashes 2^30 apart to collide — outside the ids
- * programs actually use.
+ * Maps a tab id and a kitty id to the notification id the pair posts under:
+ * its own positive range, away from the counter ids and from the negative
+ * progress ids. Two tabs are two independent terminals that may legally use
+ * the same kitty id, so the tab id takes part in the hash and each tab keeps
+ * its own card. Only the top hash bits fold, which needs hashes 2^30 apart to
+ * collide — outside the ids programs actually use.
  */
-internal fun kittyNotificationId(id: String): Int = (id.hashCode() and 0x3fffffff) + 0x20000000
+internal fun kittyNotificationId(tabId: String?, id: String): Int =
+    ((tabId.orEmpty().hashCode() * 31 + id.hashCode()) and 0x3fffffff) + 0x20000000

@@ -63,9 +63,9 @@ class TerminalNotificationCrossTabTest {
     fun `closing a tab takes its progress notification down`() {
         notifier.postProgress("tab-9", "Build", TerminalProgress(TerminalProgress.SET, 50))
         assertEquals(1, manager.activeNotifications.size)
-        // No code path ties a tab close to the notifier today: removeTab and
-        // dispose touch no notifier API, and an ongoing card cannot be swiped
-        // away. This assert states the invariant a close hook must create.
+        // The close hook below is what removeTab calls: an ongoing card
+        // cannot be swiped away, so only the hook can take the card down.
+        notifier.tabClosed("tab-9")
         assertEquals(0, manager.activeNotifications.size)
     }
 

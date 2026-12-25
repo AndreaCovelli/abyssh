@@ -5,19 +5,26 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** Tracks the latest posted generation per kitty id so the delete intent of a
- *  replaced notification, firing late, does not report a stale close. */
+/** Tracks the latest posted generation per tab and kitty id: two tabs are
+ *  two independent terminals that may legally use the same kitty id, so a
+ *  tap in one tab must never invalidate a pending report of another. */
 internal object KittyReportTracker {
-    private val generations = mutableMapOf<String, Int>()
+    private val generations = mutableMapOf<String, MutableMap<String, Int>>()
 
-    fun next(kittyId: String): Int = synchronized(generations) {
-        val next = (generations[kittyId] ?: 0) + 1
-        generations[kittyId] = next
+    fun next(tabId: String?, kittyId: String): Int = synchronized(generations) {
+        val perTab = generations.getOrPut(tabId.orEmpty()) { mutableMapOf() }
+        val next = (perTab[kittyId] ?: 0) + 1
+        perTab[kittyId] = next
         next
     }
 
-    fun isCurrent(kittyId: String, generation: Int): Boolean = synchronized(generations) {
-        generations[kittyId] == generation
+    fun isCurrent(tabId: String?, kittyId: String, generation: Int): Boolean = synchronized(generations) {
+        generations[tabId.orEmpty()]?.get(kittyId) == generation
+    }
+
+    /** Drops everything a closed tab still had pending. */
+    fun dropTab(tabId: String?) {
+        synchronized(generations) { generations.remove(tabId.orEmpty()) }
     }
 }
 
@@ -30,7 +37,7 @@ class KittyReportReceiver : BroadcastReceiver() {
         val tabId = intent.getStringExtra(EXTRA_TAB_ID) ?: return
         val kittyId = intent.getStringExtra(EXTRA_KITTY_ID) ?: return
         val generation = intent.getIntExtra(EXTRA_GENERATION, Int.MIN_VALUE)
-        if (!KittyReportTracker.isCurrent(kittyId, generation)) return
+        if (!KittyReportTracker.isCurrent(tabId, kittyId, generation)) return
         val app = context.applicationContext as? Application ?: return
         TerminalSessionRepository.getInstance(app).sendKittyReport(
             tabId,

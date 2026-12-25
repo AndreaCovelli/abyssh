@@ -49,7 +49,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        reportTappedKittyNotification(intent)
+        handleTappedKittyNotification(intent)
         val settings = SettingsRepository.getInstance(this)
         keyboardPolicy.onConfigurationChanged(resources.configuration)
         lifecycleScope.launch { keyboardPolicy.suppressed.collect(::updateSoftInputState) }
@@ -85,16 +85,18 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        reportTappedKittyNotification(intent)
+        handleTappedKittyNotification(intent)
     }
 
-    /** A tapped reportable kitty notification carries its id here: tell the
-     *  program of the tab that the notification was activated. */
-    private fun reportTappedKittyNotification(intent: Intent?) {
+    /** A tapped kitty notification surfaces the tab that posted it (focus is
+     *  the kitty default action); a reportable one also tells the program of
+     *  that tab that the notification was activated. */
+    private fun handleTappedKittyNotification(intent: Intent?) {
         val tabId = intent?.getStringExtra(KittyReportReceiver.EXTRA_TAB_ID) ?: return
+        TerminalSessionRepository.getInstance(application).selectTab(tabId)
         val kittyId = intent.getStringExtra(KittyReportReceiver.EXTRA_KITTY_ID) ?: return
         val generation = intent.getIntExtra(KittyReportReceiver.EXTRA_GENERATION, Int.MIN_VALUE)
-        if (!KittyReportTracker.isCurrent(kittyId, generation)) return
+        if (!KittyReportTracker.isCurrent(tabId, kittyId, generation)) return
         TerminalSessionRepository.getInstance(application).sendKittyReport(
             tabId,
             kittyId.ifEmpty { "0" },

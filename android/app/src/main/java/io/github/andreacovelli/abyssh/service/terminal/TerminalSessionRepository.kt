@@ -343,6 +343,7 @@ class TerminalSessionRepository internal constructor(
         if (tab !in tabs) return
         _activeTabId.value = tabAfterClose(tabs, tab.id, _activeTabId.value)
         _tabs.value = tabs - tab
+        notifier.tabClosed(tab.id)
         fileTransfers.releaseTabThen(tab.id, tab.engine.sftp, tab.engine::dispose)
     }
 

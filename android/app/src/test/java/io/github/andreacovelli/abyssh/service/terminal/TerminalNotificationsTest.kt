@@ -163,10 +163,13 @@ class TerminalNotificationsTest {
     fun `kitty notification ids keep ids apart that differ in a low bit`() {
         // "S1" and "S2" hash to 2622 and 2623; compressing the hash dropped the
         // differing bit and the second notification replaced the first on screen.
-        assertTrue(kittyNotificationId("S1") != kittyNotificationId("S2"))
-        assertTrue(kittyNotificationId("A1") != kittyNotificationId("A2"))
+        assertTrue(kittyNotificationId("tab-a", "S1") != kittyNotificationId("tab-a", "S2"))
+        assertTrue(kittyNotificationId("tab-a", "A1") != kittyNotificationId("tab-a", "A2"))
+        // Two tabs are two independent terminals that may legally use the same
+        // kitty id; each tab keeps its own notification.
+        assertTrue(kittyNotificationId("tab-a", "dup") != kittyNotificationId("tab-b", "dup"))
         for (id in listOf("S1", "S2", "S3", "A1", "A2", "A3", "LOG1", "DEMO01")) {
-            assertTrue(kittyNotificationId(id) >= 0x20000000)
+            assertTrue(kittyNotificationId("tab-a", id) >= 0x20000000)
         }
     }
 }
