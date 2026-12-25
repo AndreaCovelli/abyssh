@@ -5,6 +5,7 @@ const key_encode_options = @import("key_encode_options.zig");
 const ghostty = @import("ghostty-vt");
 const image_record = @import("kitty_image_record.zig");
 const kitty_image_cache = @import("kitty_image_cache.zig");
+const osc7 = @import("osc7.zig");
 const zignal_png = @import("zignal_png.zig");
 const image_downscale = @import("image_downscale.zig");
 const hardware_image = @import("hardware_image.zig");
@@ -78,7 +79,6 @@ const IMAGE_HEADER_BYTES = 60;
 // far more than one per image.
 const MAX_KITTY_IMAGES = 256;
 const MAX_OSC52_CLIPBOARD_BYTES = 1024 * 1024;
-const MAX_OSC7_PWD_BYTES = 4096;
 // Kitty Unicode graphics placeholder (U+10EEEE). These cells only mark where an
 // image is composited; we blank them so the raw glyph never shows through a gap
 // the image doesn't fully cover.
@@ -228,56 +228,14 @@ const AbysshStreamHandler = struct {
     }
 
     fn reportPwd(self: *AbysshStreamHandler, url: []const u8) void {
-        var decoded: [MAX_OSC7_PWD_BYTES]u8 = undefined;
-        const pwd = decodeOsc7FilePath(url, &decoded) orelse return;
+        var decoded: [osc7.max_url_bytes]u8 = undefined;
+        const pwd = osc7.decodeFilePath(url, &decoded) orelse return;
         // Abyssh terminals are remote, so their reported path is useful even when the URL host is not local.
         self.owner.terminal.setPwd(pwd) catch return;
     }
 };
 
 const AbysshTerminalStream = ghostty.Stream(*AbysshStreamHandler);
-
-fn decodeOsc7FilePath(url: []const u8, decoded: *[MAX_OSC7_PWD_BYTES]u8) ?[]const u8 {
-    const prefix = "file://";
-    if (!std.mem.startsWith(u8, url, prefix) or url.len > MAX_OSC7_PWD_BYTES) return null;
-
-    const host_and_path = url[prefix.len..];
-    const path_start = std.mem.indexOfScalar(u8, host_and_path, '/') orelse return null;
-    const encoded_path = host_and_path[path_start..];
-    if (encoded_path.len == 0) return null;
-
-    var encoded_index: usize = 0;
-    var decoded_len: usize = 0;
-    while (encoded_index < encoded_path.len) {
-        const byte = encoded_path[encoded_index];
-        if (byte == '%' and encoded_index + 2 < encoded_path.len) {
-            if (hexValue(encoded_path[encoded_index + 1])) |high| {
-                if (hexValue(encoded_path[encoded_index + 2])) |low| {
-                    decoded[decoded_len] = high * 16 + low;
-                    decoded_len += 1;
-                    encoded_index += 3;
-                    continue;
-                }
-            }
-        }
-        decoded[decoded_len] = byte;
-        decoded_len += 1;
-        encoded_index += 1;
-    }
-
-    const path = decoded[0..decoded_len];
-    if (!std.mem.startsWith(u8, path, "/")) return null;
-    return path;
-}
-
-fn hexValue(byte: u8) ?u8 {
-    return switch (byte) {
-        '0'...'9' => byte - '0',
-        'a'...'f' => byte - 'a' + 10,
-        'A'...'F' => byte - 'A' + 10,
-        else => null,
-    };
-}
 
 fn abysshFromHandle(handle: c.jlong) ?*AbysshTerminal {
     return jni_util.fromHandle(AbysshTerminal, handle);

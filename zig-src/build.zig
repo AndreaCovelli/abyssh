@@ -253,9 +253,9 @@ pub fn build(b: *std.Build) void {
     // Zig tests that need no JNI or NDK, on the host: the backup container format, the
     // fling cap for full-screen programs, how a paused SSH channel is read, when an SSH
     // connection that hears nothing counts as lost, the relay behind a jump host, the scaling of oversized Kitty
-    // images, the Kitty image cache, which runs Ghostty's terminal, and the key encoding
-    // options, checked against Ghostty's encoder.
-    const test_step = b.step("test", "Run the backup, scroll, output pause, keepalive, SFTP path, jump host relay, Kitty image, and key encoding tests on the host");
+    // images, the Kitty image cache, which runs Ghostty's terminal, the key encoding options,
+    // checked against Ghostty's encoder, and the decoding of OSC 7 paths.
+    const test_step = b.step("test", "Run the backup, scroll, output pause, keepalive, SFTP path, jump host relay, Kitty image, key encoding, and OSC 7 tests on the host");
     const host = b.graph.host;
     const backup_tests = b.addTest(.{
         .name = "backup-tests",
@@ -292,6 +292,14 @@ pub fn build(b: *std.Build) void {
         }),
     });
     test_step.dependOn(&b.addRunArtifact(keepalive_tests).step);
+    const osc7_tests = b.addTest(.{
+        .name = "osc7-tests",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/bridge/osc7.zig"),
+            .target = host,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(osc7_tests).step);
     const sftp_paths_tests = b.addTest(.{
         .name = "sftp-paths-tests",
         .root_module = b.createModule(.{
