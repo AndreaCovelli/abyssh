@@ -162,8 +162,9 @@ pub const KittyNotifications = struct {
 
     /// libghostty's OSC 99 grammar keeps the metadata in the first
     /// semicolon-separated field, so `i=ID;a=report;p=title;text` would
-    /// demote every option after the first into the payload. Kitty sends
-    /// options as several semicolon fields; join them into the metadata
+    /// demote every option after the first into the payload. Some clients
+    /// send options as several semicolon fields (the spec form is
+    /// colon-joined pairs inside one field); join them into the metadata
     /// field with colons before handing the sequence to the parser. The
     /// option section ends at the first field that is not a `key=value`
     /// pair; everything after it is payload, semicolons included.
@@ -537,7 +538,12 @@ test "close discards chunks still accumulating for the id" {
     k.feed("\x1b]99;i=up:d=1;more\x1b\\");
     const bytes = k.drain().?;
     defer testing.allocator.free(bytes);
+    // Exactly two records ride the wire: the close event, then the fresh d=1
+    // notification; the discarded `partial` chunk must not appear anywhere.
+    try testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[0..4], .big));
     try testing.expect(bytes[4] == 1);
+    const rec2 = 4 + 1 + 4 + 2 + 4 + 0 + 4 + 0;
+    try testing.expect(bytes[rec2] == 0);
 }
 
 test "base64 payload decodes" {
@@ -556,8 +562,11 @@ test "capability query writes a pty response and nothing to drain" {
     try testing.expect(k.drain() == null);
     const response = k.takeResponses().?;
     defer testing.allocator.free(response);
-    try testing.expect(std.mem.indexOf(u8, response, "i=q1") != null);
-    try testing.expect(std.mem.indexOf(u8, response, "a=focus,report:c=1:p=title,body,close") != null);
+    // Only the mechanics here: a reply is written to the pty and nothing
+    // reaches the drain buffer. Which capabilities the reply may advertise is
+    // asserted against the spec by "capability query advertises exactly what
+    // is implemented".
+    try testing.expect(std.mem.indexOf(u8, response, "i=q1:p=?;") != null);
 }
 
 test "an echoed reply is not answered again" {
@@ -619,12 +628,13 @@ test "bel terminator works like ST" {
     try testing.expect(std.mem.indexOf(u8, bytes, "Bell terminated") != null);
 }
 
-test "kitty-spec semicolon options in one burst assemble a clean notification" {
+test "semicolon-separated options in one burst assemble a clean notification" {
     var k = KittyNotifications.init(testing.allocator);
     defer k.deinit();
-    // One SSH read delivers several sequences; options arrive in the kitty
-    // spec form (semicolon-separated fields), unlike the app dialect where
-    // they are colon-joined into one metadata field.
+    // One SSH read delivers several sequences; options arrive as several
+    // semicolon-separated fields, as some clients send them. The spec form is
+    // colon-joined pairs inside one metadata field; the normalizer accepts
+    // both.
     const burst = "\x1b]99;i=LOG1:d=0;p=title;Лог сборки v4.2\x1b\\" ++
         "\x1b]99;i=LOG1:d=0;p=body;строка 1: компиляция ядра…\x1b\\" ++
         "\x1b]99;i=LOG1:d=0;p=body;строка 2: линковка модулей…\x1b\\" ++
@@ -671,22 +681,18 @@ test "activation and close-report flags ride the drain flags" {
     try testing.expect(std.mem.indexOf(u8, bytes, "Hello") != null);
 }
 
-test "auto-expire rides the drain buffer and defaults to zero" {
+test "a positive w rides the drain buffer" {
     var k = KittyNotifications.init(testing.allocator);
     defer k.deinit();
-    k.feed("\x1b]99;i=W1:w=3000:a=report;Fast\x1b\\" ++
-        "\x1b]99;i=W2:w=-42;Clamped\x1b\\" ++
-        "\x1b]99;i=W3;No w\x1b\\");
+    k.feed("\x1b]99;i=W1:w=3000:a=report;Fast\x1b\\");
     const bytes = k.drain().?;
     defer testing.allocator.free(bytes);
-    // Record 1 layout: flags(1) idLen(4) "W1"(2) titleLen(4) "Fast"(4)
+    // Record layout: count(4) flags(1) idLen(4) "W1"(2) titleLen(4) "Fast"(4)
     // bodyLen(4) body(0) expire(4); the trailing Be32 carries the w value.
+    // How values <= 0 encode is asserted by "w=0 never-expire stays distinct
+    // from absent w on the wire".
     const w1 = 4 + 1 + 4 + 2 + 4 + 4 + 4 + 0;
     try testing.expectEqual(@as(u32, 3000), std.mem.readInt(u32, bytes[w1..][0..4], .big));
-    // Ghostty clamps w=-42 to -1; anything <= 0 encodes as 0 (no timer).
-    const w2 = w1 + 4 + 1 + 4 + 2 + 4 + 7 + 4 + 0;
-    try testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[w2..][0..4], .big));
-    try testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[bytes.len - 4 ..][0..4], .big));
 }
 
 test "w on an inflight chunk survives later chunks without w" {
@@ -745,7 +751,11 @@ test "alive query lists posted ids and shrinks after a close" {
     try testing.expect(std.mem.indexOf(u8, response, "i=qq:p=alive;A2") != null);
 }
 
-test "alive query with nothing alive stays silent" {
+test "an empty alive list stays silent (spec gap)" {
+    // Known gap: the spec expects a list reply even when nothing is alive,
+    // but an empty reply echoed back by a tty with echo on is byte-identical
+    // to the query itself and would loop — so silence wins. A fix must give
+    // the echo guard another distinguishing feature before replying.
     var k = KittyNotifications.init(testing.allocator);
     defer k.deinit();
     k.feed("\x1b]99;i=qq:p=alive;\x1b\\");
@@ -769,6 +779,92 @@ test "unnamed notifications never join the alive list" {
     k.feed("\x1b]99;;Lonely\x1b\\");
     if (k.drain()) |bytes| testing.allocator.free(bytes);
     k.feed("\x1b]99;i=qq:p=alive;\x1b\\");
+    try testing.expect(k.drain() == null);
+    try testing.expect(k.takeResponses() == null);
+}
+
+test "a drained w= record never leaves the alive set (known gap)" {
+    // The client side dismisses the card when its w= window runs out, but
+    // nothing reports that back to the bridge, so the id stays alive here and
+    // p=alive keeps listing it.
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=EXP:w=50;Gone soon\x1b\\");
+    if (k.drain()) |bytes| testing.allocator.free(bytes);
+    k.feed("\x1b]99;i=qq:p=alive;\x1b\\");
+    const response = k.takeResponses().?;
+    defer testing.allocator.free(response);
+    try testing.expect(std.mem.indexOf(u8, response, "i=qq:p=alive;EXP") != null);
+}
+
+test "an option-shaped payload with no metadata section is dropped silently (known gap)" {
+    // Under the two-semicolon rule `99;a=report` carries the payload
+    // "a=report"; the option heuristics classify that field as metadata, the
+    // payload comes out empty, and pushEntry discards it without a trace.
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;a=report\x1b\\");
+    try testing.expect(k.drain() == null);
+    try testing.expect(k.takeResponses() == null);
+}
+
+test "capability query advertises exactly what is implemented" {
+    // Spec: "If no occasions are supported, the value o=always must be sent";
+    // w=1 must be announced because auto-expire is implemented; focus must
+    // not be announced until the action exists.
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=q1:p=?;\x1b\\");
+    try testing.expect(k.drain() == null);
+    const response = k.takeResponses().?;
+    defer testing.allocator.free(response);
+    try testing.expect(std.mem.indexOf(u8, response, "o=always") != null);
+    try testing.expect(std.mem.indexOf(u8, response, "w=1") != null);
+    try testing.expect(std.mem.indexOf(u8, response, "focus") == null);
+}
+
+test "w=0 never-expire stays distinct from absent w on the wire" {
+    // Spec: w=-1/absent defers to the OS policy, w=0 means never expire; the
+    // drain record must keep the two apart (absent encodes as -1). Ghostty
+    // clamps w=-42 to -1, and the clamp result rides the wire unchanged.
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=Z0:w=0;Hold\x1b\\" ++
+        "\x1b]99;i=ZA;Policy\x1b\\" ++
+        "\x1b]99;i=ZN:w=-42;Clamped\x1b\\");
+    const bytes = k.drain().?;
+    defer testing.allocator.free(bytes);
+    // Record layout: count(4) then flags(1) idLen(4) id titleLen(4) title
+    // bodyLen(4) body expire(4); the trailing Be32 carries the w value.
+    const z0 = 4 + 1 + 4 + 2 + 4 + 4 + 4 + 0;
+    try testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, bytes[z0..][0..4], .big));
+    const z1 = z0 + 4 + 1 + 4 + 2 + 4 + 6 + 4 + 0;
+    try testing.expectEqual(@as(i32, -1), std.mem.readInt(i32, bytes[z1..][0..4], .big));
+    const z2 = z1 + 4 + 1 + 4 + 2 + 4 + 7 + 4 + 0;
+    try testing.expectEqual(@as(i32, -1), std.mem.readInt(i32, bytes[z2..][0..4], .big));
+}
+
+test "query response sanitizes the echoed id" {
+    // Spec MUST: ids outside [a-zA-Z0-9_-+.] must be sanitized before they
+    // are sent back; '#' is legal in the metadata grammar, illegal in an id,
+    // and passes through today.
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;i=bad#id:p=?;\x1b\\");
+    try testing.expect(k.drain() == null);
+    const response = k.takeResponses().?;
+    defer testing.allocator.free(response);
+    try testing.expect(std.mem.indexOf(u8, response, "bad#id") == null);
+    try testing.expect(std.mem.indexOf(u8, response, "i=badid") != null);
+}
+
+test "a payload with C0 bytes is dropped by the parser (no leak)" {
+    // The spec puts the no-C0/C1 burden on the client payload; libghostty
+    // rejects the whole sequence ("payload is not escape code safe UTF-8"),
+    // so control bytes never reach the Android notification text.
+    var k = KittyNotifications.init(testing.allocator);
+    defer k.deinit();
+    k.feed("\x1b]99;;a\x02b\x1b\\");
     try testing.expect(k.drain() == null);
     try testing.expect(k.takeResponses() == null);
 }
