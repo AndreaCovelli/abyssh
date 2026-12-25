@@ -1,36 +1,26 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
-import android.Manifest
-import android.annotation.SuppressLint
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
-import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import io.github.andreacovelli.abyssh.MainActivity
 import io.github.andreacovelli.abyssh.R
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 
-private const val TAG = "TerminalNotifier"
-
 private const val CHANNEL_ID = "terminal_notifications"
 private const val PROGRESS_CHANNEL_ID = "terminal_progress"
-
-// Cards differ by tag; the sessions' own notification has none, so its id can't clash.
-private const val CARD_ID = 1
 
 private const val ACTION_TAPPED = "io.github.andreacovelli.abyssh.action.KITTY_TAPPED"
 private const val ACTION_CLOSED = "io.github.andreacovelli.abyssh.action.KITTY_CLOSED"
@@ -42,18 +32,15 @@ private val DEFAULT_TIMEOUT_MS = TimeUnit.DAYS.toMillis(3)
 // For a card that must never expire, since without a timeout Android would set its own.
 private val NEVER_TIMEOUT_MS = TimeUnit.DAYS.toMillis(365)
 
-// Android drops a package's notification updates above five a second.
-private const val PROGRESS_INTERVAL_MS = 500L
-
 /**
- * Posts the notifications terminal programs ask for the moment they arrive, as a
- * heads-up banner over whatever is on screen, the same way desktop terminals do, and
- * mirrors the progress they report. Android tells the cards apart by tag, so this keeps
- * no state of its own: a kitty id names one card per tab and pane, and a notification
- * without an id always gets a new card.
+ * Posts the notifications terminal programs ask for, as a heads-up banner over whatever
+ * is on screen, the same way desktop terminals do, and mirrors the progress they report.
+ * Android tells the cards apart by tag: a kitty id names one card per tab and pane, and a
+ * notification without an id always gets a new card.
  */
-internal class TerminalNotifier(private val context: Context) {
+internal class TerminalNotifier(private val context: Context, scope: CoroutineScope) {
     private val manager = NotificationManagerCompat.from(context)
+    private val queue = NotificationQueue(context, scope)
 
     init {
         // An ongoing card outlives the process that would have updated it.
@@ -67,14 +54,12 @@ internal class TerminalNotifier(private val context: Context) {
      * and takes down those they close. One without any text shows the [tabTitle].
      */
     fun post(tabId: String, paneId: Int?, tabTitle: String?, notifications: List<TerminalNotification>) {
-        if (!canPost()) return
-        ensureChannel()
         for (notification in notifications) {
             // Per the kitty protocol, only a notification with an id can be updated.
             val key = notification.id.ifEmpty { UUID.randomUUID().toString() }
             val tag = "terminal:$tabId:${paneId ?: ""}:$key"
             if (notification.close) {
-                close(tag)
+                queue.close(tag)
             } else {
                 // A tap also takes the card away, but Android reports only other ways to close
                 // one through the delete intent, so the tap reports both.
@@ -85,19 +70,8 @@ internal class TerminalNotifier(private val context: Context) {
                     activated = notification.report,
                     closed = notification.closeReport,
                 )
-                show(tag, card(tag, tabTitle, notification, tapped))
+                queue.show(tag) { card(tag, tabTitle, notification, tapped) }
             }
-        }
-    }
-
-    /** Takes down the card [tag] for its program, which hears of it if it asked to, as when the user does. */
-    private fun close(tag: String) {
-        val card = manager.activeNotifications.firstOrNull { it.tag == tag } ?: return
-        manager.cancel(tag, card.id)
-        try {
-            card.notification.deleteIntent?.send()
-        } catch (e: PendingIntent.CanceledException) {
-            Log.w(TAG, "Couldn't report a closed notification", e)
         }
     }
 
@@ -122,21 +96,18 @@ internal class TerminalNotifier(private val context: Context) {
             states.distinctUntilChangedBy { it.shownProgress }.collect { state ->
                 val progress = state.shownProgress
                 if (progress == null) {
-                    manager.cancel(tag, CARD_ID)
+                    queue.cancel(tag)
                 } else {
-                    postProgress(tag, tabId, state.title, progress)
+                    queue.show(tag) { progressCard(tag, tabId, state.title, progress) }
                 }
-                // The states are conflated, so the next one is the latest by then.
-                delay(PROGRESS_INTERVAL_MS)
             }
         } finally {
-            manager.cancel(tag, CARD_ID)
+            queue.cancel(tag)
         }
     }
 
     /** Shows [progress] quietly: ticks must not banner or chime. */
-    private fun postProgress(tag: String, tabId: String, tabTitle: String?, progress: TerminalProgress) {
-        if (!canPost()) return
+    private fun progressCard(tag: String, tabId: String, tabTitle: String?, progress: TerminalProgress): Notification {
         ensureProgressChannel()
         val text = when (progress.state) {
             TerminalProgress.SET -> context.getString(R.string.notification_progress_percent, progress.percent)
@@ -157,7 +128,7 @@ internal class TerminalNotifier(private val context: Context) {
         } else {
             card.setProgress(100, progress.percent, false)
         }
-        show(tag, card)
+        return card.build()
     }
 
     /** The card of [notification]; a missing title falls back to the body, then to [tabTitle]. */
@@ -166,7 +137,8 @@ internal class TerminalNotifier(private val context: Context) {
         tabTitle: String?,
         notification: TerminalNotification,
         tapped: KittyReport,
-    ): NotificationCompat.Builder {
+    ): Notification {
+        ensureChannel()
         val title = notification.title
         val body = notification.body
         val shownTitle = listOf(title, body, tabTitle.orEmpty()).firstOrNull { it.isNotBlank() }
@@ -190,19 +162,7 @@ internal class TerminalNotifier(private val context: Context) {
             card.setContentText(body)
             card.setStyle(NotificationCompat.BigTextStyle().bigText(body))
         }
-        return card
-    }
-
-    // canPost() has checked POST_NOTIFICATIONS; lint cannot see through the helper.
-    @SuppressLint("MissingPermission")
-    private fun show(tag: String, card: NotificationCompat.Builder) = manager.notify(tag, CARD_ID, card.build())
-
-    private fun canPost(): Boolean {
-        val permissionGranted =
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
-        return permissionGranted && manager.areNotificationsEnabled()
+        return card.build()
     }
 
     /**

@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -24,9 +25,10 @@ class TerminalAlertsTest {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val notifications = mutableListOf<TerminalNotification>()
     private val state = MutableStateFlow(SessionState())
+    private val scope = CoroutineScope(Dispatchers.Unconfined)
     private val terminal = TerminalEmulator(
         bridge = GhosttyBridge(),
-        scope = CoroutineScope(Dispatchers.Unconfined),
+        scope = scope,
         dispatcher = Dispatchers.Unconfined,
         state = state,
         publishClipboardText = {},
@@ -46,6 +48,7 @@ class TerminalAlertsTest {
     @After
     fun closeTerminal() {
         terminal.destroy()
+        scope.cancel()
         manager.cancelAll()
     }
 
@@ -102,7 +105,7 @@ class TerminalAlertsTest {
 
     @Test
     fun aPostedCardKeepsItsCloseReportUntilItsProgramClosesIt() {
-        val notifier = TerminalNotifier(context)
+        val notifier = TerminalNotifier(context, scope)
         val card = TerminalNotification("Build", "", id = "a", closeReport = true)
         notifier.post("tab", null, null, listOf(card))
         waitFor { cards().size == 1 }
@@ -116,7 +119,7 @@ class TerminalAlertsTest {
 
     @Test
     fun aCardGoesAwayWhenItsTimeIsUpUnlessItIsPostedAgain() {
-        val notifier = TerminalNotifier(context)
+        val notifier = TerminalNotifier(context, scope)
         val card = TerminalNotification("Short", "", id = "a", expireMs = 2000)
         notifier.post("tab", null, null, listOf(card, card.copy(id = "b"), card.copy(id = "b", expireMs = -1)))
         waitFor { cards().size == 2 }

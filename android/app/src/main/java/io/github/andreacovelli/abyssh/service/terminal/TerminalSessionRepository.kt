@@ -57,7 +57,7 @@ class TerminalSessionRepository internal constructor(
     private val localNetwork = LocalNetworkAccess(appContext)
     private val network = NetworkAvailability(appContext)
     private val clipboard = appContext.getSystemService(ClipboardManager::class.java)
-    private val notifier = TerminalNotifier(appContext)
+    private val notifier = TerminalNotifier(appContext, scope)
     internal val kittyImages = KittyImageStore(java.io.File(appContext.noBackupFilesDir, "kitty")) {
         database.secretBox
     }

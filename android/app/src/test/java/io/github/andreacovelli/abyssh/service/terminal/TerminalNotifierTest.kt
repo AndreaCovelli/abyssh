@@ -12,12 +12,13 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.andreacovelli.abyssh.R
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -36,7 +37,8 @@ import org.robolectric.annotation.Config
 class TerminalNotifierTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val manager = context.getSystemService(NotificationManager::class.java)
-    private val notifier by lazy { TerminalNotifier(context) }
+    private val scope = TestScope()
+    private val notifier by lazy { TerminalNotifier(context, scope) }
 
     private val cards: List<Notification> get() = manager.activeNotifications.map { it.notification }
 
@@ -50,7 +52,12 @@ class TerminalNotifierTest {
         tab: String = "tab",
         pane: Int? = null,
         title: String? = "Tab",
-    ) = notifier.post(tab, pane, title, notifications.toList())
+    ) {
+        notifier.post(tab, pane, title, notifications.toList())
+        scope.advanceUntilIdle()
+    }
+
+    private fun postProgress(states: Flow<SessionState>) = scope.launch { notifier.mirrorProgress("tab", states) }
 
     private fun kitty(id: String, title: String = "Title", close: Boolean = false) =
         TerminalNotification(title, "", id, close)
@@ -149,7 +156,10 @@ class TerminalNotifierTest {
         post(kitty("quiet", close = true), kitty("gone", close = true))
         assertTrue(app.broadcastIntents.isEmpty())
         post(kitty("loud", close = true))
-        assertEquals(KittyReport("tab", null, "loud", false, true), KittyReport.from(app.broadcastIntents.single()))
+        assertEquals(
+            KittyReport("tab", null, "loud", false, true),
+            KittyReport.from(app.broadcastIntents.single()),
+        )
         assertTrue(cards.isEmpty())
     }
 
@@ -167,14 +177,74 @@ class TerminalNotifierTest {
         assertEquals(TimeUnit.DAYS.toMillis(365), cards.single().timeoutAfter)
     }
 
+    @Test
+    fun `cards show at most four a second, in order`() {
+        notifier.post("tab", null, null, (1..5).map { TerminalNotification("", "$it") })
+        for (shown in 1..5) {
+            scope.runCurrent()
+            assertEquals(
+                (1..shown).map(Int::toString).toSet(),
+                cards.map { it.text(NotificationCompat.EXTRA_TITLE) }.toSet(),
+            )
+            scope.advanceTimeBy(250)
+        }
+    }
+
+    @Test
+    fun `fast updates of a card end on the last one`() {
+        for (step in 1..40) {
+            notifier.post("tab", null, null, listOf(kitty("a", "Step $step")))
+            scope.advanceTimeBy(10)
+        }
+        assertNotEquals("Step 40", cards.single().text(NotificationCompat.EXTRA_TITLE))
+        scope.advanceUntilIdle()
+        assertEquals("Step 40", cards.single().text(NotificationCompat.EXTRA_TITLE))
+    }
+
+    @Test
+    fun `a card closed before it could show reports the close once`() {
+        val app = shadowOf(context as ContextWrapper)
+        val card = kitty("a").copy(closeReport = true)
+        post(card)
+        notifier.post(
+            "tab",
+            null,
+            null,
+            listOf(TerminalNotification("", "other"), card, card.copy(close = true)),
+        )
+        scope.advanceUntilIdle()
+        assertEquals(1, app.broadcastIntents.size)
+        assertEquals("other", cards.single().text(NotificationCompat.EXTRA_TITLE))
+    }
+
+    @Test
+    fun `a card closed and posted again reports the close and shows`() {
+        val app = shadowOf(context as ContextWrapper)
+        val card = kitty("a").copy(closeReport = true)
+        post(card)
+        post(TerminalNotification("", "other"), card.copy(close = true), card.copy(title = "Again"))
+        assertEquals(1, app.broadcastIntents.size)
+        assertEquals(setOf("other", "Again"), cards.map { it.text(NotificationCompat.EXTRA_TITLE) }.toSet())
+    }
+
+    @Test
+    fun `a flood keeps the latest cards and every close`() {
+        post(kitty("a"))
+        post(*Array(60) { TerminalNotification("", "$it") }, kitty("a", close = true))
+        val titles = cards.map { it.text(NotificationCompat.EXTRA_TITLE) }
+        assertTrue("59" in titles)
+        assertFalse("5" in titles)
+        assertFalse("Title" in titles)
+    }
+
     private fun connected(state: Int, percent: Int) =
         SessionState(status = SessionStatus.Connected, title = "Build", progress = TerminalProgress(state, percent))
 
     @Test
-    fun `progress shows its state and percentage quietly`() = runTest {
+    fun `progress shows its state and percentage quietly`() {
         val states = MutableStateFlow(connected(TerminalProgress.SET, 50))
-        backgroundScope.launch { notifier.mirrorProgress("tab", states) }
-        runCurrent()
+        postProgress(states)
+        scope.advanceUntilIdle()
         val card = cards.single()
         assertEquals("Build", card.text(NotificationCompat.EXTRA_TITLE))
         assertEquals(50, card.extras.getInt(NotificationCompat.EXTRA_PROGRESS))
@@ -188,7 +258,7 @@ class TerminalNotifierTest {
         )
         for ((state, text) in texts) {
             states.value = connected(state, 50)
-            advanceTimeBy(501)
+            scope.advanceUntilIdle()
             assertEquals(context.getString(text), cards.single().text(NotificationCompat.EXTRA_TEXT))
             val indeterminate = cards.single().extras.getBoolean(NotificationCompat.EXTRA_PROGRESS_INDETERMINATE)
             assertEquals(state == TerminalProgress.INDETERMINATE, indeterminate)
@@ -196,48 +266,34 @@ class TerminalNotifierTest {
     }
 
     @Test
-    fun `fast progress updates the card twice a second, up to the latest`() = runTest {
-        val states = MutableStateFlow(connected(TerminalProgress.SET, 0))
-        backgroundScope.launch { notifier.mirrorProgress("tab", states) }
-        runCurrent()
-        for (percent in 1..40) {
-            states.value = connected(TerminalProgress.SET, percent)
-            advanceTimeBy(10)
-        }
-        assertEquals(0, cards.single().extras.getInt(NotificationCompat.EXTRA_PROGRESS))
-        advanceTimeBy(101)
-        assertEquals(40, cards.single().extras.getInt(NotificationCompat.EXTRA_PROGRESS))
-    }
-
-    @Test
-    fun `progress goes when it is removed, the connection drops, or the tab closes`() = runTest {
+    fun `progress goes at once when it is removed, the connection drops, or the tab closes`() {
         val states = MutableStateFlow(connected(TerminalProgress.SET, 50))
-        val mirror = launch { notifier.mirrorProgress("tab", states) }
+        val mirror = postProgress(states)
         val shown = states.value
         for (gone in listOf(shown.copy(progress = null), shown.copy(status = SessionStatus.Reconnecting))) {
-            runCurrent()
+            scope.advanceUntilIdle()
             assertEquals(1, cards.size)
             states.value = gone
-            advanceTimeBy(501)
+            scope.runCurrent()
             assertTrue(cards.isEmpty())
             states.value = shown
-            advanceTimeBy(501)
         }
+        scope.advanceUntilIdle()
         assertEquals(1, cards.size)
         post(TerminalNotification("", "Build done"))
-        mirror.cancelAndJoin()
+        mirror.cancel()
+        scope.runCurrent()
         // What the program said stays until the user dismisses it.
         assertEquals("Build done", cards.single().text(NotificationCompat.EXTRA_TITLE))
     }
 
     @Test
-    fun `a new process takes down the progress an old one left`() = runTest {
-        backgroundScope.launch { notifier.mirrorProgress("tab", MutableStateFlow(connected(TerminalProgress.SET, 50))) }
-        runCurrent()
+    fun `a new process takes down the progress an old one left`() {
+        postProgress(MutableStateFlow(connected(TerminalProgress.SET, 50)))
         post(TerminalNotification("", "Build done"))
         assertEquals(2, cards.size)
 
-        TerminalNotifier(context)
+        TerminalNotifier(context, scope)
 
         assertFalse(cards.single().text(NotificationCompat.EXTRA_TITLE) == "Build")
     }
