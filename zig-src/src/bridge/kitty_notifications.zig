@@ -219,10 +219,19 @@ pub const KittyNotifications = struct {
                 if (osc.payload.len != 0) return;
                 if (osc.readOption(.a).report) return;
                 if (osc.readOption(.c)) return;
+                // ghostty drops an option whose id violates the id charset,
+                // so the echoed id is read from the raw metadata and
+                // sanitized here instead of trusting readOption.
+                const raw_id = metadataOption(osc.metadata, 'i') orelse "0";
+                const sanitized = sanitizeId(a, raw_id) catch return;
+                defer a.free(sanitized);
+                // Advertise exactly what is implemented: report actions, close
+                // requests, and w= auto-expire; the focus action does not
+                // exist, so the occasions value stays o=always per the spec.
                 const response = std.fmt.allocPrint(
                     a,
-                    "\x1b]99;i={s}:p=?;a=focus,report:c=1:p=title,body,close\x1b\\",
-                    .{id orelse "0"},
+                    "\x1b]99;i={s}:p=?;a=report:c=1:o=always:w=1\x1b\\",
+                    .{sanitized},
                 ) catch return;
                 defer a.free(response);
                 self.responses.appendSlice(a, response) catch {};
@@ -238,14 +247,19 @@ pub const KittyNotifications = struct {
                 var live = self.active.keyIterator();
                 var first = true;
                 while (live.next()) |slot| {
+                    const clean = sanitizeId(a, slot.*) catch return;
+                    defer a.free(clean);
                     if (!first) list.append(a, ',') catch return;
-                    list.appendSlice(a, slot.*) catch return;
+                    list.appendSlice(a, clean) catch return;
                     first = false;
                 }
+                const raw_id = metadataOption(osc.metadata, 'i') orelse "0";
+                const sanitized = sanitizeId(a, raw_id) catch return;
+                defer a.free(sanitized);
                 const response = std.fmt.allocPrint(
                     a,
                     "\x1b]99;i={s}:p=alive;{s}\x1b\\",
-                    .{ id orelse "0", list.items },
+                    .{ sanitized, list.items },
                 ) catch return;
                 defer a.free(response);
                 self.responses.appendSlice(a, response) catch {};
@@ -383,7 +397,9 @@ pub const KittyNotifications = struct {
     /// Encodes the ready records the way nativeDrainKittyNotifications sends
     /// them: count, then per record the close flag first and the
     /// length-prefixed id, title, and body after it, and the auto-expire in
-    /// milliseconds as a trailing Be32 (0 = no timer). Frees the records; null
+    /// milliseconds as a trailing signed Be32 i32: an absent w and a
+    /// ghostty-clamped negative encode as -1 (OS policy), an explicit w=0
+    /// (never expire) stays 0. Frees the records; null
     /// when nothing is ready. A broken append leaves a truncated record for
     /// the decoder to drop.
     pub fn drain(self: *KittyNotifications) ?[]u8 {
@@ -422,7 +438,7 @@ pub const KittyNotifications = struct {
             if (!broken) out.appendSlice(a, record.body) catch {
                 broken = true;
             };
-            if (!broken) appendU32Be(a, &out, @intCast(@max(0, record.expire_ms))) catch {
+            if (!broken) appendU32Be(a, &out, @bitCast(record.expire_ms)) catch {
                 broken = true;
             };
         }
@@ -454,6 +470,30 @@ fn appendU32Be(a: std.mem.Allocator, list: *std.ArrayList(u8), value: u32) !void
 fn freeEntry(a: std.mem.Allocator, entry: *Entry) void {
     entry.title.deinit(a);
     entry.body.deinit(a);
+}
+
+/// Kitty requires ids to stay within [a-zA-Z0-9_-+.]; any reply that echoes
+/// an id back strips the bytes outside that set first.
+fn sanitizeId(a: std.mem.Allocator, id: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(a);
+    for (id) |byte| {
+        const ok = std.ascii.isAlphanumeric(byte) or
+            byte == '_' or byte == '-' or byte == '+' or byte == '.';
+        if (ok) try out.append(a, byte);
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// Returns the value of the first `key=value` field in the raw metadata, or
+/// null. Unlike readOption this never drops the field, so a reply can echo
+/// (and sanitize) even an id the parser rejected.
+fn metadataOption(metadata: []const u8, key: u8) ?[]const u8 {
+    var it = std.mem.splitScalar(u8, metadata, ':');
+    while (it.next()) |field| {
+        if (field.len >= 2 and field[0] == key and field[1] == '=') return field[2..];
+    }
+    return null;
 }
 
 /// True when the raw metadata carries the key at least once: readOption cannot
@@ -542,8 +582,10 @@ test "close discards chunks still accumulating for the id" {
     // notification; the discarded `partial` chunk must not appear anywhere.
     try testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, bytes[0..4], .big));
     try testing.expect(bytes[4] == 1);
-    const rec2 = 4 + 1 + 4 + 2 + 4 + 0 + 4 + 0;
-    try testing.expect(bytes[rec2] == 0);
+    // The close record occupies its fixed 19 bytes, so the byte at 4+19 is
+    // the fresh record's close flag; it must be 0.
+    try testing.expect(bytes[4 + 19] == 0);
+    try testing.expect(std.mem.indexOf(u8, bytes, "partial") == null);
 }
 
 test "base64 payload decodes" {
