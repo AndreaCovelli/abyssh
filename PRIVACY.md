@@ -44,7 +44,7 @@ Uninstalling Abyssh or clearing its storage deletes all of this.
 | Internet and network state | To connect to your hosts, and to reconnect when the network changes |
 | Local network | To reach hosts on your local network |
 | Foreground service | To keep sessions connected while the app is in the background |
-| Notifications | To show that sessions are running, and to show notifications a program in the terminal asks for (OSC 9/777/99) as soon as they arrive |
+| Notifications | To show that sessions are running, and to show notifications a program in the terminal asks for (OSC 9/777/99) as soon as they arrive. When a program asks to hear about its notification, Abyssh tells it, on the host it runs on, that you tapped the notification or that it closed |
 | Biometrics and fingerprint | To verify it's you for the app lock, before connecting, and for backups |
 
 Abyssh reads files only through the system file picker, which gives it the files you
