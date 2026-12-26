@@ -33,6 +33,14 @@ class KittyReportTest {
     }
 
     @Test
+    fun `a tap survives its intent, with or without a report`() {
+        for (tapped in listOf(NotificationTap("tab", tap), NotificationTap("tab", null))) {
+            assertEquals(tapped, NotificationTap.from(tapped.putInto(Intent())))
+        }
+        assertNull(NotificationTap.from(Intent()))
+    }
+
+    @Test
     fun `an id that kitty does not allow is refused`() {
         for (id in listOf("a;b", "a\u001b\\", "a\n", "a b", "x".repeat(513))) {
             assertNull(KittyReport.from(tap.copy(kittyId = id).putInto(Intent())))

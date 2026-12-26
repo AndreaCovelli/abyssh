@@ -32,6 +32,9 @@ internal data class KittyReport(
 ) {
     val isEmpty: Boolean get() = !activated && !closed
 
+    /** What the program hears when the tap on its notification opened nothing. */
+    val withoutTap: KittyReport get() = copy(activated = false)
+
     /** The bytes for the program. A notification without an id reports as `0`. */
     fun encode(): ByteArray {
         val id = kittyId.ifEmpty { "0" }
@@ -69,6 +72,20 @@ internal data class KittyReport(
                 closed = intent.getBooleanExtra(EXTRA_CLOSED, false),
             )
         }
+    }
+}
+
+/** A tap on a notification of tab [tabId], and the [report] its program gets, if it is a kitty one. */
+internal data class NotificationTap(val tabId: String, val report: KittyReport?) {
+    fun putInto(intent: Intent): Intent {
+        report?.putInto(intent)
+        return intent.putExtra(EXTRA_TAB_ID, tabId)
+    }
+
+    companion object {
+        /** The tap [intent] carries, or null. */
+        fun from(intent: Intent): NotificationTap? =
+            intent.getStringExtra(EXTRA_TAB_ID)?.let { NotificationTap(it, KittyReport.from(intent)) }
     }
 }
 

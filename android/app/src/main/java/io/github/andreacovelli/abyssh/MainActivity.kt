@@ -16,12 +16,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.os.BundleCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
-import io.github.andreacovelli.abyssh.service.terminal.EXTRA_TAB_ID
-import io.github.andreacovelli.abyssh.service.terminal.KittyReport
+import io.github.andreacovelli.abyssh.service.terminal.NotificationTap
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
 import io.github.andreacovelli.abyssh.service.terminal.sendKittyReport
 import io.github.andreacovelli.abyssh.ui.ApplicationNavController
@@ -37,14 +37,17 @@ import io.github.andreacovelli.abyssh.ui.theme.resolveActiveThemeName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
+
+private const val STATE_TAP = "tap"
 
 class MainActivity : FragmentActivity() {
     private val escapeKeyBack by lazy { EscapeKeyBack(onBackPressedDispatcher) }
     private val keyboardPolicy by lazy { OnScreenKeyboardPolicy.getInstance(this) }
 
-    // The tab whose notification the user tapped, until the screen shows it.
-    private val tappedTab = MutableStateFlow<String?>(null)
+    // The user's last tap on a notification, until the screen shows its tab.
+    private val tap = MutableStateFlow<NotificationTap?>(null)
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
         escapeKeyBack.onKeyDown(keyCode, event) || super.onKeyDown(keyCode, event)
@@ -54,7 +57,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tappedTab.value = savedInstanceState?.getString(EXTRA_TAB_ID)
+        tap.value = savedInstanceState
+            ?.let { BundleCompat.getParcelable(it, STATE_TAP, Intent::class.java) }
+            ?.let(NotificationTap::from)
         // A recreated activity, and one opened from recents, gets the intent of an old tap again.
         val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !fromHistory) onNotificationTapped(intent)
@@ -80,7 +85,7 @@ class MainActivity : FragmentActivity() {
         GhosttyThemeRegistry.init(this)
         setContent {
             CompositionLocalProvider(LocalEscapeKeyBack provides escapeKeyBack) {
-                AppRoot(tappedTab)
+                AppRoot(tap)
             }
         }
     }
@@ -94,7 +99,7 @@ class MainActivity : FragmentActivity() {
     // Dark mode, for one, recreates the activity, maybe while the lock screen keeps a tapped tab waiting.
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(EXTRA_TAB_ID, tappedTab.value)
+        outState.putParcelable(STATE_TAP, tap.value?.putInto(Intent()))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -102,10 +107,13 @@ class MainActivity : FragmentActivity() {
         onNotificationTapped(intent)
     }
 
-    /** Opens the tab whose program posted a notification, and tells the program if it asked to hear of the tap. */
+    /** Has the screen open the tab whose program posted a notification, in place of an earlier tap's that still waits. */
     private fun onNotificationTapped(intent: Intent) {
-        tappedTab.value = intent.getStringExtra(EXTRA_TAB_ID) ?: return
-        KittyReport.from(intent)?.let(TerminalSessionRepository.getInstance(application)::sendKittyReport)
+        val next = NotificationTap.from(intent) ?: return
+        // The earlier card is gone too, and its program may wait to hear of that.
+        tap.getAndUpdate { next }?.report?.let {
+            TerminalSessionRepository.getInstance(application).sendKittyReport(it.withoutTap)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -132,7 +140,7 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-fun AppRoot(tappedTab: MutableStateFlow<String?>) {
+internal fun AppRoot(tap: MutableStateFlow<NotificationTap?>) {
     val context = LocalContext.current
     val settings = SettingsRepository.getInstance(context)
     val fontName by settings.fontName.collectAsStateWithLifecycle()
@@ -152,7 +160,7 @@ fun AppRoot(tappedTab: MutableStateFlow<String?>) {
                 .fillMaxSize()
                 .background(AbyssColors.current.background),
         ) {
-            FollowOnScreenKeyboardPolicy { ApplicationNavController(tappedTab) }
+            FollowOnScreenKeyboardPolicy { ApplicationNavController(tap) }
         }
     }
 }

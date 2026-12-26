@@ -168,15 +168,15 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
     }
 
     /**
-     * Opens tab [tabId]. The activity sends [report] itself, since Android blocks a
-     * receiver that opens an activity. The [tag] keeps one card's intent apart from another's.
+     * Opens tab [tabId]. The activity sends [report] itself once the tab opens, since Android
+     * blocks a receiver that opens an activity. The [tag] keeps one card's intent apart from
+     * another's.
      */
     private fun openTab(tag: String, tabId: String, report: KittyReport? = null): PendingIntent {
         val intent = Intent(context, MainActivity::class.java)
             .setIdentifier(tag)
             .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            .putExtra(EXTRA_TAB_ID, tabId)
-        report?.putInto(intent)
+        NotificationTap(tabId, report).putInto(intent)
         return PendingIntent.getActivity(context, 0, intent, PENDING_INTENT_FLAGS)
     }
 
