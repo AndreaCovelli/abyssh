@@ -90,6 +90,16 @@ class TmuxPaneOutputTest {
     }
 
     @Test
+    fun aNotificationWhoseLastChunkWasSkippedIsNotFinishedByALaterOne() {
+        capture()
+        draw("\u001b]99;i=a:d=0;Old\u001b\\")
+        panes.outputSkipped(PANE)
+        draw("\u001b]99;i=a;New\u001b\\")
+
+        assertEquals(listOf("New"), notifications)
+    }
+
+    @Test
     fun aPaneTakesInputOnlyOnceItsScreenIsKnown() {
         scan("text")
         assertNull(panes.focused())

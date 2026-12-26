@@ -29,7 +29,11 @@ internal class FakeTmuxView : TmuxPaneView {
 
     val labels = mutableListOf<String>()
 
-    override fun showLayout(layout: TmuxWindowLayout, activePane: Int) = Unit
+    override fun showLayout(layout: TmuxWindowLayout, activePane: Int) {
+        layouts += layout
+    }
+
+    val layouts = mutableListOf<TmuxWindowLayout>()
 
     override fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray) {
         panes += paneId to size

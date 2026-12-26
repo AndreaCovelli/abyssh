@@ -243,7 +243,6 @@ internal class TmuxWindowBindings(
             it.windowId = null
             it.focusHeard = null
         }
-        windows = emptyMap()
         opening.clear()
         requested.clear()
         order = emptyList()
@@ -256,8 +255,12 @@ internal class TmuxWindowBindings(
         bindings.filter { it.windowId == windowId }.forEach { it.nameAfter(windows[windowId], tabs) }
     }
 
-    /** After a reconnect, every pane is captured again. */
+    /**
+     * After a reconnect, every pane is captured again, and laid out only from a new list of
+     * windows, which comes after tmux has said which session this is.
+     */
     fun forgetPanes() {
+        windows = emptyMap()
         bindings.forEach { binding ->
             binding.layout?.panes?.forEach { binding.view.outputSkipped(it.paneId) }
             binding.layout = null

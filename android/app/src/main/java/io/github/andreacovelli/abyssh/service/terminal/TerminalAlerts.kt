@@ -14,7 +14,7 @@ private const val PROGRESS_TIMEOUT_MS = 15_000L
  * What the programs in a terminal ask to show outside it: notifications, which go to
  * [publish], and progress. [handle] is the native terminal, 0 while none is open. Calls
  * run on the session thread, [dispatcher], as does [onProgressChanged], which hears of
- * the changes that no drawn output made.
+ * every change but the terminal's closing.
  */
 internal class TerminalAlerts(
     private val bridge: GhosttyBridge,
@@ -22,7 +22,7 @@ internal class TerminalAlerts(
     private val dispatcher: CoroutineDispatcher,
     private val handle: () -> Long,
     private val publish: (List<TerminalNotification>) -> Unit,
-    private val onProgressChanged: () -> Unit,
+    private val onProgressChanged: (TerminalProgress?) -> Unit,
 ) {
     /** The progress a program last reported, or null. */
     var progress: TerminalProgress? = null
@@ -32,16 +32,16 @@ internal class TerminalAlerts(
     /** Publishes what the output just written asked for. The terminal must be open. */
     fun read() {
         val handle = handle()
+        val previous = progress
         bridge.nativePollProgress(handle)?.let { update(TerminalProgress.next(progress, it)) }
+        if (progress != previous) onProgressChanged(progress)
         bridge.nativeDrainNotifications(handle)?.let { publish(decodeTerminalNotifications(it)) }
     }
 
     /** Reads what [data] asks for without drawing it. The terminal must be open. */
     fun scan(data: ByteArray) {
-        val previous = progress
         bridge.nativeScanNotifications(handle(), data)
         read()
-        if (progress != previous) onProgressChanged()
     }
 
     /** Replies to kitty notification queries, and close reports, which tmux leaves to the terminal. */
@@ -56,12 +56,17 @@ internal class TerminalAlerts(
      */
     fun moveTo(to: Long) = bridge.nativeCarryNotifications(handle(), to)
 
+    /** Forgets the notifications still waiting for their last chunk. The finished ones are read already. */
+    fun dropUnfinished() {
+        if (handle() != 0L) bridge.nativeResetNotifications(handle())
+    }
+
     /** Forgets the progress and the unfinished notifications of programs that are gone. */
     fun forget() {
         if (handle() == 0L) return
-        bridge.nativeResetNotifications(handle())
+        dropUnfinished()
         update(null)
-        onProgressChanged()
+        onProgressChanged(progress)
     }
 
     /** Forgets the progress of a closing terminal. */
@@ -76,7 +81,7 @@ internal class TerminalAlerts(
             scope.launch(dispatcher) {
                 delay(PROGRESS_TIMEOUT_MS)
                 progress = null
-                onProgressChanged()
+                onProgressChanged(progress)
             }
         }
     }

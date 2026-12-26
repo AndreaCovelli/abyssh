@@ -73,8 +73,19 @@ internal class TerminalEmulator(
         scope = scope,
         dispatcher = dispatcher,
         handle = { handle },
-        publish = publishNotifications,
-        onProgressChanged = { if (isOpen) publishMetadata() },
+        publish = { notifications ->
+            // A card can show the title, which the same output may have just set.
+            bridge.nativePollTitle(handle)?.let { polled ->
+                title = polled
+                state.update { it.copy(title = polled) }
+            }
+            publishNotifications(notifications)
+        },
+        // At once, since an image that is still loading holds back every snapshot.
+        onProgressChanged = { progress ->
+            state.update { it.copy(progress = progress) }
+            onPublished()
+        },
     )
 
     /** What the user types, drawn before the host echoes it, for the connections that turn it on. */

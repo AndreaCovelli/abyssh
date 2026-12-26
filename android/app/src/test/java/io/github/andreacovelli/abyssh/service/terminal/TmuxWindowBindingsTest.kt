@@ -106,6 +106,23 @@ class TmuxWindowBindingsTest {
     }
 
     @Test
+    fun aTabAttachedRightAfterAReconnectWaitsForTheNewWindowList() {
+        shownWindow()
+        bindings.forgetPanes()
+        val late = FakeTmuxView()
+
+        bindings.attach(late, windowId = 2, shown = true, pauseHiddenOutput = false)
+        assertTrue(late.layouts.isEmpty())
+        val again = FakeTmuxView()
+        bindings.attach(again, windowId = 1, shown = true, pauseHiddenOutput = false)
+        assertTrue(again.layouts.isEmpty())
+
+        answerWindows(window(1, active = true, pane = 1), window(2, active = false, pane = 2))
+        assertEquals(1, late.layouts.size)
+        assertEquals(1, again.layouts.size)
+    }
+
+    @Test
     fun tmuxPausingAHiddenTabsPaneLeavesItPaused() {
         val hidden = FakeTmuxView()
         bindings.attach(hidden, windowId = 1, shown = false, pauseHiddenOutput = true)

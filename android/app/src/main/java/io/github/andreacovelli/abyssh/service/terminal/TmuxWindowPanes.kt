@@ -215,7 +215,10 @@ internal class TmuxWindowPanes(
 
     /** Some of pane [paneId]'s output is missing before the next. */
     fun outputSkipped(paneId: Int) {
-        panes[paneId]?.forgetSequences()
+        val pane = panes[paneId] ?: return
+        pane.forgetSequences()
+        // Their last chunk may be what is missing, and a later notification may reuse the id.
+        pane.emulator.alerts.dropUnfinished()
     }
 
     private fun sendKittyReplies(paneId: Int, emulator: TerminalEmulator) {

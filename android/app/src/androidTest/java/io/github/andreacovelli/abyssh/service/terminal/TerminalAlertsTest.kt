@@ -29,6 +29,9 @@ class TerminalAlertsTest {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val notifications = mutableListOf<TerminalNotification>()
     private val state = MutableStateFlow(SessionState())
+
+    // The tab's title as each batch of notifications arrived.
+    private val titles = mutableListOf<String?>()
     private val scope = CoroutineScope(Dispatchers.Unconfined)
     private val terminal = TerminalEmulator(
         bridge = GhosttyBridge(),
@@ -36,7 +39,10 @@ class TerminalAlertsTest {
         dispatcher = Dispatchers.Unconfined,
         state = state,
         publishClipboardText = {},
-        publishNotifications = { notifications += it },
+        publishNotifications = {
+            notifications += it
+            titles += state.value.title
+        },
         scrollbackLimitBytes = { 0 },
         snapshotIntervalMs = { 0 },
     )
@@ -168,6 +174,26 @@ class TerminalAlertsTest {
         print("\\e]9;Done\\e\\")
 
         assertEquals(listOf(TerminalNotification("", "Done")), notifications)
+    }
+
+    @Test
+    fun progressChangesAtOnceEvenWhileAnImageNeverFinishesLoading() {
+        print("\\e_Ga=t,f=24,s=1,v=1,i=1,m=1;AAAA\\e\\")
+
+        print("\\e]9;4;1;40\\e\\")
+        assertEquals(TerminalProgress(TerminalProgress.SET, 40), state.value.progress)
+        print("\\e]9;4;0\\e\\")
+        assertNull(state.value.progress)
+    }
+
+    @Test
+    fun aNotificationFindsTheTitleSetRightBeforeIt() {
+        print("\\e]2;Old\\e\\")
+        terminal.requestSnapshot(force = true)
+
+        print("\\e]2;New\\e\\\\e]9;Done\\e\\")
+
+        assertEquals(listOf<String?>("New"), titles)
     }
 
     @Test
