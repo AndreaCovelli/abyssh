@@ -31,6 +31,7 @@ import io.github.andreacovelli.abyssh.model.QuickConnectTarget
 import io.github.andreacovelli.abyssh.model.requiresAuthThrough
 import io.github.andreacovelli.abyssh.service.terminal.KittyReport
 import io.github.andreacovelli.abyssh.service.terminal.NotificationTap
+import io.github.andreacovelli.abyssh.service.terminal.TabSpec
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
 import io.github.andreacovelli.abyssh.service.terminal.sendKittyReport
 import io.github.andreacovelli.abyssh.ui.screens.addserver.AddServerScreen
@@ -55,6 +56,7 @@ import io.github.andreacovelli.abyssh.ui.security.verifySessionAccessThen
 import io.github.andreacovelli.abyssh.ui.security.verifyThen
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 
@@ -102,47 +104,68 @@ private fun OpenTappedTab(
         val settings = SettingsRepository.getInstance(application)
         val hosts = HostRepository(AppDatabase.getInstance(application))
         fun tab(id: String) = sessions.tabs.value.firstOrNull { it.id == id }
+
+        // The terminal on screen shows whichever tab is active, among those it offers.
+        fun offered(spec: TabSpec): Boolean {
+            val stripMode = settings.terminalTabMode.value == TerminalTabMode.Strip
+            return navController.currentBackStackEntry?.terminalRoute?.offers(spec, stripMode) == true
+        }
         collectTappedTabs(
             tap,
-            requiresVerification = { tabId ->
-                val hostRequires = hostRequiresVerification(tab(tabId)?.spec?.hostId, hosts::getById)
-                // The lock screen is about to replace this, and its prompt comes first.
-                lockState.value.first { it.unlocked || !settings.appLockEnabled.value }
-                settings.requireAuthOnConnect.value || hostRequires
-            },
             report = sessions::sendKittyReport,
-        ) { tabId, requiresVerification ->
-            val spec = (tab(tabId) ?: return@collectTappedTabs false).spec
-            val stripMode = settings.terminalTabMode.value == TerminalTabMode.Strip
-            // The terminal on screen shows whichever tab is active, among those it offers.
-            if (navController.currentBackStackEntry?.terminalRoute?.offers(spec, stripMode) == true) {
-                sessions.selectTab(tabId)
-                return@collectTappedTabs true
-            }
-            val verified = CompletableDeferred<Boolean>()
-            // Behind another app, Android would neither show the prompt nor say that it didn't.
-            lifecycle.withResumed {
-                verifySessionAccessThen(
-                    context = context,
-                    resources = resources,
-                    required = requiresVerification,
-                    localShell = spec.hostId == null,
-                    onCancel = { verified.complete(false) },
-                    onVerified = { verified.complete(true) },
-                )
-            }
+            verify = verify@{ tabId ->
+                val spec = tab(tabId)?.spec ?: return@verify false
+                val hostRequires = hostRequiresVerification(spec.hostId, hosts::getById)
+                val verified = CompletableDeferred<Boolean>()
+                lifecycle.whenUnlocked(lockState, settings.appLockEnabled) {
+                    when {
+                        offered(spec) -> verified.complete(true)
+
+                        // Its screen would only go back to the servers.
+                        spec.hostId == null && !settings.localShellEnabled.value -> verified.complete(false)
+
+                        else -> verifySessionAccessThen(
+                            context = context,
+                            resources = resources,
+                            required = settings.requireAuthOnConnect.value || hostRequires,
+                            localShell = spec.hostId == null,
+                            onCancel = { verified.complete(false) },
+                            onVerified = { verified.complete(true) },
+                        )
+                    }
+                }
+                verified.await()
+            },
+        ) { tabId ->
             // Without the tab, which may have closed during the prompt, the route would connect again.
-            val opens = verified.await() && tab(tabId) != null
-            if (opens) {
-                sessions.selectTab(tabId)
+            val spec = tab(tabId)?.spec ?: return@collectTappedTabs false
+            sessions.selectTab(tabId)
+            if (!offered(spec)) {
                 // A terminal left on the back stack would connect again if its session ended meanwhile.
                 navController.popBackStack(LOCAL_TERMINAL_ROUTE, inclusive = true)
                 navController.popBackStack(HOST_TERMINAL_ROUTE, inclusive = true)
                 navController.navigate("terminal/${spec.hostId ?: "local"}")
             }
-            opens
+            true
         }
     }
+}
+
+/**
+ * Runs [block] once the app is on screen and unlocked. Behind another app, Android would
+ * neither show a prompt nor say that it didn't, and on the return from there the app is
+ * resumed, and locked, before the lock screen replaces this.
+ */
+internal suspend fun Lifecycle.whenUnlocked(
+    lockState: AppLockState,
+    appLockEnabled: StateFlow<Boolean>,
+    block: () -> Unit,
+) {
+    fun unlocked() = lockState.value.value.unlocked || !appLockEnabled.value
+    do {
+        lockState.value.first { unlocked() }
+        val ran = withResumed { unlocked().also { if (it) block() } }
+    } while (!ran)
 }
 
 /**
@@ -163,24 +186,23 @@ private val NavBackStackEntry.terminalRoute: TerminalRoute?
     }
 
 /**
- * Passes the tab of each [tap] to [open], with what [requiresVerification] says of it, and
- * clears the tap only once [open] returns: the lock screen, or a new activity, can cancel
- * this while either waits for the user, and the tap must still be there afterwards. Then
- * [report]s the tap to the program that asked, or only the card's end when [open] says that
- * the tab didn't open.
+ * Has [verify] check that the user may see the tab of each [tap], then clears the tap and
+ * has [open] show the tab. The tap must outlast [verify], which the lock screen or a new
+ * activity can cancel while it waits for the user. Then [report]s the tap to the program
+ * that asked, or only the card's end when the tab didn't open. When a later tap comes
+ * during [verify], only its tab opens, and whoever replaced the tap reports the earlier one.
  */
 internal suspend fun collectTappedTabs(
     tap: MutableStateFlow<NotificationTap?>,
-    requiresVerification: suspend (tabId: String) -> Boolean,
     report: (KittyReport) -> Unit,
-    open: suspend (tabId: String, requiresVerification: Boolean) -> Boolean,
+    verify: suspend (tabId: String) -> Boolean,
+    open: (tabId: String) -> Boolean,
 ) {
     tap.filterNotNull().collect { current ->
-        val opened = open(current.tabId, requiresVerification(current.tabId))
-        // A later tap stays, and comes next. The activity reported this one when it replaced it.
-        if (tap.compareAndSet(current, null)) {
-            current.report?.let { report(if (opened) it else it.withoutTap) }
-        }
+        val verified = verify(current.tabId)
+        if (!tap.compareAndSet(current, null)) return@collect
+        val opened = verified && open(current.tabId)
+        current.report?.let { report(if (opened) it else it.withoutTap) }
     }
 }
 

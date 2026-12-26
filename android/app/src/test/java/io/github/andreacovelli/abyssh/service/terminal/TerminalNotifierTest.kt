@@ -387,7 +387,8 @@ class TerminalNotifierTest {
         post(TerminalNotification("", "Build done"))
         assertEquals(2, cards.size)
 
-        TerminalNotifier(context, scope)
+        scope.backgroundScope.launch { TerminalNotifier(context, scope).mirrorProgress(MutableStateFlow(emptyList())) }
+        scope.runCurrent()
 
         assertEquals("Build done", cards.single().text(NotificationCompat.EXTRA_TEXT))
     }

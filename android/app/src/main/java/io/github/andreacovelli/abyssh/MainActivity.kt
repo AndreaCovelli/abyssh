@@ -23,6 +23,7 @@ import androidx.lifecycle.lifecycleScope
 import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.service.terminal.NotificationTap
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
+import io.github.andreacovelli.abyssh.service.terminal.replaceWith
 import io.github.andreacovelli.abyssh.service.terminal.sendKittyReport
 import io.github.andreacovelli.abyssh.ui.ApplicationNavController
 import io.github.andreacovelli.abyssh.ui.EscapeKeyBack
@@ -37,7 +38,6 @@ import io.github.andreacovelli.abyssh.ui.theme.resolveActiveThemeName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 
 private const val STATE_TAP = "tap"
@@ -107,14 +107,20 @@ class MainActivity : FragmentActivity() {
         onNotificationTapped(intent)
     }
 
+    // The user closed the app, maybe while the lock screen kept a tapped tab waiting. A
+    // recreated activity keeps the tap instead.
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) replaceTap(null)
+    }
+
     /** Has the screen open the tab whose program posted a notification, in place of an earlier tap's that still waits. */
     private fun onNotificationTapped(intent: Intent) {
-        val next = NotificationTap.from(intent) ?: return
-        // The earlier card is gone too, and its program may wait to hear of that.
-        tap.getAndUpdate { next }?.report?.let {
-            TerminalSessionRepository.getInstance(application).sendKittyReport(it.withoutTap)
-        }
+        replaceTap(NotificationTap.from(intent) ?: return)
     }
+
+    private fun replaceTap(next: NotificationTap?) =
+        tap.replaceWith(next) { TerminalSessionRepository.getInstance(application).sendKittyReport(it) }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)

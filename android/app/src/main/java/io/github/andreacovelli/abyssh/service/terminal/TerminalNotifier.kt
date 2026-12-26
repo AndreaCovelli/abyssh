@@ -44,13 +44,6 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
     private val manager = NotificationManagerCompat.from(context)
     private val queue = NotificationQueue(context, scope)
 
-    init {
-        // An ongoing card outlives the process that would have updated it.
-        manager.activeNotifications
-            .filter { it.notification.channelId == PROGRESS_CHANNEL_ID }
-            .forEach { manager.cancel(it.tag, it.id) }
-    }
-
     /**
      * Shows [notifications] from tab [tabId], and pane [paneId] when it shows a tmux window,
      * and takes down those they close. [tabTitle] heads the cards with a single text.
@@ -85,9 +78,13 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
 
     /**
      * Shows the progress of each of the [tabs] as a card while the tab is connected, until
-     * the tab closes. Never returns.
+     * the tab closes, once it has taken down the cards that an earlier process left. Never returns.
      */
     suspend fun mirrorProgress(tabs: StateFlow<List<TabSession>>): Nothing = coroutineScope {
+        // An ongoing card outlives the process that would have updated it.
+        manager.activeNotifications
+            .filter { it.notification.channelId == PROGRESS_CHANNEL_ID }
+            .forEach { manager.cancel(it.tag, it.id) }
         val mirrors = mutableMapOf<String, Job>()
         tabs.collect { open ->
             (mirrors.keys - open.map { it.id }.toSet()).forEach { closed -> mirrors.remove(closed)?.cancel() }

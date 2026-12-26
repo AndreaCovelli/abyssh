@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 
 /** The tab a tapped notification belongs to, which every notification of a terminal program carries. */
 internal const val EXTRA_TAB_ID = "tabId"
@@ -87,6 +89,14 @@ internal data class NotificationTap(val tabId: String, val report: KittyReport?)
         fun from(intent: Intent): NotificationTap? =
             intent.getStringExtra(EXTRA_TAB_ID)?.let { NotificationTap(it, KittyReport.from(intent)) }
     }
+}
+
+/**
+ * Puts [next] in place of a tap that still waits for its tab, which then stays closed. That
+ * tap's card is gone too, which its program may wait to hear through [report].
+ */
+internal fun MutableStateFlow<NotificationTap?>.replaceWith(next: NotificationTap?, report: (KittyReport) -> Unit) {
+    getAndUpdate { next }?.report?.let { report(it.withoutTap) }
 }
 
 /** Sends [report] to the program that posted the notification, unless its tab closed or connected again since. */
