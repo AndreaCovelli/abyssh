@@ -18,9 +18,9 @@ const ProgressReport = ghostty.osc.Command.ProgressReport;
 const max_title_bytes = 4096;
 const max_body_bytes = 8192;
 const max_inflight = 32;
+/// Close requests don't count: each must reach the app, which drains the queue after
+/// every write, so the length of a write bounds them.
 const max_ready = 64;
-/// Close requests have their own limit, so no flood of notifications evicts one.
-const max_ready_closes = 1024;
 /// As in kitty, longer ids are cut to this length.
 const max_id_bytes = 512;
 
@@ -274,33 +274,35 @@ pub const TerminalNotifications = struct {
         try self.inflight.append(self.allocator, notification);
     }
 
-    /// Adds a finished notification or a close request, and drops the first of its
-    /// kind when there are too many. A dropped notification whose program asked to
-    /// hear when it closes becomes a close with that option: the app reports it, and
-    /// takes down the version on screen, if any.
+    /// Adds a close request, or a finished notification in place of the first when there
+    /// are too many. A dropped notification whose program asked to hear when it closes
+    /// becomes a close with that option: the app reports it, and takes down the version
+    /// on screen, if any.
     fn pushReady(self: *TerminalNotifications, notification: Notification) !void {
         try self.ready.append(self.allocator, notification);
-        if (self.overflow(false, max_ready)) |index| {
-            const dropped = &self.ready.items[index];
-            if (dropped.close_report and !self.updated(index)) {
-                dropped.close = true;
-                dropped.title.clearAndFree(self.allocator);
-                dropped.body.clearAndFree(self.allocator);
-            } else self.dropReady(index);
+        if (notification.close) return;
+        const index = self.overflow() orelse return;
+        const dropped = &self.ready.items[index];
+        if (dropped.close_report and !self.updated(index)) {
+            dropped.close = true;
+            dropped.title.clearAndFree(self.allocator);
+            dropped.body.clearAndFree(self.allocator);
+        } else {
+            var removed = self.ready.orderedRemove(index);
+            removed.deinit(self.allocator);
         }
-        if (self.overflow(true, max_ready_closes)) |index| self.dropReady(index);
     }
 
-    /// The index of the first close, or of the first notification, when there are more than `max`.
-    fn overflow(self: *const TerminalNotifications, close: bool, max: usize) ?usize {
+    /// The index of the first notification when there are more than `max_ready`.
+    fn overflow(self: *const TerminalNotifications) ?usize {
         var first: ?usize = null;
         var count: usize = 0;
         for (self.ready.items, 0..) |queued, index| {
-            if (queued.close != close) continue;
+            if (queued.close) continue;
             if (first == null) first = index;
             count += 1;
         }
-        return if (count > max) first else null;
+        return if (count > max_ready) first else null;
     }
 
     /// Whether a later notification in the queue replaces the one at `index`.
@@ -311,11 +313,6 @@ pub const TerminalNotifications = struct {
             if (std.mem.eql(u8, later.id, id)) return !later.close;
         }
         return false;
-    }
-
-    fn dropReady(self: *TerminalNotifications, index: usize) void {
-        var dropped = self.ready.orderedRemove(index);
-        dropped.deinit(self.allocator);
     }
 
     /// The finished notifications the way nativeDrainNotifications sends them, or
@@ -530,6 +527,14 @@ test "a full queue keeps every close, and closes the notifications it drops" {
     }
     try t.expectNotifications(&expected);
     try t.expectResponse(null);
+}
+
+test "a write keeps every close it asks for" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    const count = 2000;
+    for (0..count) |_| t.feed("\x1b]99;i=a:p=close;\x1b\\");
+    try t.expectNotifications(&@as([count]TestNotification, @splat(.{ .flags = close_flag, .id = "a" })));
 }
 
 test "chunks without an id join until one with an id comes" {
