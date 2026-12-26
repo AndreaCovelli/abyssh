@@ -3,6 +3,7 @@ package io.github.andreacovelli.abyssh.service.terminal
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
@@ -22,18 +23,21 @@ private const val CARD_ID = 1
 // Android drops updates to an app's cards while it posts more than five a second.
 private const val POST_INTERVAL_MS = 250L
 
-// Android shows at most this many cards of one app.
-private const val MAX_WAITING = 50
+// Android silently refuses an app's cards past the 50th. The margin is for the summaries it
+// adds itself, and for a card it lists only a moment after the post.
+private const val MAX_CARDS = 45
 
 /**
  * Shows and takes down cards in the order they come, at a rate Android accepts. A card
- * that changes while it waits keeps its place, and only its latest version shows. Calls
- * may come from any thread.
+ * that changes while it waits keeps its place, and only its latest version shows. When
+ * there are too many, the oldest makes room, unless it is ongoing. A card that goes away
+ * or never shows sends its delete intent, so its program doesn't wait for it. Calls may
+ * come from any thread.
  */
 internal class NotificationQueue(private val context: Context, private val scope: CoroutineScope) {
     private sealed interface Change
 
-    private class Show(val card: () -> Notification) : Change
+    private class Show(val ongoing: Boolean, val card: () -> Notification) : Change
 
     /** [unshown] is the version of the card that was still waiting, if any. */
     private class Close(val unshown: Show?) : Change
@@ -44,11 +48,14 @@ internal class NotificationQueue(private val context: Context, private val scope
     private val waiting = LinkedHashMap<String, Change>()
     private var draining = false
 
-    /** Shows [card], built once its turn comes, in place of the last one with this [tag]. */
-    fun show(tag: String, card: () -> Notification) = synchronized(waiting) {
+    /**
+     * Shows [card], built once its turn comes, in place of the last one with this [tag].
+     * An [ongoing] card never makes room for others.
+     */
+    fun show(tag: String, ongoing: Boolean = false, card: () -> Notification) = synchronized(waiting) {
         // A program that closes a card and shows it again still hears of the close.
         (waiting[tag] as? Close)?.let { takeDown(tag, it) }
-        put(tag, Show(card))
+        put(tag, Show(ongoing, card))
     }
 
     /** Takes down the card [tag] for its program, which hears of it if it asked to, as when the user does. */
@@ -65,10 +72,11 @@ internal class NotificationQueue(private val context: Context, private val scope
 
     private fun put(tag: String, change: Change) {
         waiting[tag] = change
-        if (waiting.size > MAX_WAITING) {
-            val (oldest, dropped) = waiting.entries.first().toPair()
+        val droppable = waiting.entries.filter { (it.value as? Show)?.ongoing != true }
+        if (droppable.size > MAX_CARDS) {
+            val (oldest, dropped) = droppable.first().toPair()
             waiting -= oldest
-            if (dropped is Close) takeDown(oldest, dropped)
+            takeDown(oldest, dropped as? Close ?: Close(dropped as Show))
         }
         if (draining) return
         draining = true
@@ -98,13 +106,28 @@ internal class NotificationQueue(private val context: Context, private val scope
         }
     }
 
-    // Returns whether the user lets the app post. canPost() has checked POST_NOTIFICATIONS;
-    // lint cannot see through the helper.
+    // Returns whether the card shows. canPost() has checked POST_NOTIFICATIONS; lint cannot
+    // see through the helper.
     @SuppressLint("MissingPermission")
     private fun post(tag: String, change: Show): Boolean {
-        if (!canPost()) return false
-        manager.notify(tag, CARD_ID, change.card())
+        val card = change.card()
+        if (!canPost(card)) {
+            reportClosed(card)
+            return false
+        }
+        makeRoom(tag)
+        manager.notify(tag, CARD_ID, card)
         return true
+    }
+
+    /** Takes down the oldest cards while Android would refuse a new one, [tag]. */
+    private fun makeRoom(tag: String) {
+        val shown = manager.activeNotifications
+        if (shown.any { it.tag == tag }) return
+        shown.filter { it.tag != null && it.id == CARD_ID && !it.isOngoing && it.tag !in waiting }
+            .sortedBy { it.postTime }
+            .take((shown.size - MAX_CARDS + 1).coerceAtLeast(0))
+            .forEach { takeDown(it.tag, Close(unshown = null)) }
     }
 
     private fun takeDown(tag: String, change: Close) {
@@ -115,18 +138,24 @@ internal class NotificationQueue(private val context: Context, private val scope
         }
         // Also when Android doesn't list the card, which it does only a moment after the post.
         manager.cancel(tag, CARD_ID)
+        card?.let(::reportClosed)
+    }
+
+    private fun reportClosed(card: Notification) {
         try {
-            card?.deleteIntent?.send()
+            card.deleteIntent?.send()
         } catch (e: PendingIntent.CanceledException) {
             Log.w(TAG, "Couldn't report a closed notification", e)
         }
     }
 
-    private fun canPost(): Boolean {
+    /** Whether the user lets the app show [card], whose channel must exist. */
+    private fun canPost(card: Notification): Boolean {
         val permissionGranted =
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
-        return permissionGranted && manager.areNotificationsEnabled()
+        return permissionGranted && manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(card.channelId)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 }

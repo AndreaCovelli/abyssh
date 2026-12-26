@@ -51,8 +51,7 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
 
     /**
      * Shows [notifications] from tab [tabId], and pane [paneId] when it shows a tmux window,
-     * and takes down those they close. One without any text shows the [tabTitle]. Reports go
-     * back only to programs of the same [runId].
+     * and takes down those they close. Reports go back only to programs of the same [runId].
      */
     fun post(
         tabId: String,
@@ -106,7 +105,7 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
                 if (progress == null) {
                     queue.cancel(tag)
                 } else {
-                    queue.show(tag) { progressCard(tag, tabId, state.title, progress) }
+                    queue.show(tag, ongoing = true) { progressCard(tag, tabId, state.title, progress) }
                 }
             }
         } finally {
@@ -139,7 +138,10 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
         return card.build()
     }
 
-    /** The card of [notification]; a missing title falls back to the body, then to [tabTitle]. */
+    /**
+     * The card of [notification]. Android cuts a title off after a line, so a notification
+     * with only one text shows it below [tabTitle], where it can expand.
+     */
     private fun card(
         tag: String,
         tabTitle: String?,
@@ -147,12 +149,11 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
         tapped: KittyReport,
     ): Notification {
         ensureChannel()
-        val title = notification.title
-        val body = notification.body
-        val shownTitle = listOf(title, body, tabTitle.orEmpty()).firstOrNull { it.isNotBlank() }
+        val texts = listOf(notification.title, notification.body).filter { it.isNotBlank() }
+        val title = notification.title.takeIf { texts.size == 2 } ?: tabTitle?.takeIf { it.isNotBlank() }
         val card = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(shownTitle ?: context.getString(R.string.app_name))
+            .setContentTitle(title ?: context.getString(R.string.app_name))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
             .setTimeoutAfter(
@@ -166,10 +167,7 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
                 if (notification.focus) openTab(tag, tapped.tabId, tapped) else report(ACTION_TAPPED, tag, tapped),
             )
         if (notification.closeReport) card.setDeleteIntent(report(ACTION_CLOSED, tag, tapped.copy(activated = false)))
-        if (title.isNotBlank() && body.isNotBlank()) {
-            card.setContentText(body)
-            card.setStyle(NotificationCompat.BigTextStyle().bigText(body))
-        }
+        texts.lastOrNull()?.let { card.setContentText(it).setStyle(NotificationCompat.BigTextStyle().bigText(it)) }
         return card.build()
     }
 

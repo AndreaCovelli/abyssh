@@ -10,6 +10,7 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
 import io.github.andreacovelli.abyssh.R
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +31,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -67,10 +69,15 @@ class TerminalNotifierTest {
     private fun PendingIntent.saved(): Intent = shadowOf(this).savedIntent
 
     @Test
-    fun `an OSC 9 message is the title, with no text`() {
-        post(TerminalNotification("", "Job done"))
-        assertEquals("Job done", cards.single().text(NotificationCompat.EXTRA_TITLE))
-        assertNull(cards.single().text(NotificationCompat.EXTRA_TEXT))
+    fun `a notification with one text shows it in full below the tab's title`() {
+        for (notification in listOf(TerminalNotification("", "Job done"), TerminalNotification("Job done", ""))) {
+            post(notification)
+            val card = cards.single()
+            assertEquals("Tab", card.text(NotificationCompat.EXTRA_TITLE))
+            assertEquals("Job done", card.text(NotificationCompat.EXTRA_TEXT))
+            assertEquals("Job done", card.text(NotificationCompat.EXTRA_BIG_TEXT))
+            manager.cancelAll()
+        }
     }
 
     @Test
@@ -92,7 +99,7 @@ class TerminalNotifierTest {
     @Test
     fun `the same id replaces the card only in its own tab and pane`() {
         post(kitty("a", "First"), kitty("a", "Second"))
-        assertEquals("Second", cards.single().text(NotificationCompat.EXTRA_TITLE))
+        assertEquals("Second", cards.single().text(NotificationCompat.EXTRA_TEXT))
         post(kitty("a"), tab = "other")
         post(kitty("a"), pane = 1)
         post(kitty("a"), pane = 2)
@@ -184,7 +191,7 @@ class TerminalNotifierTest {
             scope.runCurrent()
             assertEquals(
                 (1..shown).map(Int::toString).toSet(),
-                cards.map { it.text(NotificationCompat.EXTRA_TITLE) }.toSet(),
+                cards.map { it.text(NotificationCompat.EXTRA_TEXT) }.toSet(),
             )
             scope.advanceTimeBy(250)
         }
@@ -196,9 +203,9 @@ class TerminalNotifierTest {
             notifier.post("tab", "run", null, null, listOf(kitty("a", "Step $step")))
             scope.advanceTimeBy(10)
         }
-        assertNotEquals("Step 40", cards.single().text(NotificationCompat.EXTRA_TITLE))
+        assertNotEquals("Step 40", cards.single().text(NotificationCompat.EXTRA_TEXT))
         scope.advanceUntilIdle()
-        assertEquals("Step 40", cards.single().text(NotificationCompat.EXTRA_TITLE))
+        assertEquals("Step 40", cards.single().text(NotificationCompat.EXTRA_TEXT))
     }
 
     @Test
@@ -215,7 +222,7 @@ class TerminalNotifierTest {
         )
         scope.advanceUntilIdle()
         assertEquals(1, app.broadcastIntents.size)
-        assertEquals("other", cards.single().text(NotificationCompat.EXTRA_TITLE))
+        assertEquals("other", cards.single().text(NotificationCompat.EXTRA_TEXT))
     }
 
     @Test
@@ -225,17 +232,69 @@ class TerminalNotifierTest {
         post(card)
         post(TerminalNotification("", "other"), card.copy(close = true), card.copy(title = "Again"))
         assertEquals(1, app.broadcastIntents.size)
-        assertEquals(setOf("other", "Again"), cards.map { it.text(NotificationCompat.EXTRA_TITLE) }.toSet())
+        assertEquals(setOf("other", "Again"), cards.map { it.text(NotificationCompat.EXTRA_TEXT) }.toSet())
     }
 
     @Test
     fun `a flood keeps the latest cards and every close`() {
         post(kitty("a"))
         post(*Array(60) { TerminalNotification("", "$it") }, kitty("a", close = true))
-        val titles = cards.map { it.text(NotificationCompat.EXTRA_TITLE) }
+        val titles = cards.map { it.text(NotificationCompat.EXTRA_TEXT) }
         assertTrue("59" in titles)
         assertFalse("5" in titles)
         assertFalse("Title" in titles)
+    }
+
+    private val closed: List<String?>
+        get() = shadowOf(context as ContextWrapper).broadcastIntents.map { KittyReport.from(it)?.kittyId }
+
+    @Test
+    fun `a card that never shows in a flood reports the close`() {
+        val flood = (1..60).map { kitty("$it").copy(closeReport = true) }
+        notifier.post("tab", "run", null, null, flood)
+        assertEquals((1..15).map(Int::toString), closed)
+    }
+
+    @Test
+    fun `the oldest card makes room when Android would refuse a new one`() {
+        postProgress(MutableStateFlow(connected(TerminalProgress.SET, 50)))
+        scope.advanceUntilIdle()
+        repeat(60) {
+            post(kitty("$it", title = "$it").copy(closeReport = true))
+            ShadowSystemClock.advanceBy(Duration.ofMillis(1))
+        }
+
+        assertEquals(45, cards.size)
+        val texts = cards.map { it.text(NotificationCompat.EXTRA_TEXT) }
+        assertTrue(texts.containsAll((16..59).map(Int::toString)))
+        assertEquals((0..15).map(Int::toString), closed)
+    }
+
+    @Test
+    fun `an update needs no room`() {
+        repeat(45) { post(kitty("$it")) }
+        post(kitty("44", title = "Again"))
+        assertEquals(45, cards.size)
+        assertTrue(closed.isEmpty())
+    }
+
+    @Test
+    fun `a card the user doesn't allow reports the close`() {
+        val card = kitty("a").copy(closeReport = true)
+        shadowOf(context as ContextWrapper).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        post(card, kitty("quiet"))
+        assertTrue(cards.isEmpty())
+        assertEquals(listOf("a"), closed)
+    }
+
+    @Test
+    fun `a card in a channel the user turned off reports the close`() {
+        post(kitty("shown"))
+        val channel = manager.getNotificationChannel(cards.single().channelId)
+        channel.importance = NotificationManager.IMPORTANCE_NONE
+        manager.createNotificationChannel(channel)
+        post(kitty("a").copy(closeReport = true))
+        assertEquals(listOf("a"), closed)
     }
 
     private fun connected(state: Int, percent: Int?) =
@@ -293,7 +352,7 @@ class TerminalNotifierTest {
         mirror.cancel()
         scope.runCurrent()
         // What the program said stays until the user dismisses it.
-        assertEquals("Build done", cards.single().text(NotificationCompat.EXTRA_TITLE))
+        assertEquals("Build done", cards.single().text(NotificationCompat.EXTRA_TEXT))
     }
 
     @Test
@@ -304,6 +363,6 @@ class TerminalNotifierTest {
 
         TerminalNotifier(context, scope)
 
-        assertFalse(cards.single().text(NotificationCompat.EXTRA_TITLE) == "Build")
+        assertEquals("Build done", cards.single().text(NotificationCompat.EXTRA_TEXT))
     }
 }
