@@ -64,6 +64,21 @@ class TmuxWindowBindingsTest {
     }
 
     @Test
+    fun outputBeforeItsTabOpensIsScannedOnceItDoes() {
+        bindings.attach(FakeTmuxView(), windowId = null, shown = true, pauseHiddenOutput = false)
+        bindings.output(2, byteArrayOf(1))
+        answerWindows(window(1, active = true, pane = 1), window(2, active = false, pane = 2))
+        bindings.output(2, byteArrayOf(2))
+        bindings.output(3, byteArrayOf(3))
+        val opened = FakeTmuxView()
+
+        bindings.attach(opened, windowId = 2, shown = false, pauseHiddenOutput = false)
+        bindings.output(2, byteArrayOf(4))
+
+        assertEquals(listOf(listOf<Byte>(1, 2), listOf<Byte>(4)), opened.scanned.map { it.toList() })
+    }
+
+    @Test
     fun aPaneTmuxPausesContinuesWithoutACaptureUntilItsTabIsShown() {
         val hidden = FakeTmuxView()
         bindings.attach(hidden, windowId = 1, shown = false, pauseHiddenOutput = false)

@@ -5,7 +5,8 @@ import java.nio.ByteBuffer
 /**
  * A notification a terminal program asked for through OSC 9, OSC 777, or kitty's OSC 99.
  * Only kitty's sets more than the texts: [id] names it for updates, [close] cancels the
- * earlier one with the same [id], [report] asks to hear of a tap, [closeReport] asks to
+ * earlier one with the same [id], or with [closeReport] stands for one that will never
+ * show, [report] asks to hear of a tap, [closeReport] asks to
  * hear when it goes away, [focus] opens its tab on a tap, and [expireMs] takes it away
  * after that long: 0 means never, and -1 leaves it to the app.
  */

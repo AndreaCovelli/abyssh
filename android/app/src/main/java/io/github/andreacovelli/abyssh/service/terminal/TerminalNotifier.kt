@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 
@@ -51,34 +52,30 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
 
     /**
      * Shows [notifications] from tab [tabId], and pane [paneId] when it shows a tmux window,
-     * and takes down those they close. Reports go back only to programs of the same [runId].
+     * and takes down those they close. [tabTitle] heads the cards with a single text.
+     * Reports go back only to programs of the same [runId].
      */
-    fun post(
-        tabId: String,
-        runId: String,
-        paneId: Int?,
-        tabTitle: String?,
-        notifications: List<TerminalNotification>,
-    ) {
+    fun post(tabId: String, runId: String, paneId: Int?, tabTitle: String, notifications: List<TerminalNotification>) {
         for (notification in notifications) {
             // Per the kitty protocol, only a notification with an id can be updated.
             val key = notification.id.ifEmpty { UUID.randomUUID().toString() }
             val tag = "terminal:$tabId:${paneId ?: ""}:$key"
-            if (notification.close) {
-                queue.close(tag)
-            } else {
-                // A tap also takes the card away, but Android reports only other ways to close
-                // one through the delete intent, so the tap reports both.
-                val tapped = KittyReport(
-                    tabId = tabId,
-                    runId = runId,
-                    paneId = paneId,
-                    kittyId = notification.id,
-                    activated = notification.report,
-                    closed = notification.closeReport,
-                )
+            // A tap also takes the card away, but Android reports only other ways to close
+            // one through the delete intent, so the tap reports both.
+            val tapped = KittyReport(
+                tabId = tabId,
+                runId = runId,
+                paneId = paneId,
+                kittyId = notification.id,
+                activated = notification.report,
+                closed = notification.closeReport,
+            )
+            // A close with a report stands for a card dropped in a flood, which has to
+            // exist for the queue to report it.
+            if (!notification.close || notification.closeReport) {
                 queue.show(tag) { card(tag, tabTitle, notification, tapped) }
             }
+            if (notification.close) queue.close(tag)
         }
     }
 
@@ -86,18 +83,18 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
      * Shows the progress of each of the [tabs] as a card while the tab is connected, until
      * the tab closes. Never returns.
      */
-    suspend fun mirrorProgress(tabs: Flow<List<TabSession>>) = coroutineScope {
+    suspend fun mirrorProgress(tabs: StateFlow<List<TabSession>>): Nothing = coroutineScope {
         val mirrors = mutableMapOf<String, Job>()
         tabs.collect { open ->
             (mirrors.keys - open.map { it.id }.toSet()).forEach { closed -> mirrors.remove(closed)?.cancel() }
             open.filter { it.id !in mirrors }.forEach { tab ->
-                mirrors[tab.id] = launch { mirrorProgress(tab.id, tab.sessionState) }
+                mirrors[tab.id] = launch { mirrorProgress(tab.id, tab.sessionState) { tab.cardTitle(tabs.value) } }
             }
         }
     }
 
     /** Mirrors the progress in [states], the state of tab [tabId], and takes the card down when cancelled. */
-    suspend fun mirrorProgress(tabId: String, states: Flow<SessionState>) {
+    suspend fun mirrorProgress(tabId: String, states: Flow<SessionState>, tabTitle: () -> String) {
         val tag = "progress:$tabId"
         try {
             states.distinctUntilChangedBy { it.shownProgress }.collect { state ->
@@ -105,7 +102,7 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
                 if (progress == null) {
                     queue.cancel(tag)
                 } else {
-                    queue.show(tag, ongoing = true) { progressCard(tag, tabId, state.title, progress) }
+                    queue.show(tag, ongoing = true) { progressCard(tag, tabId, tabTitle(), progress) }
                 }
             }
         } finally {
@@ -114,7 +111,7 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
     }
 
     /** Shows [progress] quietly: ticks must not banner or chime. */
-    private fun progressCard(tag: String, tabId: String, tabTitle: String?, progress: TerminalProgress): Notification {
+    private fun progressCard(tag: String, tabId: String, tabTitle: String, progress: TerminalProgress): Notification {
         ensureProgressChannel()
         val text = when (progress.state) {
             TerminalProgress.SET -> context.getString(R.string.notification_progress_percent, progress.percent)
@@ -124,7 +121,7 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
         }
         val card = NotificationCompat.Builder(context, PROGRESS_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(tabTitle?.takeIf { it.isNotBlank() } ?: context.getString(R.string.app_name))
+            .setContentTitle(tabTitle)
             .setContentText(text)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
@@ -144,16 +141,15 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
      */
     private fun card(
         tag: String,
-        tabTitle: String?,
+        tabTitle: String,
         notification: TerminalNotification,
         tapped: KittyReport,
     ): Notification {
         ensureChannel()
         val texts = listOf(notification.title, notification.body).filter { it.isNotBlank() }
-        val title = notification.title.takeIf { texts.size == 2 } ?: tabTitle?.takeIf { it.isNotBlank() }
         val card = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title ?: context.getString(R.string.app_name))
+            .setContentTitle(if (texts.size == 2) notification.title else tabTitle)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)
             .setTimeoutAfter(

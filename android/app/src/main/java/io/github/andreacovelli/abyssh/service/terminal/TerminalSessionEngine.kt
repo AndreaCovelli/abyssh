@@ -82,7 +82,8 @@ class TerminalSessionEngine internal constructor(
 
     init {
         if (tmuxControl != null) {
-            val tmux = TmuxPaneConnection(
+            lateinit var tmux: TmuxPaneConnection
+            tmux = TmuxPaneConnection(
                 scope = scope,
                 dispatcher = dispatcher,
                 state = _state,
@@ -93,7 +94,8 @@ class TerminalSessionEngine internal constructor(
                         dispatcher,
                         paneState,
                         publishClipboardText,
-                        { publishNotifications(paneId, tmuxControl.runId, it) },
+                        // The control session may already be in another tmux session than these panes.
+                        { publishNotifications(paneId, checkNotNull(tmux.panes.runId), it) },
                         scrollbackLimitBytes,
                         onPublished,
                         snapshotIntervalMs,

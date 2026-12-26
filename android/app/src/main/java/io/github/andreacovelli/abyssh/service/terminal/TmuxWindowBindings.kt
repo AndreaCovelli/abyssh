@@ -6,6 +6,9 @@ import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxPaneSize
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxWindow
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxWindowLayout
 
+// How much of a pane's output waits for its tab, for the notifications in it.
+private const val MAX_EARLY_BYTES = 64 * 1024
+
 /** What [TmuxWindowBindings] asks of the tabs; the control session passes each call to the main thread. */
 internal interface TmuxWindowTabs {
     fun open(windowId: Int, select: Boolean)
@@ -89,6 +92,9 @@ internal class TmuxWindowBindings(
     // Windows whose tab is on its way, and windows this client created and wants to show.
     private val opening = mutableSetOf<Int>()
     private val requested = mutableSetOf<Int>()
+
+    // What panes have printed before a tab shows them, as while a new window's tab opens.
+    private val early = mutableMapOf<Int, ByteArray>()
 
     private val captures: TmuxPaneCaptures =
         TmuxPaneCaptures(
@@ -260,11 +266,17 @@ internal class TmuxWindowBindings(
             binding.paused.clear()
         }
         captures.clear()
+        early.clear()
         focusReports.forgetCurrentWindow()
     }
 
     fun output(paneId: Int, data: ByteArray) {
-        val binding = bindings.firstOrNull { it.shows(paneId) } ?: return
+        val binding = bindings.firstOrNull { it.shows(paneId) }
+        if (binding == null) {
+            val all = (early[paneId] ?: byteArrayOf()) + data
+            early[paneId] = all.copyOfRange((all.size - MAX_EARLY_BYTES).coerceAtLeast(0), all.size)
+            return
+        }
         val view = binding.view
         if (!binding.shown || captures.pending(paneId)) view.scanOutput(paneId, data) else view.paneOutput(paneId, data)
     }
@@ -310,6 +322,7 @@ internal class TmuxWindowBindings(
      */
     private fun applyWindows(list: List<TmuxWindow>) {
         windows = list.associateBy { it.id }
+        early.keys.retainAll(list.flatMap { window -> window.layout.panes.map { it.paneId } }.toSet())
         list.firstOrNull { it.active }?.let { focusReports.windowChanged(it.id) }
         bindings.filter { binding -> binding.windowId.let { it != null && it !in windows } }.forEach { binding ->
             bindings -= binding
@@ -373,6 +386,7 @@ internal class TmuxWindowBindings(
                 val kept = old != null && old.cols == pane.size.cols && !captures.pendingFull(pane.paneId)
                 if (kept) captures.resize(pane.paneId, old, pane.size) else captures.seed(pane.paneId)
             }
+            early.remove(pane.paneId)?.let { binding.view.scanOutput(pane.paneId, it) }
         }
     }
 

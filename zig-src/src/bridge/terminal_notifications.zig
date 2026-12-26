@@ -274,25 +274,48 @@ pub const TerminalNotifications = struct {
         try self.inflight.append(self.allocator, notification);
     }
 
-    /// Adds a finished notification or a close request, in place of the first of its
-    /// kind when there are too many. A program that asked to hear when the dropped
-    /// notification closes hears so, since it will never show.
+    /// Adds a finished notification or a close request, and drops the first of its
+    /// kind when there are too many. A dropped notification whose program asked to
+    /// hear when it closes becomes a close with that option: the app reports it, and
+    /// takes down the version on screen, if any.
     fn pushReady(self: *TerminalNotifications, notification: Notification) !void {
+        try self.ready.append(self.allocator, notification);
+        if (self.overflow(false, max_ready)) |index| {
+            const dropped = &self.ready.items[index];
+            if (dropped.close_report and !self.updated(index)) {
+                dropped.close = true;
+                dropped.title.clearAndFree(self.allocator);
+                dropped.body.clearAndFree(self.allocator);
+            } else self.dropReady(index);
+        }
+        if (self.overflow(true, max_ready_closes)) |index| self.dropReady(index);
+    }
+
+    /// The index of the first close, or of the first notification, when there are more than `max`.
+    fn overflow(self: *const TerminalNotifications, close: bool, max: usize) ?usize {
+        var first: ?usize = null;
         var count: usize = 0;
-        var first: usize = 0;
         for (self.ready.items, 0..) |queued, index| {
-            if (queued.close != notification.close) continue;
-            if (count == 0) first = index;
+            if (queued.close != close) continue;
+            if (first == null) first = index;
             count += 1;
         }
-        if (count >= @as(usize, if (notification.close) max_ready_closes else max_ready)) {
-            var dropped = self.ready.orderedRemove(first);
-            defer dropped.deinit(self.allocator);
-            if (dropped.close_report) {
-                self.responses.print(self.allocator, "\x1b]99;i={s}:p=close;\x1b\\", .{replyId(dropped.id)}) catch {};
-            }
+        return if (count > max) first else null;
+    }
+
+    /// Whether a later notification in the queue replaces the one at `index`.
+    fn updated(self: *const TerminalNotifications, index: usize) bool {
+        const id = self.ready.items[index].id;
+        if (id.len == 0) return false;
+        for (self.ready.items[index + 1 ..]) |later| {
+            if (std.mem.eql(u8, later.id, id)) return !later.close;
         }
-        try self.ready.append(self.allocator, notification);
+        return false;
+    }
+
+    fn dropReady(self: *TerminalNotifications, index: usize) void {
+        var dropped = self.ready.orderedRemove(index);
+        dropped.deinit(self.allocator);
     }
 
     /// The finished notifications the way nativeDrainNotifications sends them, or
@@ -492,18 +515,21 @@ test "a full queue drops the oldest notification" {
     try t.expectNotifications(&expected);
 }
 
-test "a full queue keeps every close, and reports the notifications it drops" {
+test "a full queue keeps every close, and closes the notifications it drops" {
     var t: TestTerminal = .init();
     defer t.deinit();
-    t.feed("\x1b]99;i=up:p=close;\x1b\\\x1b]99;i=a:c=1;Dropped\x1b\\\x1b]99;c=1;Dropped\x1b\\");
-    var expected: [max_ready + 1]TestNotification = undefined;
+    t.feed("\x1b]99;i=up:p=close;\x1b\\\x1b]99;i=a:c=1;Dropped\x1b\\\x1b]99;c=1;Dropped\x1b\\\x1b]99;i=b:c=1;Old\x1b\\\x1b]99;i=b:c=1;New\x1b\\");
+    var expected: [max_ready + 3]TestNotification = undefined;
     expected[0] = .{ .flags = close_flag, .id = "up" };
-    for (expected[1..]) |*notification| {
+    expected[1] = .{ .flags = close_flag | close_report_flag, .id = "a" };
+    expected[2] = .{ .flags = close_flag | close_report_flag };
+    expected[3] = .{ .flags = close_report_flag, .id = "b", .title = "New" };
+    for (expected[4..]) |*notification| {
         t.feed("\x1b]99;;Kept\x1b\\");
         notification.* = .{ .title = "Kept" };
     }
     try t.expectNotifications(&expected);
-    try t.expectResponse("\x1b]99;i=a:p=close;\x1b\\\x1b]99;i=0:p=close;\x1b\\");
+    try t.expectResponse(null);
 }
 
 test "chunks without an id join until one with an id comes" {
@@ -754,6 +780,9 @@ test "CAN and SUB cancel a sequence" {
     defer t.deinit();
     t.feed("\x1b]99;;One\x18\x1b]99;;Two\x1a\x1b]99;;Three\x07");
     try t.expectNotifications(&.{.{ .title = "Three" }});
+    t.feed("\x1b]9;Ha");
+    t.feed("\x18lf\x07");
+    try t.expectNotifications(&.{});
 }
 
 test "running out of memory loses notifications but leaks nothing" {

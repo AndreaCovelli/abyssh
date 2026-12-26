@@ -53,13 +53,15 @@ class TerminalNotifierTest {
         vararg notifications: TerminalNotification,
         tab: String = "tab",
         pane: Int? = null,
-        title: String? = "Tab",
+        title: String = "Tab",
     ) {
         notifier.post(tab, "run", pane, title, notifications.toList())
         scope.advanceUntilIdle()
     }
 
-    private fun postProgress(states: Flow<SessionState>) = scope.launch { notifier.mirrorProgress("tab", states) }
+    private fun postProgress(states: Flow<SessionState>) = scope.launch {
+        notifier.mirrorProgress("tab", states) { "Tab" }
+    }
 
     private fun kitty(id: String, title: String = "Title", close: Boolean = false) =
         TerminalNotification(title, "", id, close)
@@ -88,12 +90,9 @@ class TerminalNotifierTest {
     }
 
     @Test
-    fun `a notification without text shows the tab's title, then the app's name`() {
+    fun `a notification without text shows the tab's title`() {
         post(TerminalNotification("", " "))
         assertEquals("Tab", cards.single().text(NotificationCompat.EXTRA_TITLE))
-        manager.cancelAll()
-        post(TerminalNotification("", ""), title = null)
-        assertEquals(context.getString(R.string.app_name), cards.single().text(NotificationCompat.EXTRA_TITLE))
     }
 
     @Test
@@ -186,7 +185,7 @@ class TerminalNotifierTest {
 
     @Test
     fun `cards show at most four a second, in order`() {
-        notifier.post("tab", "run", null, null, (1..5).map { TerminalNotification("", "$it") })
+        notifier.post("tab", "run", null, "Tab", (1..5).map { TerminalNotification("", "$it") })
         for (shown in 1..5) {
             scope.runCurrent()
             assertEquals(
@@ -200,7 +199,7 @@ class TerminalNotifierTest {
     @Test
     fun `fast updates of a card end on the last one`() {
         for (step in 1..40) {
-            notifier.post("tab", "run", null, null, listOf(kitty("a", "Step $step")))
+            notifier.post("tab", "run", null, "Tab", listOf(kitty("a", "Step $step")))
             scope.advanceTimeBy(10)
         }
         assertNotEquals("Step 40", cards.single().text(NotificationCompat.EXTRA_TEXT))
@@ -217,7 +216,7 @@ class TerminalNotifierTest {
             "tab",
             "run",
             null,
-            null,
+            "Tab",
             listOf(TerminalNotification("", "other"), card, card.copy(close = true)),
         )
         scope.advanceUntilIdle()
@@ -251,7 +250,7 @@ class TerminalNotifierTest {
     @Test
     fun `a card that never shows in a flood reports the close`() {
         val flood = (1..60).map { kitty("$it").copy(closeReport = true) }
-        notifier.post("tab", "run", null, null, flood)
+        notifier.post("tab", "run", null, "Tab", flood)
         assertEquals((1..15).map(Int::toString), closed)
     }
 
@@ -268,6 +267,33 @@ class TerminalNotifierTest {
         val texts = cards.map { it.text(NotificationCompat.EXTRA_TEXT) }
         assertTrue(texts.containsAll((16..59).map(Int::toString)))
         assertEquals((0..15).map(Int::toString), closed)
+    }
+
+    @Test
+    fun `cards about to change make room too when no others can`() {
+        postProgress(MutableStateFlow(connected(TerminalProgress.SET, 50)))
+        val shown = (0..43).map { kitty("$it").copy(closeReport = true) }
+        for (card in shown) {
+            post(card)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(1))
+        }
+
+        post(kitty("new"), *shown.map { it.copy(title = "Again") }.toTypedArray())
+
+        val tags = manager.activeNotifications.map { it.tag }
+        assertEquals(45, tags.size)
+        assertTrue("terminal:tab::new" in tags)
+        assertFalse("terminal:tab::0" in tags)
+        assertEquals(listOf("0"), closed)
+    }
+
+    @Test
+    fun `a card dropped before it got here reports once and takes down its last version`() {
+        post(kitty("a").copy(closeReport = true))
+        val dropped = TerminalNotification("", "", id = "a", close = true, closeReport = true)
+        post(dropped, dropped.copy(id = ""))
+        assertTrue(cards.isEmpty())
+        assertEquals(listOf("a", ""), closed)
     }
 
     @Test
@@ -306,7 +332,7 @@ class TerminalNotifierTest {
         postProgress(states)
         scope.advanceUntilIdle()
         val card = cards.single()
-        assertEquals("Build", card.text(NotificationCompat.EXTRA_TITLE))
+        assertEquals("Tab", card.text(NotificationCompat.EXTRA_TITLE))
         assertEquals(50, card.extras.getInt(NotificationCompat.EXTRA_PROGRESS))
         assertTrue(card.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
         assertEquals("tab", card.contentIntent.saved().getStringExtra(EXTRA_TAB_ID))

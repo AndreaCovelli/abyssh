@@ -13,8 +13,8 @@ private const val PROGRESS_TIMEOUT_MS = 15_000L
 /**
  * What the programs in a terminal ask to show outside it: notifications, which go to
  * [publish], and progress. [handle] is the native terminal, 0 while none is open. Calls
- * run on the session thread, [dispatcher], as does [onProgressChanged],
- * which hears of the changes that [read] doesn't make.
+ * run on the session thread, [dispatcher], as does [onProgressChanged], which hears of
+ * the changes that no drawn output made.
  */
 internal class TerminalAlerts(
     private val bridge: GhosttyBridge,
@@ -29,7 +29,7 @@ internal class TerminalAlerts(
         private set
     private var expiry: Job? = null
 
-    /** Reads what the output asked for since the last call. The terminal must be open. */
+    /** Publishes what the output just written asked for. The terminal must be open. */
     fun read() {
         val handle = handle()
         bridge.nativePollProgress(handle)?.let { update(TerminalProgress.next(progress, it)) }
@@ -54,28 +54,18 @@ internal class TerminalAlerts(
      * Hands over to the new terminal [to], which shows the same programs: their progress
      * stays, and so do the notifications still waiting for their last chunk.
      */
-    fun moveTo(to: Long) {
-        read()
-        bridge.nativeCarryNotifications(handle(), to)
-    }
+    fun moveTo(to: Long) = bridge.nativeCarryNotifications(handle(), to)
 
-    /** Publishes the finished notifications and forgets the rest, for a terminal whose programs are gone. */
+    /** Forgets the progress and the unfinished notifications of programs that are gone. */
     fun forget() {
         if (handle() == 0L) return
-        read()
         bridge.nativeResetNotifications(handle())
         update(null)
         onProgressChanged()
     }
 
-    /**
-     * Publishes what a closing terminal still holds, since a program may notify right before
-     * the shell exits, and forgets its progress.
-     */
-    fun close() {
-        read()
-        update(null)
-    }
+    /** Forgets the progress of a closing terminal. */
+    fun close() = update(null)
 
     private fun update(reported: TerminalProgress?) {
         progress = reported

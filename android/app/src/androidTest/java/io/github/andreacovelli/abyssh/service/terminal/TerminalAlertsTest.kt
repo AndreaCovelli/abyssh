@@ -161,11 +161,11 @@ class TerminalAlertsTest {
     }
 
     @Test
-    fun aHiddenTerminalNotifiesAtOnce() {
-        terminal.requestSnapshot(force = true)
+    fun outputNotifiesAtOnceEvenWhileAnImageNeverFinishesLoading() {
+        print("\\e_Ga=t,f=24,s=1,v=1,i=1,m=1;AAAA\\e\\")
+        assertTrue(terminal.isImageLoading())
 
         print("\\e]9;Done\\e\\")
-        terminal.requestSnapshot()
 
         assertEquals(listOf(TerminalNotification("", "Done")), notifications)
     }
@@ -192,12 +192,12 @@ class TerminalAlertsTest {
     fun aPostedCardKeepsItsCloseReportUntilItsProgramClosesIt() {
         val notifier = TerminalNotifier(context, scope)
         val card = TerminalNotification("Build", "", id = "a", closeReport = true)
-        notifier.post(TAB, "run", null, null, listOf(card))
+        notifier.post(TAB, "run", null, TAB, listOf(card))
         waitFor { cards().size == 1 }
 
         // TerminalNotifier reports a close through the intent Android returns here.
         assertNotNull(cards().single().notification.deleteIntent)
-        notifier.post(TAB, "run", null, null, listOf(card.copy(close = true)))
+        notifier.post(TAB, "run", null, TAB, listOf(card.copy(close = true)))
 
         waitFor { cards().isEmpty() }
     }
@@ -206,7 +206,7 @@ class TerminalAlertsTest {
     fun aCardGoesAwayWhenItsTimeIsUpUnlessItIsPostedAgain() {
         val notifier = TerminalNotifier(context, scope)
         val card = TerminalNotification("Short", "", id = "a", expireMs = 2000)
-        notifier.post(TAB, "run", null, null, listOf(card, card.copy(id = "b"), card.copy(id = "b", expireMs = -1)))
+        notifier.post(TAB, "run", null, TAB, listOf(card, card.copy(id = "b"), card.copy(id = "b", expireMs = -1)))
         waitFor { cards().size == 2 }
 
         waitFor { cards().size == 1 }

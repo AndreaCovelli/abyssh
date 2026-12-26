@@ -280,7 +280,7 @@ class TerminalSessionRepository internal constructor(
                 publishClipboardText = { text -> publishTerminalClipboard(id, text) },
                 publishNotifications = { paneId, runId, notifications ->
                     // A tab that is closing still posts what its program sent last.
-                    notifier.post(id, runId, paneId, tab.sessionState.value.title, notifications)
+                    notifier.post(id, runId, paneId, tab.cardTitle(_tabs.value), notifications)
                 },
                 kittyImages = kittyImages,
                 scrollbackLimitBytes = {

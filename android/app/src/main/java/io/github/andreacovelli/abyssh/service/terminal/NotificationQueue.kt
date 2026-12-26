@@ -60,8 +60,7 @@ internal class NotificationQueue(private val context: Context, private val scope
 
     /** Takes down the card [tag] for its program, which hears of it if it asked to, as when the user does. */
     fun close(tag: String) = synchronized(waiting) {
-        val last = waiting[tag]
-        put(tag, last as? Close ?: Close(last as? Show))
+        put(tag, closing(waiting[tag]))
     }
 
     /** Takes down the card [tag] at once, telling nobody. */
@@ -70,13 +69,16 @@ internal class NotificationQueue(private val context: Context, private val scope
         manager.cancel(tag, CARD_ID)
     }
 
+    /** The close of a card whose last change is still [waiting], if any. */
+    private fun closing(waiting: Change?): Close = waiting as? Close ?: Close(waiting as? Show)
+
     private fun put(tag: String, change: Change) {
         waiting[tag] = change
         val droppable = waiting.entries.filter { (it.value as? Show)?.ongoing != true }
         if (droppable.size > MAX_CARDS) {
             val (oldest, dropped) = droppable.first().toPair()
             waiting -= oldest
-            takeDown(oldest, dropped as? Close ?: Close(dropped as Show))
+            takeDown(oldest, closing(dropped))
         }
         if (draining) return
         draining = true
@@ -120,14 +122,17 @@ internal class NotificationQueue(private val context: Context, private val scope
         return true
     }
 
-    /** Takes down the oldest cards while Android would refuse a new one, [tag]. */
+    /**
+     * Takes down the oldest cards while Android would refuse a new one, [tag]. Those about to
+     * change go last, together with the change.
+     */
     private fun makeRoom(tag: String) {
         val shown = manager.activeNotifications
         if (shown.any { it.tag == tag }) return
-        shown.filter { it.tag != null && it.id == CARD_ID && !it.isOngoing && it.tag !in waiting }
-            .sortedBy { it.postTime }
+        shown.filter { it.tag != null && it.id == CARD_ID && !it.isOngoing }
+            .sortedWith(compareBy({ it.tag in waiting }, { it.postTime }))
             .take((shown.size - MAX_CARDS + 1).coerceAtLeast(0))
-            .forEach { takeDown(it.tag, Close(unshown = null)) }
+            .forEach { takeDown(it.tag, closing(waiting.remove(it.tag))) }
     }
 
     private fun takeDown(tag: String, change: Close) {

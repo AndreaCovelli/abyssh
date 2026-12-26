@@ -6,7 +6,7 @@ private const val OSC_START = ']'.code.toByte()
 // BEL ends an OSC sequence, and CAN and SUB cancel it.
 private val OSC_ENDS = byteArrayOf(0x07, 0x18, 0x1a)
 
-// Longer than any notification Ghostty reads.
+// Far longer than a notification's text and options; more is a clipboard or an image.
 private const val MAX_BYTES = 8192
 
 /**
@@ -29,17 +29,14 @@ internal class UnfinishedOsc {
         bytes = ByteArray(0)
     }
 
-    /** Where the sequence at the end of [output] starts, or -1. Any ESC ends the one before it. */
+    /**
+     * Where the sequence at the end of [output] starts, or -1. Any ESC ends the one before
+     * it, which Ghostty reads without waiting for the backslash of an ST.
+     */
     private fun unfinishedStart(output: ByteArray): Int {
         val last = output.lastIndexOf(ESC)
-        if (last < 0) return -1
-        if (last < output.lastIndex) return if (opensOsc(output, last, output.size)) last else -1
-        // The output ends in an ESC, which may be half of the ST that ends a sequence.
-        val previous = (last - 1 downTo 0).firstOrNull { output[it] == ESC } ?: return last
-        return if (opensOsc(output, previous, last)) previous else last
+        if (last < 0 || last == output.lastIndex) return last
+        val unfinished = output[last + 1] == OSC_START && (last until output.size).none { output[it] in OSC_ENDS }
+        return if (unfinished) last else -1
     }
-
-    /** Whether the ESC at [start] opens an OSC sequence that nothing ends before [end]. */
-    private fun opensOsc(output: ByteArray, start: Int, end: Int): Boolean =
-        output[start + 1] == OSC_START && (start until end).none { output[it] in OSC_ENDS }
 }

@@ -25,7 +25,8 @@ class UnfinishedOscTest {
     fun `a sequence can be cut inside its start or its end`() {
         assertEquals("\u001b", after("text\u001b"))
         assertEquals("\u001b]9;Hi", after("text\u001b", "]9;Hi"))
-        assertEquals("\u001b]9;Hi\u001b", after("\u001b]9;Hi\u001b"))
+        // Ghostty reads the sequence at the ESC, so the next parser must not see it again.
+        assertEquals("\u001b", after("\u001b]9;Hi\u001b"))
         assertEquals("", after("\u001b]9;Hi\u001b", "\\"))
         assertEquals("\u001b", after("\u001b]9;Hi\u0007\u001b"))
         assertEquals("\u001b", after("\u001b\u001b"))

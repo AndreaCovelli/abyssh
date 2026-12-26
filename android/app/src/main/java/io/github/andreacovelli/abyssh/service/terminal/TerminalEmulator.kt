@@ -120,6 +120,9 @@ internal class TerminalEmulator(
 
     val isOpen: Boolean get() = handle != 0L
 
+    /** Whether the terminal is open and has the screen and modes its programs set. */
+    val isDrawn: Boolean get() = isOpen && drawn
+
     /**
      * Replaces the terminal with a blank one of the current size and colors. With
      * [carry], the new terminal keeps the old one's Kitty images, progress, and unfinished
@@ -248,6 +251,9 @@ internal class TerminalEmulator(
         if (!isOpen) return
         val invalidated = bridge.nativeWriteRemote(handle, chunk)
         persistence?.saveChanges(handle, invalidated)
+        // At once, since the phone may sleep before the next snapshot, and an image that
+        // never finishes loading holds back every snapshot.
+        alerts.read()
     }
 
     /** Bytes the terminal wants to send back to the pty, such as replies to queries, but for those of [alerts]. */
@@ -255,12 +261,10 @@ internal class TerminalEmulator(
 
     /** Publishes a snapshot now when [force] or a frame has passed, and otherwise schedules one. */
     fun requestSnapshot(force: Boolean = false) {
-        if (!isOpen || !drawn) return
-        // Nothing shows the terminal, so publish only its title and bell, now and then, and
-        // its notifications at once, before the phone sleeps again.
+        if (!isDrawn) return
+        // Nothing shows the terminal, so publish only its title and bell, now and then.
         // The first snapshot still goes out, because the pane appears only once there is one.
         if (!viewers.isShown && lastSnapshot != null) {
-            alerts.read()
             viewers.onHiddenOutput()
             return
         }
@@ -348,12 +352,11 @@ internal class TerminalEmulator(
         }
     }
 
-    /** Reads the title, directory, clipboard, notifications, and progress the output set, and returns the bells since the last call. */
+    /** Reads the title, directory, and clipboard the output set, and returns the bells since the last call. */
     private fun pollMetadata(): Int {
         bridge.nativePollTitle(handle)?.let { title = it }
         bridge.nativePollPwd(handle)?.let { pwd = it }
         bridge.nativePollClipboard(handle)?.let { publishClipboard(it.toString(Charsets.UTF_8)) }
-        alerts.read()
         return bridge.nativeDrainBellCount(handle)
     }
 

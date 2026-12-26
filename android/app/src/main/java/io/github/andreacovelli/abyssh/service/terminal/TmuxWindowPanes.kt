@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+// Cancels the sequence a parser is in.
+private const val CAN: Byte = 0x18
+
 /**
  * The panes of a tab's tmux window, each with its own terminal at the pane's size,
  * drawn together into the tab's [state] by [TmuxWindowCompositor] at most once a frame.
@@ -37,16 +40,18 @@ internal class TmuxWindowPanes(
         private val unfinished = UnfinishedOsc()
         private var scanned = false
         private var redrawn = false
+        private var cut = false
 
         /** The terminal was drawn again from a capture, so it no longer knows what sequence the output is in. */
         fun redrawn() {
             redrawn = true
         }
 
-        /** Forgets the sequences the output left unfinished. */
+        /** The rest of the sequences the output left unfinished will never come. */
         fun forgetSequences() {
             passthrough.reset()
             unfinished.reset()
+            cut = true
         }
 
         /**
@@ -57,9 +62,14 @@ internal class TmuxWindowPanes(
         fun next(data: ByteArray, scan: Boolean): ByteArray {
             val output = passthrough.unwrap(data)
             val changed = redrawn || scan != scanned
+            val resumed = when {
+                cut -> byteArrayOf(CAN) + output
+                changed -> unfinished.bytes + output
+                else -> output
+            }
+            cut = false
             redrawn = false
             scanned = scan
-            val resumed = if (changed) unfinished.bytes + output else output
             unfinished.follow(output)
             return resumed
         }
@@ -70,8 +80,9 @@ internal class TmuxWindowPanes(
     private var layout: TmuxWindowLayout? = null
     private var activePane: Int? = null
 
-    // The tmux session the panes' programs run in, as TabConnection.runId names it.
-    private var runId: String? = null
+    /** The tmux session the panes' programs run in, as [TabConnection.runId] names it, or null before [showLayout]. */
+    var runId: String? = null
+        private set
 
     // The window's number and name, which the tab shows as its title instead of the pane's.
     private var windowLabel: String? = null
@@ -159,7 +170,7 @@ internal class TmuxWindowPanes(
     ): Boolean {
         val pane = panes[paneId] ?: return false
         val emulator = pane.emulator
-        if (!emulator.isOpen || emulator.geometry.cols != state.size.cols) return false
+        if (!emulator.isDrawn || emulator.geometry.cols != state.size.cols) return false
         emulator.drainPtyWrites()
         pane.redrawn()
         emulator.writeRemote(TmuxPaneResize.CURSOR_REPORT)
@@ -346,7 +357,7 @@ internal class TmuxWindowPanes(
     private fun target(paneId: Int): TerminalTarget? {
         val layout = layout ?: return null
         val rect = layout.pane(paneId) ?: return null
-        val emulator = panes[paneId]?.emulator?.takeIf { it.isOpen } ?: return null
+        val emulator = panes[paneId]?.emulator?.takeIf { it.isDrawn } ?: return null
         return TerminalTarget(
             emulator = emulator,
             col = rect.x,

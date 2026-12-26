@@ -24,4 +24,8 @@ class TabSession(
 
     val sessionState: StateFlow<SessionState> get() = engine.state
     val hostKeyPrompt: StateFlow<HostKeyPrompt?> get() = engine.hostKeyPrompt
+
+    /** What this tab's cards call it: the title its program set, or its label among [tabs]. */
+    internal fun cardTitle(tabs: List<OpenTab>): String =
+        sessionState.value.title?.takeIf(String::isNotBlank) ?: sessionLabel(tabs)
 }
