@@ -11,6 +11,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -38,7 +39,9 @@ import io.github.andreacovelli.abyssh.ui.screens.settings.SettingsBackupViewMode
 import io.github.andreacovelli.abyssh.ui.screens.settings.SettingsScreen
 import io.github.andreacovelli.abyssh.ui.screens.settings.SettingsViewModel
 import io.github.andreacovelli.abyssh.ui.screens.terminal.ReconnectPassphraseDialog
+import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalRoute
 import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalScreen
+import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalTabMode
 import io.github.andreacovelli.abyssh.ui.screens.terminal.TerminalViewModel
 import io.github.andreacovelli.abyssh.ui.security.AppLockGate
 import io.github.andreacovelli.abyssh.ui.security.AppLockState
@@ -47,6 +50,9 @@ import io.github.andreacovelli.abyssh.ui.security.verifyThen
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+
+private const val LOCAL_TERMINAL_ROUTE = "terminal/local"
+private const val HOST_TERMINAL_ROUTE = "terminal/{id}?newSession={newSession}"
 
 /** The app's screens. [tappedTab] is the tab whose notification the user tapped, which this shows and then clears. */
 @Composable
@@ -98,9 +104,10 @@ private fun OpenTappedTab(
                 settings.requireAuthOnConnect.value || host?.requiresAuthThrough(jumpHost) == true
             },
         ) { tabId, requiresVerification ->
-            val hostId = (tab(tabId) ?: return@collectTappedTabs).spec.hostId
-            // The terminal screen shows whichever tab is active.
-            if (navController.currentDestination?.route?.startsWith("terminal/") == true) {
+            val spec = (tab(tabId) ?: return@collectTappedTabs).spec
+            val stripMode = settings.terminalTabMode.value == TerminalTabMode.Strip
+            // The terminal on screen shows whichever tab is active, among those it covers.
+            if (navController.currentBackStackEntry?.terminalRoute?.covers(spec, stripMode) == true) {
                 sessions.selectTab(tabId)
                 return@collectTappedTabs
             }
@@ -108,17 +115,28 @@ private fun OpenTappedTab(
                 context = context,
                 resources = resources,
                 required = requiresVerification,
-                localShell = hostId == null,
+                localShell = spec.hostId == null,
             ) {
                 // Without the tab, which may have closed during the prompt, the route would connect again.
                 if (tab(tabId) != null) {
                     sessions.selectTab(tabId)
-                    navController.navigate("terminal/${hostId ?: "local"}")
+                    // A terminal left on the back stack would connect again if its session ended meanwhile.
+                    navController.popBackStack(LOCAL_TERMINAL_ROUTE, inclusive = true)
+                    navController.popBackStack(HOST_TERMINAL_ROUTE, inclusive = true)
+                    navController.navigate("terminal/${spec.hostId ?: "local"}")
                 }
             }
         }
     }
 }
+
+/** What this entry's terminal screen shows, or null for another screen. */
+private val NavBackStackEntry.terminalRoute: TerminalRoute?
+    get() = when (destination.route) {
+        LOCAL_TERMINAL_ROUTE -> TerminalRoute(hostId = null, localShell = true)
+        HOST_TERMINAL_ROUTE -> TerminalRoute(hostId = arguments?.getLong("id"), localShell = false)
+        else -> null
+    }
 
 /**
  * Passes each tab [tappedTab] names to [open], with what [requiresVerification] says of
@@ -163,7 +181,7 @@ private fun ServersRoute(navController: NavHostController, application: Applicat
                 required = requireAuthOnConnect,
                 localShell = true,
             ) {
-                navController.navigate("terminal/local")
+                navController.navigate(LOCAL_TERMINAL_ROUTE)
             }
         },
         onEditServer = { id -> navController.navigate("servers/edit/$id") { launchSingleTop = true } },
@@ -295,7 +313,7 @@ private fun NavGraphBuilder.serverEditorRoutes(navController: NavHostController,
 }
 
 private fun NavGraphBuilder.terminalRoutes(navController: NavHostController, application: Application) {
-    composable("terminal/local") {
+    composable(LOCAL_TERMINAL_ROUTE) {
         val settingsRepo = SettingsRepository.getInstance(application)
         val localShellEnabled by settingsRepo.localShellEnabled.collectAsStateWithLifecycle()
         if (localShellEnabled) {
@@ -318,7 +336,7 @@ private fun NavGraphBuilder.terminalRoutes(navController: NavHostController, app
         }
     }
     composable(
-        route = "terminal/{id}?newSession={newSession}",
+        route = HOST_TERMINAL_ROUTE,
         arguments = listOf(
             navArgument("id") { type = NavType.LongType },
             navArgument("newSession") {

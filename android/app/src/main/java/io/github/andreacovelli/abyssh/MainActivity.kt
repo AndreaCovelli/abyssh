@@ -54,6 +54,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        tappedTab.value = savedInstanceState?.getString(EXTRA_TAB_ID)
         // A recreated activity, and one opened from recents, gets the intent of an old tap again.
         val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !fromHistory) onNotificationTapped(intent)
@@ -88,6 +89,12 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         keyboardPolicy.endOnDemand()
+    }
+
+    // Dark mode, for one, recreates the activity, maybe while the lock screen keeps a tapped tab waiting.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(EXTRA_TAB_ID, tappedTab.value)
     }
 
     override fun onNewIntent(intent: Intent) {

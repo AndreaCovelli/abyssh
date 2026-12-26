@@ -39,6 +39,18 @@ class TerminalRouteTest {
     }
 
     @Test
+    fun `in strip mode a host route covers every tab`() {
+        val host = TerminalRoute(hostId = 7, localShell = false)
+        val local = TerminalRoute(hostId = null, localShell = true)
+
+        assertTrue(host.covers(ssh, stripMode = false))
+        assertFalse(host.covers(otherHost, stripMode = false))
+        assertTrue(host.covers(otherHost, stripMode = true))
+        assertTrue(host.covers(TerminalRoute.localShellSpec, stripMode = true))
+        assertFalse(local.covers(ssh, stripMode = true))
+    }
+
+    @Test
     fun `the host label prefers the saved name, then the address`() {
         assertEquals("web", ssh.hostLabel())
         assertEquals("db.example", otherHost.hostLabel())

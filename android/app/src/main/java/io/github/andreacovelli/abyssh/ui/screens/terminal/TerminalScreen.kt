@@ -69,8 +69,7 @@ fun TerminalScreen(
     val routeTabs = remember(tabs, route) { route.tabsIn(tabs) }
     val stripMode = settings.tabMode == TerminalTabMode.Strip
 
-    // Strip mode shows every host's tabs, so a host route stays while any tab is open.
-    val hasTabsToShow = if (stripMode && !route.localShell) tabs.isNotEmpty() else routeTabs.isNotEmpty()
+    val hasTabsToShow = tabs.any { route.covers(it.spec, stripMode) }
     TerminalRouteEffects(vm, route, launcher, newSession, hasTabsToShow, onBack)
     TerminalSwitcherEffects(vm, overlay, routeTabs, activeTabId, activeTab)
     TerminalNoticeEffects(sessionState.status, sessionState.error, multiplexer.preflightError, vm.notices)
