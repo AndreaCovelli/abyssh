@@ -12,9 +12,6 @@ private const val HEX = "0123456789abcdef"
 private val VERSION_NUMBER = Regex("(\\d+)\\.(\\d+)")
 private val CONTROL_CHARS = Regex("\\p{Cntrl}")
 
-// The fields of a line of TmuxControlCommands.LIST_WINDOWS.
-private const val WINDOW_FIELDS = 9
-
 /*
  * The TERM tmux records for the control-mode client, as #{client_termname}. A control
  * client never answers XTVERSION, so its #{client_termtype} is empty, and programs in
@@ -35,22 +32,6 @@ internal const val TMUX_PAUSE_AFTER_SECONDS = 30
 
 /** How many history lines a pane's terminal gets when it is filled in from tmux. */
 internal const val TMUX_HISTORY_LINES = 5000
-
-/**
- * A window in the attached session: its number in the session's list, its name, its
- * active pane, and where each of its panes sits.
- */
-internal data class TmuxWindow(
-    val id: Int,
-    val active: Boolean,
-    val paneId: Int,
-    val layout: TmuxWindowLayout,
-    val index: Int = 0,
-    val name: String = "",
-) {
-    /** The window as tmux's status line shows it: `0:zsh`. */
-    val label: String get() = "$index:$name"
-}
 
 /** The commands Abyssh sends to tmux in control mode, one per line, and readers for their replies. */
 internal object TmuxControlCommands {
@@ -105,39 +86,19 @@ internal object TmuxControlCommands {
     /** Has tmux report its `focus-events` option, as `0` or `1`, now and whenever it changes. */
     const val SUBSCRIBE_FOCUS_EVENTS = "refresh-client -B '$FOCUS_EVENTS::#{focus-events}'"
 
+    /** The name of the subscription that [SUBSCRIBE_PANE_PIDS] starts. */
+    const val PANE_PIDS = "pane-pids"
+
+    /** Has tmux report when a pane's process changes, since it sends no event for `respawn-pane`. */
+    const val SUBSCRIBE_PANE_PIDS = "refresh-client -B '$PANE_PIDS::#{W:#{P:#{pane_pid} }}'"
+
+    /** Asks for the process tmux started in pane [paneId]. */
+    fun panePid(paneId: Int): String = "display-message -p -t %$paneId '#{pane_pid}'"
+
     fun continuePane(paneId: Int): String = "refresh-client -A '%$paneId:continue'"
 
     /** Stops tmux sending [paneId]'s output to this client; tmux still reads the pane, so its program runs on. */
     fun pausePane(paneId: Int): String = "refresh-client -A '%$paneId:pause'"
-
-    /**
-     * Lists the windows with the layout they show, which has only the zoomed pane while
-     * one is zoomed, the layout with every pane, and their name last, since a name can
-     * hold spaces.
-     */
-    const val LIST_WINDOWS =
-        "list-windows -F '#{window_id} #{window_index} #{window_active} #{pane_id} #{pane_width} #{pane_height} " +
-            "#{window_visible_layout} #{window_layout} #{window_name}'"
-
-    /** Reads [LIST_WINDOWS] in window order; a window whose layout can't be read shows just its active pane. */
-    fun parseWindows(lines: List<String>): List<TmuxWindow> = lines.mapNotNull { line ->
-        val parts = line.trimStart().split(' ', limit = WINDOW_FIELDS)
-        if (parts.size < WINDOW_FIELDS - 1) return@mapNotNull null
-        val paneId = paneId(parts[3]) ?: return@mapNotNull null
-        val size = TmuxPaneSize(
-            parts[4].toIntOrNull() ?: return@mapNotNull null,
-            parts[5].toIntOrNull() ?: return@mapNotNull null,
-        )
-        val layout = TmuxLayout.parse(visible = parts[6], full = parts[7])?.takeIf { it.pane(paneId) != null }
-        TmuxWindow(
-            id = windowId(parts[0]) ?: return@mapNotNull null,
-            active = parts[2] == "1",
-            paneId = paneId,
-            layout = layout ?: TmuxWindowLayout.single(paneId, size),
-            index = parts[1].toIntOrNull() ?: return@mapNotNull null,
-            name = parts.getOrNull(WINDOW_FIELDS - 1).orEmpty(),
-        )
-    }.sortedBy { it.index }
 
     /** Lists every session on the tmux server, in the lines that [TmuxMultiplexer.parseSessions] reads. */
     const val LIST_SESSIONS = "list-sessions -F '${TmuxMultiplexer.LIST_SESSIONS_FORMAT}'"

@@ -56,8 +56,11 @@ internal interface TmuxPaneView {
     /** The tab's window is now labelled [label], its number and name: `0:zsh`. */
     fun nameWindow(label: String)
 
-    /** The window's panes and where they sit, and [activePane], which keys go to. Panes left out are gone. */
-    fun showLayout(layout: TmuxWindowLayout, activePane: Int)
+    /**
+     * The window's panes and where they sit, [activePane], which keys go to, and the process
+     * tmux started in each pane, [pids]. Panes left out are gone.
+     */
+    fun showLayout(layout: TmuxWindowLayout, activePane: Int, pids: Map<Int, Int>)
 
     /** Replaces pane [paneId]'s terminal with a blank one of [size] and writes [seed] into it, as when it appears or resizes. */
     fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray)
@@ -172,7 +175,7 @@ internal class TmuxControlSession(
     var imageSession: TmuxImageSession? = null
         private set
 
-    /** The [TabConnection.runId] of the session's tabs: this attach's own until tmux says which session it is. */
+    /** The [TabConnection.runId] of the session's tabs: the last session's until tmux says which one it shows. */
     @Volatile var runId: String = UUID.randomUUID().toString()
         private set
     private var readJob: Job? = null
@@ -207,6 +210,9 @@ internal class TmuxControlSession(
             attached = { attached },
             onThread = ::onThread,
         )
+
+    /** Reports for the programs in the session's panes. */
+    val reports = TmuxPaneReports(link, onThread = ::onThread)
 
     /** Commands on the session's windows and their panes. */
     val windowControl = TmuxWindowControl(link, windows, attached = { attached }, onThread = ::onThread)
@@ -408,6 +414,7 @@ internal class TmuxControlSession(
         link.close()
         val wasAttached = attached
         attached = false
+        reports.hold()
         if (exited) return
         if (!wasAttached && failure == null) {
             // The channel closed before tmux came up, so trying again would fail the same way.
@@ -458,7 +465,10 @@ internal class TmuxControlSession(
             is TmuxControlEvent.Pause -> windows.paused(event.paneId)
 
             is TmuxControlEvent.SubscriptionChanged ->
-                if (event.name == TmuxControlCommands.FOCUS_EVENTS) windows.focusReports.fromTmux = event.value == "1"
+                when (event.name) {
+                    TmuxControlCommands.FOCUS_EVENTS -> windows.focusReports.fromTmux = event.value == "1"
+                    TmuxControlCommands.PANE_PIDS -> windows.listWindows()
+                }
 
             is TmuxControlEvent.SessionWindowChanged ->
                 if (event.sessionId == identity.id) windows.focusReports.windowChanged(event.windowId)
@@ -512,14 +522,16 @@ internal class TmuxControlSession(
         val firstAttach = !attached
         imageAuthority = TmuxImageSession.authority(spec, link.ssh.serverKey)
         imageSession = null
-        runId = UUID.randomUUID().toString()
+        reports.hold()
         if (!firstAttach) windows.forgetPanes()
         // tmux answers in order, before list-windows and any pane captures it starts.
         link.send("display-message -p '${TmuxImageSession.FORMAT}'") { reply ->
             if (!reply.failed) {
                 imageSession = TmuxImageSession.parse(spec, link.ssh.serverKey, reply.lines.singleOrNull(), id)
-                imageSession?.let { runId = it.prefix }
             }
+            // A session that can't be told from another counts as a new one.
+            runId = imageSession?.prefix ?: UUID.randomUUID().toString()
+            reports.resume(runId)
         }
         TmuxImageInventory.check(spec, link, kittyImages)
         attached = true
@@ -533,6 +545,7 @@ internal class TmuxControlSession(
         }
         // A subscription ends with the client, so each attach starts it again.
         link.send(TmuxControlCommands.SUBSCRIBE_FOCUS_EVENTS)
+        link.send(TmuxControlCommands.SUBSCRIBE_PANE_PIDS)
         windows.listWindows()
         if (firstAttach) {
             windows.selectFocused()

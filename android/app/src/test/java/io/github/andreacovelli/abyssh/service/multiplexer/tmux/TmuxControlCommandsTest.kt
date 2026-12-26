@@ -70,9 +70,10 @@ class TmuxControlCommandsTest {
                     TmuxWindowLayout(81, 23, listOf(TmuxPaneRect(8, 0, 0, 40, 23), TmuxPaneRect(9, 41, 0, 40, 23))),
                     0,
                     "my vim",
+                    mapOf(8 to 80, 9 to 90),
                 ),
             ),
-            TmuxControlCommands.parseWindows(listOf("@4 0 1 %9 40 23 $layout $layout my vim")),
+            TmuxWindow.parse(listOf("@4 0 1 %9 40 23 $layout $layout %8=80/%9=90/ my vim")),
         )
     }
 
@@ -88,8 +89,9 @@ class TmuxControlCommandsTest {
                     TmuxWindowLayout(81, 23, listOf(TmuxPaneRect(8, 0, 0, 40, 23), TmuxPaneRect(9, 41, 0, 40, 23))),
                     0,
                     "vim",
+                    mapOf(8 to 80, 9 to 90),
                 ),
-                TmuxWindow(0, true, 0, TmuxWindowLayout.single(0, TmuxPaneSize(40, 6)), 1, ""),
+                TmuxWindow(0, true, 0, TmuxWindowLayout.single(0, TmuxPaneSize(40, 6)), 1, "", mapOf(0 to 7)),
                 TmuxWindow(
                     3,
                     false,
@@ -97,13 +99,14 @@ class TmuxControlCommandsTest {
                     TmuxWindowLayout.single(7, TmuxPaneSize(80, 23)).copy(covered = setOf(6)),
                     2,
                     "build logs",
+                    mapOf(6 to 60),
                 ),
             ),
-            TmuxControlCommands.parseWindows(
+            TmuxWindow.parse(
                 listOf(
-                    "@0 1 1 %0 40 6 broken broken ",
-                    "@3 2 0 %7 80 23 b25e,80x23,0,0,7 b25d,81x23,0,0{40x23,0,0,7,40x23,41,0,6} build logs",
-                    "@4 0 0 %9 40 23 $split $split vim",
+                    "@0 1 1 %0 40 6 broken broken %0=7/ ",
+                    "@3 2 0 %7 80 23 b25e,80x23,0,0,7 b25d,81x23,0,0{40x23,0,0,7,40x23,41,0,6} %6=60/%7=x/ build logs",
+                    "@4 0 0 %9 40 23 $split $split %8=80/%9=90/ vim",
                     "garbage",
                 ),
             ),

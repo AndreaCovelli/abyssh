@@ -36,30 +36,30 @@ private val NEVER_TIMEOUT_MS = TimeUnit.DAYS.toMillis(365)
 /**
  * Posts the notifications terminal programs ask for, as a heads-up banner over whatever
  * is on screen, the same way desktop terminals do, and mirrors the progress they report.
- * Android tells the cards apart by tag: a kitty id names one card per tab and pane, and a
- * notification without an id always gets a new card. Calls, and [scope], must stay off the
- * main thread, as for [NotificationQueue].
+ * Android tells the cards apart by tag: a kitty id names one card per tab, or per tmux
+ * pane, which can move to another tab's window, and a notification without an id always
+ * gets a new card. Calls, and [scope], must stay off the main thread, as for
+ * [NotificationQueue].
  */
 internal class TerminalNotifier(private val context: Context, scope: CoroutineScope) {
     private val manager = NotificationManagerCompat.from(context)
     private val queue = NotificationQueue(context, scope)
 
     /**
-     * Shows [notifications] from tab [tabId], and pane [paneId] when it shows a tmux window,
-     * and takes down those they close. [tabTitle] heads the cards with a single text.
-     * Reports go back only to programs of the same [runId].
+     * Shows the [notifications] that [program] posted in tab [tabId], and takes down those
+     * they close. [tabTitle] heads the cards with a single text.
      */
-    fun post(tabId: String, runId: String, paneId: Int?, tabTitle: String, notifications: List<TerminalNotification>) {
+    fun post(tabId: String, program: TerminalProgram, tabTitle: String, notifications: List<TerminalNotification>) {
+        val source = program.pane?.let { "${program.runId}:%${it.paneId}" } ?: tabId
         for (notification in notifications) {
             // Per the kitty protocol, only a notification with an id can be updated.
             val key = notification.id.ifEmpty { UUID.randomUUID().toString() }
-            val tag = "terminal:$tabId:${paneId ?: ""}:$key"
+            val tag = "terminal:$source:$key"
             // A tap also takes the card away, but Android reports only other ways to close
             // one through the delete intent, so the tap reports both.
             val tapped = KittyReport(
                 tabId = tabId,
-                runId = runId,
-                paneId = paneId,
+                program = program,
                 kittyId = notification.id,
                 activated = notification.report,
                 closed = notification.closeReport,

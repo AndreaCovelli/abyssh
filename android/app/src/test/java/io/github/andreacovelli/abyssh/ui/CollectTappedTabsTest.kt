@@ -6,6 +6,7 @@ import androidx.lifecycle.LifecycleRegistry
 import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.service.terminal.KittyReport
 import io.github.andreacovelli.abyssh.service.terminal.NotificationTap
+import io.github.andreacovelli.abyssh.service.terminal.TerminalProgram
 import io.github.andreacovelli.abyssh.service.terminal.replaceWith
 import io.github.andreacovelli.abyssh.ui.security.AppLockState
 import kotlinx.coroutines.CompletableDeferred
@@ -32,11 +33,11 @@ class CollectTappedTabsTest {
     private val reports = mutableListOf<KittyReport>()
 
     private fun tapOn(tabId: String) =
-        NotificationTap(tabId, KittyReport(tabId, "run", null, "id", activated = true, closed = true))
+        NotificationTap(tabId, KittyReport(tabId, TerminalProgram("run"), "id", activated = true, closed = true))
 
-    private suspend fun collect(opens: Boolean = true, verify: suspend (String) -> Boolean = { true }) =
-        collectTappedTabs(tap, reports::add, verify) { tabId ->
-            opened += tabId
+    private suspend fun collect(opens: Boolean = true, verify: suspend (NotificationTap) -> Boolean = { true }) =
+        collectTappedTabs(tap, reports::add, verify) { tapped ->
+            opened += tapped.tabId
             opens
         }
 

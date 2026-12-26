@@ -33,6 +33,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 
+private const val PID = 4021
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -53,9 +55,10 @@ class TerminalNotifierTest {
         vararg notifications: TerminalNotification,
         tab: String = "tab",
         pane: Int? = null,
+        run: String = "run",
         title: String = "Tab",
     ) {
-        notifier.post(tab, "run", pane, title, notifications.toList())
+        notifier.post(tab, TerminalProgram(run, pane?.let { TmuxPaneProcess(it, PID) }), title, notifications.toList())
         scope.advanceUntilIdle()
     }
 
@@ -106,6 +109,21 @@ class TerminalNotifierTest {
     }
 
     @Test
+    fun `a pane moved to another tab updates and closes its own card`() {
+        val asking = kitty("a", "First").copy(report = true, closeReport = true)
+        post(asking, tab = "old", pane = 1)
+        post(asking.copy(title = "Second"), tab = "new", pane = 1)
+        assertEquals("Second", cards.single().text(NotificationCompat.EXTRA_TEXT))
+        assertEquals("new", KittyReport.from(cards.single().contentIntent.saved())?.tabId)
+
+        post(kitty("a", close = true), tab = "new", pane = 1, run = "another session")
+        assertEquals(1, cards.size)
+        post(kitty("a", close = true), tab = "new", pane = 1)
+        assertTrue(cards.isEmpty())
+        assertEquals(1, shadowOf(context as ContextWrapper).broadcastIntents.size)
+    }
+
+    @Test
     fun `notifications without an id never replace each other`() {
         post(kitty(""), kitty(""), TerminalNotification("", "a"), TerminalNotification("", "a"))
         assertEquals(4, cards.size)
@@ -124,7 +142,8 @@ class TerminalNotifierTest {
     fun `a tap reports what the program asked for, and a dismissal only the close`() {
         post(kitty("a").copy(report = true, closeReport = true), pane = 2)
         val card = cards.single()
-        val report = KittyReport("tab", "run", 2, "a", activated = true, closed = true)
+        val report =
+            KittyReport("tab", TerminalProgram("run", TmuxPaneProcess(2, PID)), "a", activated = true, closed = true)
         assertTrue(card.contentIntent.isActivity)
         assertEquals(report, KittyReport.from(card.contentIntent.saved()))
         assertEquals(report.copy(activated = false), KittyReport.from(card.deleteIntent.saved()))
@@ -163,7 +182,7 @@ class TerminalNotifierTest {
         assertTrue(app.broadcastIntents.isEmpty())
         post(kitty("loud", close = true))
         assertEquals(
-            KittyReport("tab", "run", null, "loud", false, true),
+            KittyReport("tab", TerminalProgram("run"), "loud", false, true),
             KittyReport.from(app.broadcastIntents.single()),
         )
         assertTrue(cards.isEmpty())
@@ -185,7 +204,7 @@ class TerminalNotifierTest {
 
     @Test
     fun `cards show at most four a second, in order`() {
-        notifier.post("tab", "run", null, "Tab", (1..5).map { TerminalNotification("", "$it") })
+        notifier.post("tab", TerminalProgram("run"), "Tab", (1..5).map { TerminalNotification("", "$it") })
         for (shown in 1..5) {
             scope.runCurrent()
             assertEquals(
@@ -199,7 +218,7 @@ class TerminalNotifierTest {
     @Test
     fun `fast updates of a card end on the last one`() {
         for (step in 1..40) {
-            notifier.post("tab", "run", null, "Tab", listOf(kitty("a", "Step $step")))
+            notifier.post("tab", TerminalProgram("run"), "Tab", listOf(kitty("a", "Step $step")))
             scope.advanceTimeBy(10)
         }
         assertNotEquals("Step 40", cards.single().text(NotificationCompat.EXTRA_TEXT))
@@ -214,8 +233,7 @@ class TerminalNotifierTest {
         post(card)
         notifier.post(
             "tab",
-            "run",
-            null,
+            TerminalProgram("run"),
             "Tab",
             listOf(TerminalNotification("", "other"), card, card.copy(close = true)),
         )
@@ -250,7 +268,7 @@ class TerminalNotifierTest {
     @Test
     fun `a card that never shows in a flood reports the close`() {
         val flood = (1..60).map { kitty("$it").copy(closeReport = true) }
-        notifier.post("tab", "run", null, "Tab", flood)
+        notifier.post("tab", TerminalProgram("run"), "Tab", flood)
         assertEquals((1..15).map(Int::toString), closed)
     }
 
@@ -282,8 +300,8 @@ class TerminalNotifierTest {
 
         val tags = manager.activeNotifications.map { it.tag }
         assertEquals(45, tags.size)
-        assertTrue("terminal:tab::new" in tags)
-        assertFalse("terminal:tab::0" in tags)
+        assertTrue("terminal:tab:new" in tags)
+        assertFalse("terminal:tab:0" in tags)
         assertEquals(listOf("0"), closed)
     }
 

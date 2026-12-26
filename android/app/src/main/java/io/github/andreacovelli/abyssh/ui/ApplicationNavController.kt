@@ -34,6 +34,7 @@ import io.github.andreacovelli.abyssh.service.terminal.NotificationTap
 import io.github.andreacovelli.abyssh.service.terminal.TabSpec
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSessionRepository
 import io.github.andreacovelli.abyssh.service.terminal.sendKittyReport
+import io.github.andreacovelli.abyssh.service.terminal.tabFor
 import io.github.andreacovelli.abyssh.ui.screens.addserver.AddServerScreen
 import io.github.andreacovelli.abyssh.ui.screens.addserver.AddServerViewModel
 import io.github.andreacovelli.abyssh.ui.screens.keys.KeysViewModel
@@ -103,7 +104,7 @@ private fun OpenTappedTab(
         val sessions = TerminalSessionRepository.getInstance(application)
         val settings = SettingsRepository.getInstance(application)
         val hosts = HostRepository(AppDatabase.getInstance(application))
-        fun tab(id: String) = sessions.tabs.value.firstOrNull { it.id == id }
+        fun tab(tap: NotificationTap) = sessions.tabs.value.tabFor(tap)
 
         // The terminal on screen shows whichever tab is active, among those it offers.
         fun offered(spec: TabSpec): Boolean {
@@ -113,8 +114,8 @@ private fun OpenTappedTab(
         collectTappedTabs(
             tap,
             report = sessions::sendKittyReport,
-            verify = verify@{ tabId ->
-                val spec = tab(tabId)?.spec ?: return@verify false
+            verify = verify@{ tapped ->
+                val spec = tab(tapped)?.spec ?: return@verify false
                 val hostRequires = hostRequiresVerification(spec.hostId, hosts::getById)
                 val verified = CompletableDeferred<Boolean>()
                 lifecycle.whenUnlocked(lockState, settings.appLockEnabled) {
@@ -136,10 +137,11 @@ private fun OpenTappedTab(
                 }
                 verified.await()
             },
-        ) { tabId ->
+        ) { tapped ->
             // Without the tab, which may have closed during the prompt, the route would connect again.
-            val spec = tab(tabId)?.spec ?: return@collectTappedTabs false
-            sessions.selectTab(tabId)
+            val tab = tab(tapped) ?: return@collectTappedTabs false
+            val spec = tab.spec
+            sessions.selectTab(tab.id)
             if (!offered(spec)) {
                 // A terminal left on the back stack would connect again if its session ended meanwhile.
                 navController.popBackStack(LOCAL_TERMINAL_ROUTE, inclusive = true)
@@ -195,13 +197,13 @@ private val NavBackStackEntry.terminalRoute: TerminalRoute?
 internal suspend fun collectTappedTabs(
     tap: MutableStateFlow<NotificationTap?>,
     report: (KittyReport) -> Unit,
-    verify: suspend (tabId: String) -> Boolean,
-    open: (tabId: String) -> Boolean,
+    verify: suspend (NotificationTap) -> Boolean,
+    open: (NotificationTap) -> Boolean,
 ) {
     tap.filterNotNull().collect { current ->
-        val verified = verify(current.tabId)
+        val verified = verify(current)
         if (!tap.compareAndSet(current, null)) return@collect
-        val opened = verified && open(current.tabId)
+        val opened = verified && open(current)
         current.report?.let { report(if (opened) it else it.withoutTap) }
     }
 }

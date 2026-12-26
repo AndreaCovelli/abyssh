@@ -44,7 +44,7 @@ class TmuxPaneOutputTest {
     )
 
     @Before
-    fun showLayout() = panes.showLayout(layout, PANE, runId = "run")
+    fun showLayout() = panes.showLayout(layout, PANE, runId = "run", pids = emptyMap())
 
     @After
     fun close() {
@@ -105,7 +105,7 @@ class TmuxPaneOutputTest {
         draw("\u001b]99;i=a:d=0;Build\u001b\\")
 
         val full = "0000,80x24,0,0{40x24,0,0,$PANE,39x24,41,0,2}"
-        panes.showLayout(TmuxLayout.parse("0000,80x24,0,0,2", full)!!, activePane = 2, runId = "run")
+        panes.showLayout(TmuxLayout.parse("0000,80x24,0,0,2", full)!!, activePane = 2, runId = "run", pids = emptyMap())
         scan("\u001b]99;i=a:p=body; done\u001b\\")
 
         assertEquals(listOf("Build done"), notifications)

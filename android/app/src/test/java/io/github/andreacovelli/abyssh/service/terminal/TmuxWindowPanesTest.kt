@@ -27,7 +27,7 @@ class TmuxWindowPanesTest {
             sendKeys = { _, _ -> },
             selectPane = { selected += it },
         )
-        panes.showLayout(layout, activePane = 1, runId = "run")
+        panes.showLayout(layout, activePane = 1, runId = "run", pids = emptyMap())
         panes.resize(TerminalGeometry(cols = 7, rows = 2, cellWidth = 10, cellHeight = 20))
 
         panes.pointer(55f, 5f, TerminalMouseAction.Press)
@@ -69,9 +69,8 @@ class TmuxWindowPanesTest {
     }
 
     @Test
-    fun `data for a pane goes to that pane, not the active one`() = runTest {
+    fun `a pane's program is told by its session and process, also under a zoomed pane`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val sent = mutableListOf<Pair<Int, String>>()
         val panes = TmuxWindowPanes(
             scope = backgroundScope,
             dispatcher = dispatcher,
@@ -79,14 +78,13 @@ class TmuxWindowPanesTest {
             newEmulator = { _, state, onPublished ->
                 TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {}, {}, { 0 }, onPublished)
             },
-            sendKeys = { paneId, data -> sent += paneId to data.decodeToString() },
+            sendKeys = { _, _ -> },
             selectPane = {},
         )
-        panes.showLayout(layout, activePane = 1, runId = "run")
+        val layout = checkNotNull(TmuxLayout.parse("0000,7x2,0,0,1", FULL))
+        panes.showLayout(layout, activePane = 1, runId = "run", pids = mapOf(1 to 101, 2 to 102))
 
-        panes.sendTo(2, "report".toByteArray())
-
-        assertEquals(listOf(2 to "report"), sent)
+        assertEquals(TerminalProgram("run", TmuxPaneProcess(2, 102)), panes.programIn(2))
     }
 
     @Test
@@ -108,7 +106,7 @@ class TmuxWindowPanesTest {
             selectPane = {},
             snapshotIntervalMs = { 0 },
         )
-        panes.showLayout(TmuxLayout.parse("0000,3x2,0,0,1")!!, activePane = 1, runId = "run")
+        panes.showLayout(TmuxLayout.parse("0000,3x2,0,0,1")!!, activePane = 1, runId = "run", pids = emptyMap())
 
         pane.value = SessionState(snapshot = textSnapshot("$ ", cols = 3), bellCount = 1)
         publish(1)
@@ -135,13 +133,13 @@ class TmuxWindowPanesTest {
             sendKeys = { _, _ -> },
             selectPane = {},
         )
-        panes.showLayout(layout, activePane = 1, runId = "run")
-        panes.showLayout(TmuxLayout.parse("0000,7x2,0,0,1", FULL)!!, activePane = 1, runId = "run")
-        panes.showLayout(layout, activePane = 1, runId = "run")
+        panes.showLayout(layout, activePane = 1, runId = "run", pids = emptyMap())
+        panes.showLayout(TmuxLayout.parse("0000,7x2,0,0,1", FULL)!!, activePane = 1, runId = "run", pids = emptyMap())
+        panes.showLayout(layout, activePane = 1, runId = "run", pids = emptyMap())
         assertEquals(listOf(1, 2), created)
 
-        panes.showLayout(TmuxLayout.parse("0000,7x2,0,0,1")!!, activePane = 1, runId = "run")
-        panes.showLayout(layout, activePane = 1, runId = "run")
+        panes.showLayout(TmuxLayout.parse("0000,7x2,0,0,1")!!, activePane = 1, runId = "run", pids = emptyMap())
+        panes.showLayout(layout, activePane = 1, runId = "run", pids = emptyMap())
         assertEquals(listOf(1, 2, 2), created)
     }
 }

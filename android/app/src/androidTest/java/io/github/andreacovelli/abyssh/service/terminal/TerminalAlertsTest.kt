@@ -239,12 +239,12 @@ class TerminalAlertsTest {
     fun aPostedCardKeepsItsCloseReportUntilItsProgramClosesIt() {
         val notifier = TerminalNotifier(context, scope)
         val card = TerminalNotification("Build", "", id = "a", closeReport = true)
-        notifier.post(TAB, "run", null, TAB, listOf(card))
+        notifier.post(TAB, TerminalProgram("run"), TAB, listOf(card))
         waitFor { cards().size == 1 }
 
         // TerminalNotifier reports a close through the intent Android returns here.
         assertNotNull(cards().single().notification.deleteIntent)
-        notifier.post(TAB, "run", null, TAB, listOf(card.copy(close = true)))
+        notifier.post(TAB, TerminalProgram("run"), TAB, listOf(card.copy(close = true)))
 
         waitFor { cards().isEmpty() }
     }
@@ -253,13 +253,18 @@ class TerminalAlertsTest {
     fun aCardGoesAwayWhenItsTimeIsUpUnlessItIsPostedAgain() {
         val notifier = TerminalNotifier(context, scope)
         val card = TerminalNotification("Short", "", id = "a", expireMs = 2000)
-        notifier.post(TAB, "run", null, TAB, listOf(card, card.copy(id = "b"), card.copy(id = "b", expireMs = -1)))
+        notifier.post(
+            TAB,
+            TerminalProgram("run"),
+            TAB,
+            listOf(card, card.copy(id = "b"), card.copy(id = "b", expireMs = -1)),
+        )
         waitFor { cards().size == 2 }
 
         waitFor { cards().size == 1 }
         Thread.sleep(1000)
 
-        assertEquals("terminal:$TAB::b", cards().single().tag)
+        assertEquals("terminal:$TAB:b", cards().single().tag)
     }
 
     // Only this test's, since the app on a phone may show some of its own.

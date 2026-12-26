@@ -26,6 +26,9 @@ internal class TmuxWindowBinding(val view: TmuxPaneView, var shown: Boolean, var
     var windowId: Int? = null
     var layout: TmuxWindowLayout? = null
     var activePane: Int? = null
+
+    // The process tmux started in each pane.
+    var pids: Map<Int, Int> = emptyMap()
     private var label: String? = null
 
     // The number the tab was last given, which tmux gave its window.
@@ -145,7 +148,7 @@ internal class TmuxWindowBindings(
             listWindows()
         } else {
             orderTabs()
-            showLayout(binding, window.layout, window.paneId)
+            showLayout(binding, window.layout, window.paneId, window.pids)
         }
     }
 
@@ -271,6 +274,7 @@ internal class TmuxWindowBindings(
             binding.layout?.paneIds?.forEach(binding.view::outputSkipped)
             binding.layout = null
             binding.activePane = null
+            binding.pids = emptyMap()
             binding.captured.clear()
             binding.paused.clear()
         }
@@ -318,9 +322,9 @@ internal class TmuxWindowBindings(
         if (!attached()) return
         val binding = bindings.firstOrNull { it.windowId == windowId } ?: return
         val parsed = TmuxLayout.parse(visible, full)
-        // A pane that was split off becomes the active one, which only a new list reports.
+        // Only a new list reports the process of a new pane, and which pane is active now.
         val activePane = binding.activePane?.takeIf { parsed?.pane(it) != null }
-        if (parsed == null || activePane == null) {
+        if (parsed == null || activePane == null || !binding.pids.keys.containsAll(parsed.paneIds)) {
             listWindows()
             return
         }
@@ -330,8 +334,8 @@ internal class TmuxWindowBindings(
 
     fun listWindows() {
         val asked = generation
-        link.send(TmuxControlCommands.LIST_WINDOWS) { reply ->
-            if (asked == generation && !reply.failed) applyWindows(TmuxControlCommands.parseWindows(reply.lines))
+        link.send(TmuxWindow.LIST) { reply ->
+            if (asked == generation && !reply.failed) applyWindows(TmuxWindow.parse(reply.lines))
         }
     }
 
@@ -343,6 +347,8 @@ internal class TmuxWindowBindings(
         windows = list.associateBy { it.id }
         early.keepOnly(list.flatMap { it.layout.paneIds }.toSet())
         list.firstOrNull { it.active }?.let { focusReports.windowChanged(it.id) }
+        // A pane moved to another window must send its output there, also when its old window closed.
+        bindings.forEach { resume(it, it.paused - windows[it.windowId]?.layout?.paneIds.orEmpty()) }
         bindings.filter { binding -> binding.windowId.let { it != null && it !in windows } }.forEach { binding ->
             bindings -= binding
             tabs.close(binding.view)
@@ -365,7 +371,9 @@ internal class TmuxWindowBindings(
         }
         bindings.forEach { it.nameAfter(windows[it.windowId], tabs) }
         orderTabs()
-        bindings.forEach { binding -> windows[binding.windowId]?.let { showLayout(binding, it.layout, it.paneId) } }
+        bindings.forEach { binding ->
+            windows[binding.windowId]?.let { showLayout(binding, it.layout, it.paneId, it.pids) }
+        }
     }
 
     private fun bindTo(binding: TmuxWindowBinding, windowId: Int) {
@@ -386,11 +394,17 @@ internal class TmuxWindowBindings(
     }
 
     /** Shows [layout] in the binding's tab, and captures each pane that is new or changed size once the tab has been shown. */
-    private fun showLayout(binding: TmuxWindowBinding, layout: TmuxWindowLayout, activePane: Int) {
-        if (layout != binding.layout || activePane != binding.activePane) {
+    private fun showLayout(
+        binding: TmuxWindowBinding,
+        layout: TmuxWindowLayout,
+        activePane: Int,
+        pids: Map<Int, Int> = binding.pids,
+    ) {
+        if (layout != binding.layout || activePane != binding.activePane || pids != binding.pids) {
             binding.layout = layout
             binding.activePane = activePane
-            binding.view.showLayout(layout, activePane)
+            binding.pids = pids
+            binding.view.showLayout(layout, activePane, pids)
         }
         // A covered pane is captured again once it shows.
         binding.captured.keys.retainAll(layout.panes.map { it.paneId }.toSet())

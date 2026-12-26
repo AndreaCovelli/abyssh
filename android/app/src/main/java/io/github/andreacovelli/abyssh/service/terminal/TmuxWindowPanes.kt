@@ -86,9 +86,10 @@ internal class TmuxWindowPanes(
     private var layout: TmuxWindowLayout? = null
     private var activePane: Int? = null
 
-    /** The tmux session the panes' programs run in, as [TabConnection.runId] names it, or null before [showLayout]. */
-    var runId: String? = null
-        private set
+    // The tmux session the panes' programs run in, as [TabConnection.runId] names it, or null
+    // before [showLayout], and the process tmux started in each pane.
+    private var runId: String? = null
+    private var pids: Map<Int, Int> = emptyMap()
 
     // The window's number and name, which the tab shows as its title instead of the pane's.
     private var windowLabel: String? = null
@@ -114,11 +115,12 @@ internal class TmuxWindowPanes(
      * Shows [layout] with [activePane] active: panes the window no longer has close, those a
      * zoomed one covers are only read for notifications, and new ones wait for [showPane].
      * Another [runId] than the last means that the panes' programs are new ones, though tmux
-     * may number their panes the same.
+     * may number their panes the same. [pids] has the process tmux started in each pane.
      */
-    fun showLayout(layout: TmuxWindowLayout, activePane: Int, runId: String) {
+    fun showLayout(layout: TmuxWindowLayout, activePane: Int, runId: String, pids: Map<Int, Int>) {
         this.layout = layout
         this.activePane = activePane
+        this.pids = pids
         val paneIds = layout.paneIds
         panes.keys.filter { it !in paneIds }.forEach { paneId -> panes.remove(paneId)?.emulator?.destroy() }
         if (runId != this.runId) {
@@ -132,6 +134,10 @@ internal class TmuxWindowPanes(
         syncViewers()
         compose()
     }
+
+    /** What runs in pane [paneId], which the window has shown. */
+    fun programIn(paneId: Int): TerminalProgram =
+        TerminalProgram(checkNotNull(runId), TmuxPaneProcess(paneId, pids[paneId]))
 
     /**
      * Replaces pane [paneId]'s terminal with a blank one of [size], keeping its Kitty
@@ -260,10 +266,6 @@ internal class TmuxWindowPanes(
 
     override fun at(col: Int, row: Int): TerminalTarget? = layout?.paneAt(col, row)?.paneId?.let(::target)
 
-    override fun sendTo(paneId: Int?, data: ByteArray) {
-        if (paneId != null) sendKeys(paneId, data)
-    }
-
     override fun addViewer() {
         viewers++
         syncViewers()
@@ -297,6 +299,7 @@ internal class TmuxWindowPanes(
         layout = null
         activePane = null
         runId = null
+        pids = emptyMap()
         pointerPane = null
         pace.reset()
     }
