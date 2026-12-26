@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import io.github.andreacovelli.abyssh.R
+import io.github.andreacovelli.abyssh.service.terminal.SessionStatus
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
 import io.github.andreacovelli.abyssh.service.terminal.TmuxWindowAction
 import io.github.andreacovelli.abyssh.ui.components.AbyssDialog
@@ -17,6 +18,7 @@ import io.github.andreacovelli.abyssh.ui.components.AbyssTextField
 import io.github.andreacovelli.abyssh.ui.terminal.BuiltinCommand
 import io.github.andreacovelli.abyssh.ui.theme.AbyssColors
 import io.github.andreacovelli.abyssh.ui.theme.AbyssTypography
+import kotlinx.coroutines.flow.first
 
 /** What a tmux window command does: an action tmux runs, or null to rename the window, which asks for a name first. */
 internal val TmuxWindowCommands: List<Pair<BuiltinCommand, TmuxWindowAction?>> = listOf(
@@ -41,7 +43,8 @@ internal fun tmuxCommandHandlers(
 /**
  * Runs [action] on the active tab's tmux window. Asks for a new name when [action] is
  * null, and asks first before killing the window, which ends the programs in it. Either
- * dialog stays with that window when another tab becomes the active one.
+ * dialog stays with that window when another tab becomes the active one, and closes when
+ * the tab or its connection does.
  */
 internal fun runTmuxCommand(vm: TerminalViewModel, overlay: TerminalOverlayState, action: TmuxWindowAction?) {
     val tab = vm.activeTab.value ?: return
@@ -55,11 +58,17 @@ internal fun runTmuxCommand(vm: TerminalViewModel, overlay: TerminalOverlayState
 // The tab's title is the window's `index:name`.
 private fun tmuxWindowName(tab: TabSession): String = tab.sessionState.value.title?.substringAfter(':').orEmpty()
 
-/** Runs [close] when the tab whose window [prompt] is about closed some other way. */
+/**
+ * Runs [close] when the tab whose window [prompt] is about closes, or loses its connection:
+ * it may show another window once it has one again.
+ */
 @Composable
-private fun CloseWithTab(prompt: TmuxWindowPrompt, tabs: List<TabSession>, close: () -> Unit) {
-    val open = tabs.any { it.id == prompt.tabId }
-    LaunchedEffect(open) { if (!open) close() }
+private fun CloseWithWindow(prompt: TmuxWindowPrompt, tabs: List<TabSession>, close: () -> Unit) {
+    val tab = tabs.firstOrNull { it.id == prompt.tabId }
+    LaunchedEffect(tab) {
+        tab?.sessionState?.first { it.status != SessionStatus.Connected }
+        close()
+    }
 }
 
 /** Asks for a tmux window's new name while [TerminalOverlayState.renamingWindow] is set. */
@@ -68,7 +77,7 @@ internal fun TmuxRenameWindowDialog(vm: TerminalViewModel, overlay: TerminalOver
     val window = overlay.renamingWindow ?: return
     var name by remember(window) { mutableStateOf(window.name) }
     val close = { overlay.renamingWindow = null }
-    CloseWithTab(window, tabs, close)
+    CloseWithWindow(window, tabs, close)
     val confirm = {
         if (name.isNotBlank()) vm.runTmuxAction(window.tabId, TmuxWindowAction.Rename(name))
         close()
@@ -94,7 +103,7 @@ internal fun TmuxRenameWindowDialog(vm: TerminalViewModel, overlay: TerminalOver
 internal fun TmuxKillWindowDialog(vm: TerminalViewModel, overlay: TerminalOverlayState, tabs: List<TabSession>) {
     val window = overlay.killingWindow ?: return
     val close = { overlay.killingWindow = null }
-    CloseWithTab(window, tabs, close)
+    CloseWithWindow(window, tabs, close)
     AbyssDialog(
         title = stringResource(R.string.tmux_kill_window_title, window.name),
         confirmLabel = stringResource(R.string.command_kill_window),
