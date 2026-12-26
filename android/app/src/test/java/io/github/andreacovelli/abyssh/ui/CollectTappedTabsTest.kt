@@ -35,6 +35,18 @@ class CollectTappedTabsTest {
     }
 
     @Test
+    fun `a tap whose prompt a new activity interrupts asks again`() = runTest {
+        tappedTab.value = "a"
+        val interrupted = launch {
+            collectTappedTabs(tappedTab, { true }) { _, _ -> CompletableDeferred<Unit>().await() }
+        }
+        runCurrent()
+        interrupted.cancelAndJoin()
+
+        assertEquals("a", tappedTab.value)
+    }
+
+    @Test
     fun `a tap during the lookup of another opens next`() = runTest {
         val lookup = CompletableDeferred<Boolean>()
         backgroundScope.launch { collect { lookup.await() } }

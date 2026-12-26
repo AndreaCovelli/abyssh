@@ -47,9 +47,11 @@ import io.github.andreacovelli.abyssh.ui.security.AppLockGate
 import io.github.andreacovelli.abyssh.ui.security.AppLockState
 import io.github.andreacovelli.abyssh.ui.security.verifySessionAccessThen
 import io.github.andreacovelli.abyssh.ui.security.verifyThen
+import kotlin.coroutines.resume
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 private const val LOCAL_TERMINAL_ROUTE = "terminal/local"
 private const val HOST_TERMINAL_ROUTE = "terminal/{id}?newSession={newSession}"
@@ -106,25 +108,28 @@ private fun OpenTappedTab(
         ) { tabId, requiresVerification ->
             val spec = (tab(tabId) ?: return@collectTappedTabs).spec
             val stripMode = settings.terminalTabMode.value == TerminalTabMode.Strip
-            // The terminal on screen shows whichever tab is active, among those it covers.
-            if (navController.currentBackStackEntry?.terminalRoute?.covers(spec, stripMode) == true) {
+            // The terminal on screen shows whichever tab is active, among those it offers.
+            if (navController.currentBackStackEntry?.terminalRoute?.offers(spec, stripMode) == true) {
                 sessions.selectTab(tabId)
                 return@collectTappedTabs
             }
-            verifySessionAccessThen(
-                context = context,
-                resources = resources,
-                required = requiresVerification,
-                localShell = spec.hostId == null,
-            ) {
-                // Without the tab, which may have closed during the prompt, the route would connect again.
-                if (tab(tabId) != null) {
-                    sessions.selectTab(tabId)
-                    // A terminal left on the back stack would connect again if its session ended meanwhile.
-                    navController.popBackStack(LOCAL_TERMINAL_ROUTE, inclusive = true)
-                    navController.popBackStack(HOST_TERMINAL_ROUTE, inclusive = true)
-                    navController.navigate("terminal/${spec.hostId ?: "local"}")
-                }
+            val verified = suspendCancellableCoroutine { prompt ->
+                verifySessionAccessThen(
+                    context = context,
+                    resources = resources,
+                    required = requiresVerification,
+                    localShell = spec.hostId == null,
+                    onCancel = { prompt.resume(false) },
+                    onVerified = { prompt.resume(true) },
+                )
+            }
+            // Without the tab, which may have closed during the prompt, the route would connect again.
+            if (verified && tab(tabId) != null) {
+                sessions.selectTab(tabId)
+                // A terminal left on the back stack would connect again if its session ended meanwhile.
+                navController.popBackStack(LOCAL_TERMINAL_ROUTE, inclusive = true)
+                navController.popBackStack(HOST_TERMINAL_ROUTE, inclusive = true)
+                navController.navigate("terminal/${spec.hostId ?: "local"}")
             }
         }
     }
@@ -140,19 +145,18 @@ private val NavBackStackEntry.terminalRoute: TerminalRoute?
 
 /**
  * Passes each tab [tappedTab] names to [open], with what [requiresVerification] says of
- * it, and clears the tap only then: the lock screen can cancel this while it waits, and
- * the tap must still be there after the unlock.
+ * it, and clears the tap only once [open] returns: the lock screen, or a new activity, can
+ * cancel this while either waits for the user, and the tap must still be there afterwards.
  */
 internal suspend fun collectTappedTabs(
     tappedTab: MutableStateFlow<String?>,
     requiresVerification: suspend (tabId: String) -> Boolean,
-    open: (tabId: String, requiresVerification: Boolean) -> Unit,
+    open: suspend (tabId: String, requiresVerification: Boolean) -> Unit,
 ) {
     tappedTab.filterNotNull().collect { tabId ->
-        val required = requiresVerification(tabId)
+        open(tabId, requiresVerification(tabId))
         // A later tap stays, and comes next.
         tappedTab.compareAndSet(tabId, null)
-        open(tabId, required)
     }
 }
 

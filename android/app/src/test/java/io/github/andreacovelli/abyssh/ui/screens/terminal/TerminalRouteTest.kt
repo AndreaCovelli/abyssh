@@ -39,15 +39,16 @@ class TerminalRouteTest {
     }
 
     @Test
-    fun `in strip mode a host route covers every tab`() {
+    fun `in strip mode every route offers every tab`() {
         val host = TerminalRoute(hostId = 7, localShell = false)
         val local = TerminalRoute(hostId = null, localShell = true)
 
-        assertTrue(host.covers(ssh, stripMode = false))
-        assertFalse(host.covers(otherHost, stripMode = false))
-        assertTrue(host.covers(otherHost, stripMode = true))
-        assertTrue(host.covers(TerminalRoute.localShellSpec, stripMode = true))
-        assertFalse(local.covers(ssh, stripMode = true))
+        assertTrue(host.offers(ssh, stripMode = false))
+        assertFalse(host.offers(otherHost, stripMode = false))
+        assertFalse(local.offers(ssh, stripMode = false))
+        assertTrue(host.offers(otherHost, stripMode = true))
+        assertTrue(host.offers(TerminalRoute.localShellSpec, stripMode = true))
+        assertTrue(local.offers(ssh, stripMode = true))
     }
 
     @Test
