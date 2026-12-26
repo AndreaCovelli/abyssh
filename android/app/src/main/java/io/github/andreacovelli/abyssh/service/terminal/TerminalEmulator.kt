@@ -48,9 +48,11 @@ internal class TerminalEmulator(
     private val dispatcher: CoroutineDispatcher,
     private val state: MutableStateFlow<SessionState>,
     private val publishClipboardText: (String) -> Unit,
+    publishNotifications: (List<TerminalNotification>) -> Unit,
     private val scrollbackLimitBytes: () -> Int,
-    // Runs after each update to [state], as when a tmux pane's terminal feeds its window's view.
-    private val onPublished: () -> Unit = {},
+    // Runs after each update to [state] with the bells rung since the last one, as when a
+    // tmux pane's terminal feeds its window's view.
+    private val onPublished: (bells: Int) -> Unit = {},
     private val snapshotIntervalMs: () -> Long = { DEFAULT_SNAPSHOT_INTERVAL_MS },
     private val echoPredictionMode: () -> EchoPredictionMode = { EchoPredictionMode.Off },
     kittyImages: KittyImageStore? = null,
@@ -66,6 +68,27 @@ internal class TerminalEmulator(
     private var snapshotScheduled = false
     private var syncHoldTimeout: Job? = null
 
+    /** Notifications and progress. */
+    val alerts = TerminalAlerts(
+        bridge = bridge,
+        scope = scope,
+        dispatcher = dispatcher,
+        handle = { handle },
+        readTitle = {
+            bridge.nativePollTitle(handle)?.let { polled ->
+                title = polled
+                state.update { it.copy(title = polled) }
+            }
+            title
+        },
+        publish = publishNotifications,
+        // At once, since an image that is still loading holds back every snapshot.
+        onProgressChanged = { progress ->
+            state.update { it.copy(progress = progress) }
+            onPublished(0)
+        },
+    )
+
     /** What the user types, drawn before the host echoes it, for the connections that turn it on. */
     val echoPredictions = EchoPredictions(
         scope = scope,
@@ -77,7 +100,7 @@ internal class TerminalEmulator(
             lastSnapshot.takeIf { isOpen }
         },
         state = state,
-        onPublished = onPublished,
+        onPublished = { onPublished(0) },
     )
 
     private val animationFrames = AnimationFrames(
@@ -105,22 +128,35 @@ internal class TerminalEmulator(
     private val imageReader = ImageSnapshotReader(bridge)
     private val persistence = kittyImages?.let { KittyImagePersistence(it, bridge) }
 
+    private var drawn = true
+
     val isOpen: Boolean get() = handle != 0L
+
+    /** Whether the terminal is open and has the screen and modes its programs set. */
+    val isDrawn: Boolean get() = isOpen && drawn
 
     /**
      * Replaces the terminal with a blank one of the current size and colors. With
-     * [carryImages], the new terminal keeps the old one's Kitty images, for a remote
-     * session that outlived the old terminal, as tmux does: its programs believe the
-     * terminal still has their images, so they never send them again.
+     * [carry], the new terminal keeps the old one's Kitty images, progress, and unfinished
+     * notifications, for a remote session that outlived the old terminal, as tmux does: its
+     * programs believe the terminal still has their images, so they never send them again.
+     * Unless [drawn], only [alerts] reads the output, and nothing shows until the next open.
      */
-    fun open(carryImages: Boolean = false, imagePrefix: String? = null, uncertain: ImageScope? = null) {
+    fun open(
+        carry: Boolean = false,
+        imagePrefix: String? = null,
+        uncertain: ImageScope? = null,
+        drawn: Boolean = true,
+    ) {
         val pending = persistence?.checking == true
-        val carried = carryImages && isOpen && !pending && imagePrefix == persistence?.prefix
+        val carried = carry && isOpen && !pending && imagePrefix == persistence?.prefix
         val created = bridge.nativeCreate(geometry.cols, geometry.rows, scrollbackLimitBytes())
         if (carried) bridge.nativeCarryImages(handle, created)
-        destroy(keepImages = carried)
+        if (carry && isOpen) alerts.moveTo(created)
+        destroy(keepImages = carried, keepAlerts = carry)
         check(created != 0L) { "Native terminal creation failed" }
         handle = created
+        this.drawn = drawn
         // A new terminal knows only its grid. Without the cell size its pixel size is 0,
         // so wheel events land on the first cell and Kitty images get 1-pixel cells.
         applyGeometry()
@@ -144,7 +180,7 @@ internal class TerminalEmulator(
 
     val imagePrefix: String? get() = persistence?.prefix
 
-    fun destroy(keepImages: Boolean = false) {
+    fun destroy(keepImages: Boolean = false, keepAlerts: Boolean = false) {
         if (!keepImages) persistence?.detach()
         echoPredictions.forget(publish = false)
         animationFrames.cancel()
@@ -152,8 +188,10 @@ internal class TerminalEmulator(
         syncHoldTimeout?.cancel()
         syncHoldTimeout = null
         if (!isOpen) return
+        if (!keepAlerts) alerts.close()
         bridge.nativeDestroy(handle)
         handle = 0L
+        state.update { it.copy(progress = alerts.progress) }
         lastSnapshot = null
         imageBitmaps = emptyMap()
     }
@@ -225,14 +263,17 @@ internal class TerminalEmulator(
         if (!isOpen) return
         val invalidated = bridge.nativeWriteRemote(handle, chunk)
         persistence?.saveChanges(handle, invalidated)
+        // At once, since the phone may sleep before the next snapshot, and an image that
+        // never finishes loading holds back every snapshot.
+        alerts.read()
     }
 
-    /** Bytes the terminal wants to send back to the pty, such as replies to queries. */
+    /** Bytes the terminal wants to send back to the pty, such as replies to queries, but for those of [alerts]. */
     fun drainPtyWrites(): ByteArray = if (isOpen) bridge.nativeDrainPtyWrites(handle) else ByteArray(0)
 
     /** Publishes a snapshot now when [force] or a frame has passed, and otherwise schedules one. */
     fun requestSnapshot(force: Boolean = false) {
-        if (!isOpen) return
+        if (!isDrawn) return
         // Nothing shows the terminal, so publish only its title and bell, now and then.
         // The first snapshot still goes out, because the pane appears only once there is one.
         if (!viewers.isShown && lastSnapshot != null) {
@@ -312,11 +353,12 @@ internal class TerminalEmulator(
                         title = title,
                         pwd = pwd,
                         bellCount = bellCount,
+                        progress = alerts.progress,
                         handle = handle,
                     )
                 }
             }
-            onPublished()
+            onPublished(bellCount)
         } catch (e: Exception) {
             Log.e(TAG, "emitSnapshot failed", e)
         }
@@ -333,8 +375,8 @@ internal class TerminalEmulator(
     /** Publishes what [pollMetadata] reads and keeps the last snapshot. */
     private fun publishMetadata() {
         val bellCount = pollMetadata()
-        state.update { it.copy(title = title, pwd = pwd, bellCount = bellCount) }
-        onPublished()
+        state.update { it.copy(title = title, pwd = pwd, bellCount = bellCount, progress = alerts.progress) }
+        onPublished(bellCount)
     }
 
     private fun publishClipboard(text: String) {

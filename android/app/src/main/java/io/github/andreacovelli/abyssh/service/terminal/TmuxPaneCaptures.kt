@@ -9,7 +9,7 @@ import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxPaneState
 
 /**
  * Captures panes with `capture-pane` and shows each capture in the tab that shows the
- * pane, which [bindingOf] finds. A pane's output is dropped while a capture of it is on
+ * pane, which [bindingOf] finds. A pane's output isn't drawn while a capture of it is on
  * its way, since the capture includes it. [onCurrent] hears of a tab whose pane was
  * captured. Runs on the control session's thread, which [onThread] runs a block on.
  */
@@ -25,7 +25,7 @@ internal class TmuxPaneCaptures(
     // Panes being captured, and the latest capture of each.
     private val seeding = mutableMapOf<Int, Capture>()
 
-    /** Whether a capture of [paneId] is on its way, so its output is dropped. */
+    /** Whether a capture of [paneId] is on its way, so its output isn't drawn. */
     fun pending(paneId: Int): Boolean = paneId in seeding
 
     /** Whether a full capture of [paneId] is on its way, so the pane has no terminal to keep yet. */

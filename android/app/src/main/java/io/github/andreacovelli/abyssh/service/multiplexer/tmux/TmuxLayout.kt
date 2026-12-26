@@ -10,8 +10,19 @@ internal data class TmuxPaneRect(val paneId: Int, val x: Int, val y: Int, val co
     fun contains(col: Int, row: Int): Boolean = col in x until x + cols && row in y until y + rows
 }
 
-/** A window's size and its panes. The cells no pane covers are the borders between them. */
-internal data class TmuxWindowLayout(val cols: Int, val rows: Int, val panes: List<TmuxPaneRect>) {
+/**
+ * A window's size and the panes it shows. The cells no pane covers are the borders between
+ * them. While one pane is zoomed, [covered] has the window's other panes.
+ */
+internal data class TmuxWindowLayout(
+    val cols: Int,
+    val rows: Int,
+    val panes: List<TmuxPaneRect>,
+    val covered: Set<Int> = emptySet(),
+) {
+    /** Every pane of the window, shown or [covered]. */
+    val paneIds: Set<Int> get() = panes.map { it.paneId }.toSet() + covered
+
     fun pane(paneId: Int): TmuxPaneRect? = panes.firstOrNull { it.paneId == paneId }
 
     fun paneAt(col: Int, row: Int): TmuxPaneRect? = panes.firstOrNull { it.contains(col, row) }
@@ -34,6 +45,15 @@ internal object TmuxLayout {
     // at most 10000 cells across.
     private const val MAX_LAYOUT_DEPTH = 64
     private const val MAX_LAYOUT_CELLS = 10_000
+
+    /**
+     * The window whose visible layout is [visible], or null when it can't be read. [full] is
+     * its layout without the zoom, which has the panes that a zoomed one covers.
+     */
+    fun parse(visible: String, full: String): TmuxWindowLayout? {
+        val shown = parse(visible) ?: return null
+        return shown.copy(covered = parse(full)?.paneIds.orEmpty() - shown.paneIds)
+    }
 
     /** The window [layout] describes, or null when it can't be read. */
     fun parse(layout: String): TmuxWindowLayout? {

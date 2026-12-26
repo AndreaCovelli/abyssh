@@ -69,7 +69,6 @@ fun TerminalScreen(
     val routeTabs = remember(tabs, route) { route.tabsIn(tabs) }
     val stripMode = settings.tabMode == TerminalTabMode.Strip
 
-    // Strip mode shows every host's tabs, so a host route stays while any tab is open.
     val hasTabsToShow = if (stripMode && !route.localShell) tabs.isNotEmpty() else routeTabs.isNotEmpty()
     TerminalRouteEffects(vm, route, launcher, newSession, hasTabsToShow, onBack)
     TerminalSwitcherEffects(vm, overlay, routeTabs, activeTabId, activeTab)
@@ -78,8 +77,8 @@ fun TerminalScreen(
     TerminalPassphraseDialog(launcher, onBack)
     MultiplexerSessionChooserDialog(vm, onBack)
     TerminalEndSessionDialog(endSession, tabs)
-    TmuxRenameWindowDialog(vm, overlay)
-    TmuxKillWindowDialog(vm, overlay)
+    TmuxRenameWindowDialog(vm, overlay, tabs)
+    TmuxKillWindowDialog(vm, overlay, tabs)
     hostKeyPrompt?.let { prompt -> HostKeyDialog(prompt, vm::onHostKeyDecision) }
 
     val onNewConnection = { launcher.openAnotherSession(activeTab?.spec?.hostId ?: route.hostId) }
