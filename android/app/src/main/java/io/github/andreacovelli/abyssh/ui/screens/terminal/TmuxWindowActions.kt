@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import io.github.andreacovelli.abyssh.R
+import io.github.andreacovelli.abyssh.service.terminal.SessionState
 import io.github.andreacovelli.abyssh.service.terminal.SessionStatus
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
 import io.github.andreacovelli.abyssh.service.terminal.TmuxWindowAction
@@ -44,19 +45,25 @@ internal fun tmuxCommandHandlers(
  * Runs [action] on the active tab's tmux window. Asks for a new name when [action] is
  * null, and asks first before killing the window, which ends the programs in it. Either
  * dialog stays with that window when another tab becomes the active one, and closes when
- * the tab or its connection does.
+ * the tab or its connection does. While tmux reconnects, it says to wait instead.
  */
 internal fun runTmuxCommand(vm: TerminalViewModel, overlay: TerminalOverlayState, action: TmuxWindowAction?) {
     val tab = vm.activeTab.value ?: return
+    fun ask(show: (TmuxWindowPrompt) -> Unit) =
+        tmuxWindowPrompt(tab.id, tab.sessionState.value)?.let(show) ?: vm.sayToWaitForTmux()
     when (action) {
-        null -> overlay.renamingWindow = TmuxWindowPrompt(tab.id, tmuxWindowName(tab))
-        TmuxWindowAction.KillWindow -> overlay.killingWindow = TmuxWindowPrompt(tab.id, tmuxWindowName(tab))
+        null -> ask { overlay.renamingWindow = it }
+        TmuxWindowAction.KillWindow -> ask { overlay.killingWindow = it }
         else -> vm.runTmuxAction(tab.id, action)
     }
 }
 
-// The tab's title is the window's `index:name`.
-private fun tmuxWindowName(tab: TabSession): String = tab.sessionState.value.title?.substringAfter(':').orEmpty()
+/** What a dialog about the window of tab [tabId] in [state] asks about, or null while tmux isn't connected. */
+internal fun tmuxWindowPrompt(tabId: String, state: SessionState): TmuxWindowPrompt? {
+    if (state.status != SessionStatus.Connected) return null
+    // The tab's title is the window's `index:name`.
+    return TmuxWindowPrompt(tabId, name = state.title?.substringAfter(':').orEmpty())
+}
 
 /**
  * Runs [close] when the tab whose window [prompt] is about closes, or loses its connection:

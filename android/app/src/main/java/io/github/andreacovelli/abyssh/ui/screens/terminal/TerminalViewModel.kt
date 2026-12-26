@@ -136,6 +136,8 @@ class TerminalViewModel(
         sessionRepository.runTmuxAction(tabId, action)
     }
 
+    fun sayToWaitForTmux() = sessionRepository.notices.waitForTmux()
+
     fun cancelConnect() {
         sessionRepository.cancelActiveConnect()
     }

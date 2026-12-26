@@ -348,9 +348,7 @@ class TerminalSessionRepository internal constructor(
     /** Runs [action] on the tmux window of tab [tabId], or says to wait while tmux reconnects. */
     fun runTmuxAction(tabId: String, action: TmuxWindowAction) {
         val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
-        if (!tmuxTabs.run(tab, action) && tab.engine.tmuxControl != null) {
-            notices.notify(UiText.Resource(R.string.tmux_action_needs_connection))
-        }
+        if (!tmuxTabs.run(tab, action) && tab.engine.tmuxControl != null) notices.waitForTmux()
     }
 
     /** Closes the tabs of a multiplexer session that ended, without sending tmux anything more. */
