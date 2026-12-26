@@ -59,8 +59,8 @@ class TerminalNotifierTest {
         scope.advanceUntilIdle()
     }
 
-    private fun postProgress(states: Flow<SessionState>) = scope.launch {
-        notifier.mirrorProgress("tab", states) { "Tab" }
+    private fun postProgress(states: Flow<SessionState>, tabTitle: () -> String = { "Tab" }) = scope.launch {
+        notifier.mirrorProgress("tab", states, tabTitle)
     }
 
     private fun kitty(id: String, title: String = "Title", close: Boolean = false) =
@@ -349,6 +349,26 @@ class TerminalNotifierTest {
             val indeterminate = cards.single().extras.getBoolean(NotificationCompat.EXTRA_PROGRESS_INDETERMINATE)
             assertEquals(state == TerminalProgress.INDETERMINATE, indeterminate)
         }
+    }
+
+    @Test
+    fun `the same progress reported under a new title updates its card`() {
+        fun compiling(title: String, reportedUnder: String) = SessionState(
+            status = SessionStatus.Connected,
+            title = title,
+            progress = TerminalProgress(TerminalProgress.INDETERMINATE, null, reportedUnder),
+        )
+        val states = MutableStateFlow(compiling("Compiling", "Compiling"))
+        postProgress(states) { states.value.title.orEmpty() }
+        scope.advanceUntilIdle()
+
+        states.value = compiling("Linking", reportedUnder = "Compiling")
+        scope.advanceUntilIdle()
+        assertEquals("Compiling", cards.single().text(NotificationCompat.EXTRA_TITLE))
+
+        states.value = compiling("Linking", reportedUnder = "Linking")
+        scope.advanceUntilIdle()
+        assertEquals("Linking", cards.single().text(NotificationCompat.EXTRA_TITLE))
     }
 
     @Test

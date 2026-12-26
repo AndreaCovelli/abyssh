@@ -74,9 +74,12 @@ internal class TerminalEmulator(
         scope = scope,
         dispatcher = dispatcher,
         handle = { handle },
-        publishTitle = { polled ->
-            title = polled
-            state.update { it.copy(title = polled) }
+        readTitle = {
+            bridge.nativePollTitle(handle)?.let { polled ->
+                title = polled
+                state.update { it.copy(title = polled) }
+            }
+            title
         },
         publish = publishNotifications,
         // At once, since an image that is still loading holds back every snapshot.

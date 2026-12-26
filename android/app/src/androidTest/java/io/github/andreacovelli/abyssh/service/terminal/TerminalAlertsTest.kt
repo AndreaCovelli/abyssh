@@ -103,7 +103,7 @@ class TerminalAlertsTest {
     fun progressIsPartOfTheStateUntilTheTerminalGoes() {
         print("\\e]9;4;1;40\\e\\\\e]9;4;2\\e\\")
         terminal.requestSnapshot(force = true)
-        assertEquals(TerminalProgress(TerminalProgress.ERROR, 40), state.value.progress)
+        assertEquals(TerminalProgress(TerminalProgress.ERROR, 40, title = ""), state.value.progress)
 
         terminal.destroy()
 
@@ -118,7 +118,7 @@ class TerminalAlertsTest {
         print("\\e]99;i=a:p=body;done\\e\\")
         terminal.requestSnapshot(force = true)
 
-        assertEquals(TerminalProgress(TerminalProgress.SET, 40), state.value.progress)
+        assertEquals(TerminalProgress(TerminalProgress.SET, 40, title = ""), state.value.progress)
         assertEquals(listOf(TerminalNotification("Build", "done", id = "a")), notifications)
     }
 
@@ -133,7 +133,7 @@ class TerminalAlertsTest {
             listOf(TerminalNotification("", "Do"), TerminalNotification("Split text", "", id = "a")),
             notifications,
         )
-        assertEquals(TerminalProgress(TerminalProgress.ERROR, 80), state.value.progress)
+        assertEquals(TerminalProgress(TerminalProgress.ERROR, 80, title = ""), state.value.progress)
         assertTrue(terminal.alerts.drainReplies().decodeToString().startsWith("\u001b]99;i=q:p=?;"))
         // The cursor is still in the first cell.
         print("\\e[6n")
@@ -146,7 +146,7 @@ class TerminalAlertsTest {
         terminal.open(drawn = false)
         terminal.alerts.scan("text\u001b]9;4;1;40\u001b\\\u001b]99;i=a:d=0;Build\u001b\\".toByteArray())
         terminal.requestSnapshot(force = true)
-        assertEquals(TerminalProgress(TerminalProgress.SET, 40), state.value.progress)
+        assertEquals(TerminalProgress(TerminalProgress.SET, 40, title = ""), state.value.progress)
         assertNull(state.value.snapshot)
 
         terminal.open(carry = true)
@@ -185,7 +185,7 @@ class TerminalAlertsTest {
         print("\\e_Ga=t,f=24,s=1,v=1,i=1,m=1;AAAA\\e\\")
 
         print("\\e]9;4;1;40\\e\\")
-        assertEquals(TerminalProgress(TerminalProgress.SET, 40), state.value.progress)
+        assertEquals(TerminalProgress(TerminalProgress.SET, 40, title = ""), state.value.progress)
         print("\\e]9;4;0\\e\\")
         assertNull(state.value.progress)
     }
@@ -209,8 +209,12 @@ class TerminalAlertsTest {
         print("\\e]9;4;3\\e\\\\e]2;New\\e\\")
 
         assertEquals("New", state.value.title)
-        assertNotNull(state.value.progress)
+        assertEquals("New", state.value.progress?.title)
         assertEquals(0, bells.last())
+
+        print("\\e]2;Newer\\e\\\\e]9;4;3\\e\\")
+
+        assertEquals("Newer", state.value.progress?.title)
     }
 
     @Test

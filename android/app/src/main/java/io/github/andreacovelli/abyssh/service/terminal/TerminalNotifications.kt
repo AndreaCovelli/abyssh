@@ -23,9 +23,10 @@ internal data class TerminalNotification(
 
 /**
  * The progress a terminal program last reported (OSC 9;4), null once it removes it.
- * [percent] is null while no report had one.
+ * [percent] is null while no report had one. [title] is the terminal's title at that report,
+ * so the same progress under a new title is a change, which its card shows.
  */
-data class TerminalProgress(val state: Int, val percent: Int?) {
+data class TerminalProgress(val state: Int, val percent: Int?, val title: String? = null) {
     companion object {
         // The state codes of [GhosttyBridge.nativePollProgress].
         const val REMOVE = 0

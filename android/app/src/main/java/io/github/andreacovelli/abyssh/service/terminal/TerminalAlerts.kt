@@ -12,7 +12,8 @@ private const val PROGRESS_TIMEOUT_MS = 15_000L
 
 /**
  * What the programs in a terminal ask to show outside it: notifications, which go to
- * [publish], and progress. [handle] is the native terminal, 0 while none is open. Calls
+ * [publish], and progress. [handle] is the native terminal, 0 while none is open, and
+ * [readTitle] returns its title, once it has published one that the output just set. Calls
  * run on the session thread, [dispatcher], as does [onProgressChanged], which hears of
  * every change but the terminal's closing.
  */
@@ -21,7 +22,7 @@ internal class TerminalAlerts(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
     private val handle: () -> Long,
-    private val publishTitle: (String) -> Unit,
+    private val readTitle: () -> String?,
     private val publish: (List<TerminalNotification>) -> Unit,
     private val onProgressChanged: (TerminalProgress?) -> Unit,
 ) {
@@ -37,9 +38,9 @@ internal class TerminalAlerts(
         val notifications = bridge.nativeDrainNotifications(handle)
         if (reports == null && notifications == null) return
         // Their cards show the title, which the same output may have just set.
-        bridge.nativePollTitle(handle)?.let(publishTitle)
+        val title = readTitle()
         val previous = progress
-        reports?.let { update(TerminalProgress.next(previous, it)) }
+        reports?.let { update(TerminalProgress.next(previous, it)?.copy(title = title)) }
         if (progress != previous) onProgressChanged(progress)
         notifications?.let { publish(decodeTerminalNotifications(it)) }
     }
