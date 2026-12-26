@@ -9,12 +9,15 @@ import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.data.repository.SshKeyRepository
 import io.github.andreacovelli.abyssh.model.HostProfile
 import io.github.andreacovelli.abyssh.service.terminal.TabSpec
+import io.github.andreacovelli.abyssh.service.terminal.TmuxWindowAction
 import io.github.andreacovelli.abyssh.service.terminal.testSessionRepository
 import io.github.andreacovelli.abyssh.ui.MainDispatcherRule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -27,6 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TerminalViewModelTest {
@@ -71,6 +75,22 @@ class TerminalViewModelTest {
         assertEquals(tab.spec, copy.spec)
         assertEquals(listOf(tab, copy), vm.tabs.value)
         assertNull(vm.duplicateTab("closed"))
+    }
+
+    @Test
+    fun `a tmux window dialog stays with its tab when another becomes active`() = runTest {
+        val asked = vm.openTab(TabSpec(hostId = 1, username = "me", host = "one"))
+        runCurrent()
+        val overlay = TerminalOverlayState()
+
+        runTmuxCommand(vm, overlay, TmuxWindowAction.KillWindow)
+        runTmuxCommand(vm, overlay, action = null)
+        val other = vm.openTab(TabSpec(hostId = 1, username = "me", host = "one"))
+        runCurrent()
+
+        assertEquals(other, vm.activeTab.value)
+        assertEquals(asked.id, overlay.killingWindow?.tabId)
+        assertEquals(asked.id, overlay.renamingWindow?.tabId)
     }
 
     @Test

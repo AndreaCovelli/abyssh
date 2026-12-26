@@ -77,8 +77,8 @@ fun TerminalScreen(
     TerminalPassphraseDialog(launcher, onBack)
     MultiplexerSessionChooserDialog(vm, onBack)
     TerminalEndSessionDialog(endSession, tabs)
-    TmuxRenameWindowDialog(vm, overlay)
-    TmuxKillWindowDialog(vm, overlay)
+    TmuxRenameWindowDialog(vm, overlay, tabs)
+    TmuxKillWindowDialog(vm, overlay, tabs)
     hostKeyPrompt?.let { prompt -> HostKeyDialog(prompt, vm::onHostKeyDecision) }
 
     val onNewConnection = { launcher.openAnotherSession(activeTab?.spec?.hostId ?: route.hostId) }

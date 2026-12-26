@@ -2,6 +2,7 @@ package io.github.andreacovelli.abyssh.ui.screens.terminal
 
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,28 +40,37 @@ internal fun tmuxCommandHandlers(
 
 /**
  * Runs [action] on the active tab's tmux window. Asks for a new name when [action] is
- * null, and asks first before killing the window, which ends the programs in it.
+ * null, and asks first before killing the window, which ends the programs in it. Either
+ * dialog stays with that window when another tab becomes the active one.
  */
 internal fun runTmuxCommand(vm: TerminalViewModel, overlay: TerminalOverlayState, action: TmuxWindowAction?) {
-    val name = vm.activeTab.value?.let(::tmuxWindowName).orEmpty()
+    val tab = vm.activeTab.value ?: return
     when (action) {
-        null -> overlay.renamingWindow = name
-        TmuxWindowAction.KillWindow -> overlay.killingWindow = name
-        else -> vm.runTmuxAction(action)
+        null -> overlay.renamingWindow = TmuxWindowPrompt(tab.id, tmuxWindowName(tab))
+        TmuxWindowAction.KillWindow -> overlay.killingWindow = TmuxWindowPrompt(tab.id, tmuxWindowName(tab))
+        else -> vm.runTmuxAction(tab.id, action)
     }
 }
 
 // The tab's title is the window's `index:name`.
 private fun tmuxWindowName(tab: TabSession): String = tab.sessionState.value.title?.substringAfter(':').orEmpty()
 
-/** Asks for the active tmux window's new name while [TerminalOverlayState.renamingWindow] is set. */
+/** Runs [close] when the tab whose window [prompt] is about closed some other way. */
 @Composable
-internal fun TmuxRenameWindowDialog(vm: TerminalViewModel, overlay: TerminalOverlayState) {
-    val current = overlay.renamingWindow ?: return
-    var name by remember(current) { mutableStateOf(current) }
+private fun CloseWithTab(prompt: TmuxWindowPrompt, tabs: List<TabSession>, close: () -> Unit) {
+    val open = tabs.any { it.id == prompt.tabId }
+    LaunchedEffect(open) { if (!open) close() }
+}
+
+/** Asks for a tmux window's new name while [TerminalOverlayState.renamingWindow] is set. */
+@Composable
+internal fun TmuxRenameWindowDialog(vm: TerminalViewModel, overlay: TerminalOverlayState, tabs: List<TabSession>) {
+    val window = overlay.renamingWindow ?: return
+    var name by remember(window) { mutableStateOf(window.name) }
     val close = { overlay.renamingWindow = null }
+    CloseWithTab(window, tabs, close)
     val confirm = {
-        if (name.isNotBlank()) vm.runTmuxAction(TmuxWindowAction.Rename(name))
+        if (name.isNotBlank()) vm.runTmuxAction(window.tabId, TmuxWindowAction.Rename(name))
         close()
     }
     AbyssDialog(
@@ -79,16 +89,17 @@ internal fun TmuxRenameWindowDialog(vm: TerminalViewModel, overlay: TerminalOver
     }
 }
 
-/** Asks before killing the active tmux window while [TerminalOverlayState.killingWindow] is set. */
+/** Asks before killing a tmux window while [TerminalOverlayState.killingWindow] is set. */
 @Composable
-internal fun TmuxKillWindowDialog(vm: TerminalViewModel, overlay: TerminalOverlayState) {
-    val name = overlay.killingWindow ?: return
+internal fun TmuxKillWindowDialog(vm: TerminalViewModel, overlay: TerminalOverlayState, tabs: List<TabSession>) {
+    val window = overlay.killingWindow ?: return
     val close = { overlay.killingWindow = null }
+    CloseWithTab(window, tabs, close)
     AbyssDialog(
-        title = stringResource(R.string.tmux_kill_window_title, name),
+        title = stringResource(R.string.tmux_kill_window_title, window.name),
         confirmLabel = stringResource(R.string.command_kill_window),
         onConfirm = {
-            vm.runTmuxAction(TmuxWindowAction.KillWindow)
+            vm.runTmuxAction(window.tabId, TmuxWindowAction.KillWindow)
             close()
         },
         onDismiss = close,
