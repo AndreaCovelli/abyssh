@@ -375,6 +375,20 @@ class TmuxWindowBindingsTest {
     }
 
     @Test
+    fun aLayoutChangeBeforeTmuxAttachesAgainIsLeftToTheListAfterIt() {
+        val view = shownWindow()
+        bindings.forgetPanes()
+        attached = false
+        sink.clear()
+        view.calls.clear()
+
+        changeLayout(1, layout(1, 80, 20))
+
+        assertTrue(sink.sent.isEmpty())
+        assertTrue(view.calls.isEmpty())
+    }
+
+    @Test
     fun afterAReconnectEveryPaneIsCapturedAgain() {
         shownWindow()
         answerCapture(1, TmuxPaneSize(80, 24))

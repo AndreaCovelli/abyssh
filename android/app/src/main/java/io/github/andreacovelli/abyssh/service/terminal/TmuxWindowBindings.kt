@@ -309,8 +309,13 @@ internal class TmuxWindowBindings(
         if (binding.shown && binding.shows(paneId)) captures.seed(paneId)
     }
 
-    /** Window [windowId] now shows the layout [visible], and has the panes of [full], as [TmuxLayout.parse] reads them. */
+    /**
+     * Window [windowId] now shows the layout [visible], and has the panes of [full], as
+     * [TmuxLayout.parse] reads them. tmux may say so before which session this is, as when
+     * another client resizes the window meanwhile. The list asked for after that has it too.
+     */
     fun layoutChanged(windowId: Int, visible: String, full: String) {
+        if (!attached()) return
         val binding = bindings.firstOrNull { it.windowId == windowId } ?: return
         val parsed = TmuxLayout.parse(visible, full)
         // A pane that was split off becomes the active one, which only a new list reports.
