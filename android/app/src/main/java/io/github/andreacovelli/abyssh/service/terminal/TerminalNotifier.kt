@@ -37,7 +37,8 @@ private val NEVER_TIMEOUT_MS = TimeUnit.DAYS.toMillis(365)
  * Posts the notifications terminal programs ask for, as a heads-up banner over whatever
  * is on screen, the same way desktop terminals do, and mirrors the progress they report.
  * Android tells the cards apart by tag: a kitty id names one card per tab and pane, and a
- * notification without an id always gets a new card.
+ * notification without an id always gets a new card. Calls, and [scope], must stay off the
+ * main thread, as for [NotificationQueue].
  */
 internal class TerminalNotifier(private val context: Context, scope: CoroutineScope) {
     private val manager = NotificationManagerCompat.from(context)
@@ -70,12 +71,15 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
                 activated = notification.report,
                 closed = notification.closeReport,
             )
-            // A close with a report stands for a card dropped in a flood, which has to
-            // exist for the queue to report it.
-            if (!notification.close || notification.closeReport) {
-                queue.show(tag) { card(tag, tabTitle, notification, tapped) }
+            val card = { card(tag, tabTitle, notification, tapped) }
+            when {
+                !notification.close -> queue.show(tag, card = card)
+
+                // Stands for a card dropped in a flood, which the queue needs for its report.
+                notification.closeReport -> queue.drop(tag, card)
+
+                else -> queue.close(tag)
             }
-            if (notification.close) queue.close(tag)
         }
     }
 

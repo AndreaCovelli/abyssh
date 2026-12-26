@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 
 private const val TAG = "TerminalSessions"
 
@@ -57,7 +58,7 @@ class TerminalSessionRepository internal constructor(
     private val localNetwork = LocalNetworkAccess(appContext)
     private val network = NetworkAvailability(appContext)
     private val clipboard = appContext.getSystemService(ClipboardManager::class.java)
-    private val notifier = TerminalNotifier(appContext, scope)
+    private val notifier = TerminalNotifier(appContext, scope + Dispatchers.IO)
     internal val kittyImages = KittyImageStore(java.io.File(appContext.noBackupFilesDir, "kitty")) {
         database.secretBox
     }
@@ -205,7 +206,7 @@ class TerminalSessionRepository internal constructor(
             }.collect(foreground::update)
         }
         scope.launch { activeTab.collect(tmuxTabs::activeTabChanged) }
-        scope.launch { notifier.mirrorProgress(_tabs) }
+        scope.launch(Dispatchers.IO) { notifier.mirrorProgress(_tabs) }
         // After a network change, each SSH connection checks that its server still
         // answers, so one left on the old network reconnects within seconds.
         scope.launch {

@@ -32,7 +32,8 @@ private const val MAX_CARDS = 45
  * that changes while it waits keeps its place, and only its latest version shows. When
  * there are too many, the oldest makes room, unless it is ongoing. A card that goes away
  * or never shows sends its delete intent, so its program doesn't wait for it. Calls may
- * come from any thread.
+ * come from any thread but the main one, and [scope] must not run on it either: each
+ * waits for Android's notification service, which holds back a program that floods it.
  */
 internal class NotificationQueue(private val context: Context, private val scope: CoroutineScope) {
     private sealed interface Change
@@ -61,6 +62,12 @@ internal class NotificationQueue(private val context: Context, private val scope
     /** Takes down the card [tag] for its program, which hears of it if it asked to, as when the user does. */
     fun close(tag: String) = synchronized(waiting) {
         put(tag, closing(waiting[tag]))
+    }
+
+    /** Closes the card [tag] as [close] does, in place of showing [card], its next version. */
+    fun drop(tag: String, card: () -> Notification) = synchronized(waiting) {
+        show(tag, card = card)
+        close(tag)
     }
 
     /** Takes down the card [tag] at once, telling nobody. */
