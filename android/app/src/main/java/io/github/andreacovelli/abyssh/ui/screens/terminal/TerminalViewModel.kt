@@ -131,10 +131,12 @@ class TerminalViewModel(
         }
     }
 
-    /** Runs [action] on the active tab's tmux window. */
-    fun runTmuxAction(action: TmuxWindowAction) {
-        sessionRepository.runTmuxAction(action)
+    /** Runs [action] on the tmux window of tab [tabId]. */
+    fun runTmuxAction(tabId: String, action: TmuxWindowAction) {
+        sessionRepository.runTmuxAction(tabId, action)
     }
+
+    fun sayToWaitForTmux() = sessionRepository.notices.waitForTmux()
 
     fun cancelConnect() {
         sessionRepository.cancelActiveConnect()

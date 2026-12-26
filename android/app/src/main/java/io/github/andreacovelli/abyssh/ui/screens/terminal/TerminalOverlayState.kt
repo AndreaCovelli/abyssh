@@ -1,5 +1,6 @@
 package io.github.andreacovelli.abyssh.ui.screens.terminal
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -19,6 +20,10 @@ internal fun switcherKeyFor(engineKey: Int): SwitcherKey? = when (engineKey) {
     else -> null
 }
 
+/** The tmux window a dialog asks about: the one tab [tabId] shows, called [name]. */
+@Immutable
+internal data class TmuxWindowPrompt(val tabId: String, val name: String)
+
 /**
  * What floats over the terminal: the tab switcher (the command palette in list mode, the
  * tab manager in strip mode), the new-tab host picker, the custom actions offered
@@ -33,11 +38,11 @@ internal class TerminalOverlayState {
     var fabFilteredActions by mutableStateOf<List<TerminalCustomAction>?>(null)
     var fabExpanded by mutableStateOf(false)
 
-    /** The name the rename dialog starts from while it asks for a tmux window's new name, else null. */
-    var renamingWindow by mutableStateOf<String?>(null)
+    /** The tmux window the rename dialog asks a new name for while it shows, else null. */
+    var renamingWindow by mutableStateOf<TmuxWindowPrompt?>(null)
 
-    /** The name of the tmux window the kill prompt asks about while it shows, else null. */
-    var killingWindow by mutableStateOf<String?>(null)
+    /** The tmux window the kill prompt asks about while it shows, else null. */
+    var killingWindow by mutableStateOf<TmuxWindowPrompt?>(null)
     val zoom = TerminalZoomState()
 
     val isSwitcherOpen: Boolean get() = showTabSheet || showTabManager

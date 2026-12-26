@@ -253,9 +253,10 @@ pub fn build(b: *std.Build) void {
     // Zig tests that need no JNI or NDK, on the host: the backup container format, the
     // fling cap for full-screen programs, how a paused SSH channel is read, when an SSH
     // connection that hears nothing counts as lost, the relay behind a jump host, the scaling of oversized Kitty
-    // images, the Kitty image cache, which runs Ghostty's terminal, the key encoding options,
-    // checked against Ghostty's encoder, and the decoding of OSC 7 paths.
-    const test_step = b.step("test", "Run the backup, scroll, output pause, keepalive, SFTP path, jump host relay, Kitty image, key encoding, and OSC 7 tests on the host");
+    // images, the Kitty image cache, which runs Ghostty's terminal, the notifications of
+    // terminal programs, the key encoding options, checked against Ghostty's encoder, and
+    // the decoding of OSC 7 paths.
+    const test_step = b.step("test", "Run the backup, scroll, output pause, keepalive, SFTP path, jump host relay, Kitty image, notification, key encoding, and OSC 7 tests on the host");
     const host = b.graph.host;
     const backup_tests = b.addTest(.{
         .name = "backup-tests",
@@ -308,6 +309,17 @@ pub fn build(b: *std.Build) void {
         }),
     });
     test_step.dependOn(&b.addRunArtifact(sftp_paths_tests).step);
+    const terminal_notifications_module = b.createModule(.{
+        .root_source_file = b.path("src/bridge/terminal_notifications.zig"),
+        .target = host,
+        .link_libc = true,
+    });
+    terminal_notifications_module.addImport("ghostty-vt", b.dependency("ghostty", .{
+        .target = host,
+        .simd = false,
+    }).module("ghostty-vt"));
+    const terminal_notifications_tests = b.addTest(.{ .name = "terminal-notifications-tests", .root_module = terminal_notifications_module });
+    test_step.dependOn(&b.addRunArtifact(terminal_notifications_tests).step);
     const jump_relay_tests = b.addTest(.{
         .name = "ssh-jump-relay-tests",
         .root_module = b.createModule(.{

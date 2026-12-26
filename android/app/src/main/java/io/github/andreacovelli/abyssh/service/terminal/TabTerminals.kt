@@ -34,6 +34,9 @@ internal interface TabTerminals {
     /** The terminal that holds the tab's cell ([col], [row]). */
     fun at(col: Int, row: Int): TerminalTarget?
 
+    /** Sends [data] to the program in tmux pane [paneId], or in the tab's only terminal when null. */
+    fun sendTo(paneId: Int?, data: ByteArray)
+
     fun addViewer()
 
     fun removeViewer()
@@ -62,6 +65,10 @@ internal class SingleTerminal(private val emulator: TerminalEmulator, connection
     override fun pointer(x: Float, y: Float, action: Int?): TerminalTarget? = focused()
 
     override fun at(col: Int, row: Int): TerminalTarget? = focused()
+
+    override fun sendTo(paneId: Int?, data: ByteArray) {
+        focused()?.send?.invoke(data)
+    }
 
     override fun addViewer() = emulator.addViewer()
 

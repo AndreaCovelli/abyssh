@@ -17,6 +17,7 @@ import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxWindowLayout
 import io.github.andreacovelli.abyssh.service.network.LocalNetworkAccess
 import io.github.andreacovelli.abyssh.service.network.NetworkWaiter
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyStore
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -76,6 +77,15 @@ internal interface TmuxPaneView {
     )
 
     fun paneOutput(paneId: Int, data: ByteArray)
+
+    /** Reads the notifications and progress in [data], which a capture on its way replaces on screen. */
+    fun scanOutput(paneId: Int, data: ByteArray)
+
+    /**
+     * tmux left out some of pane [paneId]'s output, so a sequence the output so far left
+     * unfinished doesn't go on in the next.
+     */
+    fun outputSkipped(paneId: Int)
 
     /** Tells the active pane's program that it gained or lost the focus, if it asked for focus events. */
     fun sendFocus(focused: Boolean)
@@ -161,6 +171,10 @@ internal class TmuxControlSession(
         private set
     var imageSession: TmuxImageSession? = null
         private set
+
+    /** The [TabConnection.runId] of the session's tabs: this attach's own until tmux says which session it is. */
+    @Volatile var runId: String = UUID.randomUUID().toString()
+        private set
     private var readJob: Job? = null
     private var reconnectJob: Job? = null
     private var resizeJob: Job? = null
@@ -216,10 +230,11 @@ internal class TmuxControlSession(
 
     /**
      * Binds [view] to window [windowId], or to a window that has no tab yet when null.
-     * Unless [shown], its panes are captured only once [setWindowVisibility] says it is.
+     * Unless [shown], its panes are captured only once [setWindowVisibility] says it is, and
+     * with [pauseHiddenOutput] on tmux sends nothing for them until then.
      */
-    fun attach(view: TmuxPaneView, windowId: Int?, shown: Boolean) = onThread {
-        windows.attach(view, windowId, shown)
+    fun attach(view: TmuxPaneView, windowId: Int?, shown: Boolean, pauseHiddenOutput: Boolean) = onThread {
+        windows.attach(view, windowId, shown, pauseHiddenOutput)
         reconnectWait.setHidden(windows.allQuiet)
     }
 
@@ -239,14 +254,13 @@ internal class TmuxControlSession(
     }
 
     /**
-     * Pauses the panes of [view]'s window while [quiet] or until it has been [shown], and
-     * resumes and captures them once it is shown and not quiet. While every tab is quiet,
-     * the connection sends keepalives less often and a failed reconnect waits for one to
-     * be shown.
+     * With [pauseHiddenOutput] on, pauses the panes of [view]'s window until it has been
+     * [shown], and while [quiet], then resumes and captures them. While every tab is quiet, the
+     * connection sends keepalives less often and a failed reconnect waits for one to be shown.
      */
-    fun setWindowVisibility(view: TmuxPaneView, shown: Boolean, quiet: Boolean) = onThread {
+    fun setWindowVisibility(view: TmuxPaneView, shown: Boolean, quiet: Boolean, pauseHiddenOutput: Boolean) = onThread {
         if (shown) windows.show(view)
-        windows.setQuiet(view, quiet)
+        windows.setQuiet(view, quiet, pauseHiddenOutput)
         link.ssh.setQuiet(windows.allQuiet)
         reconnectWait.setHidden(windows.allQuiet)
     }
@@ -256,7 +270,7 @@ internal class TmuxControlSession(
 
     /** Sends [data] to pane [paneId] of [view]'s window. */
     fun sendKeys(view: TmuxPaneView, paneId: Int, data: ByteArray) = onThread {
-        if (!attached || data.isEmpty() || !windows.shows(view, paneId)) return@onThread
+        if (!attached || data.isEmpty() || !windows.has(view, paneId)) return@onThread
         link.sendAll(TmuxControlCommands.sendKeys(paneId, data))
     }
 
@@ -439,7 +453,7 @@ internal class TmuxControlSession(
 
             is TmuxControlEvent.WindowRenamed -> windows.windowRenamed(event.windowId, event.name)
 
-            is TmuxControlEvent.LayoutChanged -> windows.layoutChanged(event.windowId, event.layout)
+            is TmuxControlEvent.LayoutChanged -> windows.layoutChanged(event.windowId, event.visible, event.full)
 
             is TmuxControlEvent.Pause -> windows.paused(event.paneId)
 
@@ -498,11 +512,13 @@ internal class TmuxControlSession(
         val firstAttach = !attached
         imageAuthority = TmuxImageSession.authority(spec, link.ssh.serverKey)
         imageSession = null
+        runId = UUID.randomUUID().toString()
         if (!firstAttach) windows.forgetPanes()
         // tmux answers in order, before list-windows and any pane captures it starts.
         link.send("display-message -p '${TmuxImageSession.FORMAT}'") { reply ->
             if (!reply.failed) {
                 imageSession = TmuxImageSession.parse(spec, link.ssh.serverKey, reply.lines.singleOrNull(), id)
+                imageSession?.let { runId = it.prefix }
             }
         }
         TmuxImageInventory.check(spec, link, kittyImages)

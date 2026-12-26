@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 
 private const val TAG = "TerminalSessions"
 
@@ -57,6 +58,7 @@ class TerminalSessionRepository internal constructor(
     private val localNetwork = LocalNetworkAccess(appContext)
     private val network = NetworkAvailability(appContext)
     private val clipboard = appContext.getSystemService(ClipboardManager::class.java)
+    private val notifier = TerminalNotifier(appContext, scope + Dispatchers.IO)
     internal val kittyImages = KittyImageStore(java.io.File(appContext.noBackupFilesDir, "kitty")) {
         database.secretBox
     }
@@ -204,6 +206,7 @@ class TerminalSessionRepository internal constructor(
             }.collect(foreground::update)
         }
         scope.launch { activeTab.collect(tmuxTabs::activeTabChanged) }
+        scope.launch(Dispatchers.IO) { notifier.mirrorProgress(_tabs) }
         // After a network change, each SSH connection checks that its server still
         // answers, so one left on the old network reconnects within seconds.
         scope.launch {
@@ -272,9 +275,14 @@ class TerminalSessionRepository internal constructor(
         select: Boolean = true,
     ): TabSession {
         val id = UUID.randomUUID().toString()
+        lateinit var tab: TabSession
         val engine =
             TerminalSessionEngine(
                 publishClipboardText = { text -> publishTerminalClipboard(id, text) },
+                publishNotifications = { paneId, runId, notifications ->
+                    // A tab that is closing still posts what its program sent last.
+                    notifier.post(id, runId, paneId, tab.cardTitle(_tabs.value), notifications)
+                },
                 kittyImages = kittyImages,
                 scrollbackLimitBytes = {
                     settingsRepository.terminalScrollbackMb.value * SettingsRepository.BYTES_PER_MB
@@ -293,7 +301,7 @@ class TerminalSessionRepository internal constructor(
                 tmuxWindowId = tmuxWindowId,
                 savedSpec = { _tabs.value.firstOrNull { it.id == id }?.spec },
             )
-        val tab = TabSession(id, spec, engine, number = nextTabNumber(_tabs.value, spec))
+        tab = TabSession(id, spec, engine, number = nextTabNumber(_tabs.value, spec))
         _tabs.value += tab
         if (select || _activeTabId.value == null) _activeTabId.value = id
         reconnectTab(tab)
@@ -337,12 +345,10 @@ class TerminalSessionRepository internal constructor(
         }
     }
 
-    /** Runs [action] on the active tab's tmux window, or says to wait while tmux reconnects. */
-    fun runTmuxAction(action: TmuxWindowAction) {
-        val tab = activeTab.value ?: return
-        if (!tmuxTabs.run(tab, action) && tab.engine.tmuxControl != null) {
-            notices.notify(UiText.Resource(R.string.tmux_action_needs_connection))
-        }
+    /** Runs [action] on the tmux window of tab [tabId], or says to wait while tmux reconnects. */
+    fun runTmuxAction(tabId: String, action: TmuxWindowAction) {
+        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        if (!tmuxTabs.run(tab, action) && tab.engine.tmuxControl != null) notices.waitForTmux()
     }
 
     /** Closes the tabs of a multiplexer session that ended, without sending tmux anything more. */

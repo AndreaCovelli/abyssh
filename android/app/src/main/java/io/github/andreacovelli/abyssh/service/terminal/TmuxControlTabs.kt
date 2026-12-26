@@ -147,20 +147,20 @@ internal class TmuxControlTabs(
     // The session may get windows again, as after switching sessions, so it stays open
     // without tabs; tmux ends control mode when the session itself ends.
     override fun closeWindowTab(control: TmuxControlSession, view: TmuxPaneView) {
-        tabsOf(control).firstOrNull { it.engine.showsTmuxView(view) }?.let(removeTab)
+        tabsOf(control).firstOrNull { it.engine.tmuxView === view }?.let(removeTab)
     }
 
     override fun selectWindowTab(control: TmuxControlSession, view: TmuxPaneView) {
-        tabsOf(control).firstOrNull { it.engine.showsTmuxView(view) }?.let { selectTab(it.id) }
+        tabsOf(control).firstOrNull { it.engine.tmuxView === view }?.let { selectTab(it.id) }
     }
 
     override fun orderWindowTabs(control: TmuxControlSession, views: List<TmuxPaneView>) {
         val tabs = tabsOf(control)
-        orderTabs(views.mapNotNull { view -> tabs.firstOrNull { it.engine.showsTmuxView(view) } })
+        orderTabs(views.mapNotNull { view -> tabs.firstOrNull { it.engine.tmuxView === view } })
     }
 
     override fun numberWindowTab(control: TmuxControlSession, view: TmuxPaneView, number: Int) {
-        tabsOf(control).firstOrNull { it.engine.showsTmuxView(view) }?.number = number
+        tabsOf(control).firstOrNull { it.engine.tmuxView === view }?.number = number
     }
 
     // One tab stays, the active one if it is the session's, to say why and offer to attach

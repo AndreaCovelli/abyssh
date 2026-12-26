@@ -13,7 +13,7 @@ private val VERSION_NUMBER = Regex("(\\d+)\\.(\\d+)")
 private val CONTROL_CHARS = Regex("\\p{Cntrl}")
 
 // The fields of a line of TmuxControlCommands.LIST_WINDOWS.
-private const val WINDOW_FIELDS = 8
+private const val WINDOW_FIELDS = 9
 
 /*
  * The TERM tmux records for the control-mode client, as #{client_termname}. A control
@@ -112,11 +112,12 @@ internal object TmuxControlCommands {
 
     /**
      * Lists the windows with the layout they show, which has only the zoomed pane while
-     * one is zoomed, and their name last, since a name can hold spaces.
+     * one is zoomed, the layout with every pane, and their name last, since a name can
+     * hold spaces.
      */
     const val LIST_WINDOWS =
         "list-windows -F '#{window_id} #{window_index} #{window_active} #{pane_id} #{pane_width} #{pane_height} " +
-            "#{window_visible_layout} #{window_name}'"
+            "#{window_visible_layout} #{window_layout} #{window_name}'"
 
     /** Reads [LIST_WINDOWS] in window order; a window whose layout can't be read shows just its active pane. */
     fun parseWindows(lines: List<String>): List<TmuxWindow> = lines.mapNotNull { line ->
@@ -127,7 +128,7 @@ internal object TmuxControlCommands {
             parts[4].toIntOrNull() ?: return@mapNotNull null,
             parts[5].toIntOrNull() ?: return@mapNotNull null,
         )
-        val layout = TmuxLayout.parse(parts[6])?.takeIf { it.pane(paneId) != null }
+        val layout = TmuxLayout.parse(visible = parts[6], full = parts[7])?.takeIf { it.pane(paneId) != null }
         TmuxWindow(
             id = windowId(parts[0]) ?: return@mapNotNull null,
             active = parts[2] == "1",

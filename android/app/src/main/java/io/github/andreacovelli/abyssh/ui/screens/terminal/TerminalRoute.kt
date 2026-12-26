@@ -15,6 +15,9 @@ internal data class TerminalRoute(val hostId: Long?, val localShell: Boolean) {
         else -> false
     }
 
+    /** Whether this route's screen offers the tab of [spec]: in [stripMode] its tab strip has every tab. */
+    fun offers(spec: TabSpec, stripMode: Boolean): Boolean = stripMode || owns(spec)
+
     fun tabsIn(tabs: List<TabSession>): List<TabSession> = tabs.filter { owns(it.spec) }
 
     companion object {

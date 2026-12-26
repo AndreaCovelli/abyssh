@@ -21,6 +21,9 @@ class GhosttyBridge {
     // Moves the Kitty images of terminal [from] into the new terminal [to]; see TerminalEmulator.open.
     external fun nativeCarryImages(from: Long, to: Long)
 
+    // Moves the notifications and progress of terminal [from] that nothing read yet into the new terminal [to].
+    external fun nativeCarryNotifications(from: Long, to: Long)
+
     // Big-endian triples of image key, transmission and revision. Null means nothing changed.
     external fun nativeImageIndex(handle: Long, force: Boolean): ByteArray?
     external fun nativeExportImage(handle: Long, key: Long): ByteArray?
@@ -50,6 +53,28 @@ class GhosttyBridge {
     external fun nativePollPwd(handle: Long): String?
     external fun nativePollClipboard(handle: Long): ByteArray?
     external fun nativeDrainBellCount(handle: Long): Int
+
+    // Big-endian: count, then per notification the flags byte (bit 0 close request, bit 1
+    // activation report, bit 2 close report request, bit 3 no focus on a tap), the
+    // length-prefixed UTF-8 id, title, and body, and the expiry in milliseconds, 0 for
+    // never and -1 when unset. Null means none.
+    external fun nativeDrainNotifications(handle: Long): ByteArray?
+
+    // Drops the notifications and progress nothing read yet, and those still unfinished.
+    external fun nativeResetNotifications(handle: Long)
+
+    // The OSC 9;4 progress since the last call, as [state, percent] pairs, oldest first: the last report that doesn't
+    // depend on an earlier one, then the last that does. States: 0 remove, 1 set, 2 error, 3 indeterminate, 4 pause;
+    // percent is -1 when the state has none. Null means no report.
+    external fun nativePollProgress(handle: Long): IntArray?
+
+    // Reads the notifications, progress, and kitty queries in [data] without drawing it.
+    external fun nativeScanNotifications(handle: Long, data: ByteArray)
+
+    // Replies to kitty notification queries, and close reports of the notifications dropped before the app read them,
+    // which nativeDrainPtyWrites leaves out. Null means none.
+    external fun nativeDrainKittyReplies(handle: Long): ByteArray?
+
     external fun nativeSetColorScheme(handle: Long, scheme: Int)
     external fun nativeSetDefaultColors(
         handle: Long,

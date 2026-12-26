@@ -76,7 +76,7 @@ internal class EchoPredictions(
     }
 
     private fun publish(snapshot: TerminalSnapshot) {
-        // A tmux window counts bells on each publication. Only host output can ring a new one.
+        // Only host output can ring a new bell.
         state.update { it.copy(snapshot = snapshot, bellCount = 0) }
         onPublished()
     }

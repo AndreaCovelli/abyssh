@@ -72,12 +72,13 @@ class TmuxControlCommandsTest {
                     "my vim",
                 ),
             ),
-            TmuxControlCommands.parseWindows(listOf("@4 0 1 %9 40 23 $layout my vim")),
+            TmuxControlCommands.parseWindows(listOf("@4 0 1 %9 40 23 $layout $layout my vim")),
         )
     }
 
     @Test
     fun parsesWindowsAndNewWindowReplies() {
+        val split = "b25d,81x23,0,0{40x23,0,0,8,40x23,41,0,9}"
         assertEquals(
             listOf(
                 TmuxWindow(
@@ -89,13 +90,20 @@ class TmuxControlCommandsTest {
                     "vim",
                 ),
                 TmuxWindow(0, true, 0, TmuxWindowLayout.single(0, TmuxPaneSize(40, 6)), 1, ""),
-                TmuxWindow(3, false, 7, TmuxWindowLayout.single(7, TmuxPaneSize(80, 23)), 2, "build logs"),
+                TmuxWindow(
+                    3,
+                    false,
+                    7,
+                    TmuxWindowLayout.single(7, TmuxPaneSize(80, 23)).copy(covered = setOf(6)),
+                    2,
+                    "build logs",
+                ),
             ),
             TmuxControlCommands.parseWindows(
                 listOf(
-                    "@0 1 1 %0 40 6 broken ",
-                    "@3 2 0 %7 80 23 broken build logs",
-                    "@4 0 0 %9 40 23 b25d,81x23,0,0{40x23,0,0,8,40x23,41,0,9} vim",
+                    "@0 1 1 %0 40 6 broken broken ",
+                    "@3 2 0 %7 80 23 b25e,80x23,0,0,7 b25d,81x23,0,0{40x23,0,0,7,40x23,41,0,6} build logs",
+                    "@4 0 0 %9 40 23 $split $split vim",
                     "garbage",
                 ),
             ),
