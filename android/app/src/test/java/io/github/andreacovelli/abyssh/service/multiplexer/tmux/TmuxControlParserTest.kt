@@ -41,9 +41,22 @@ class TmuxControlParserTest {
         assertEquals(0, output.paneId)
         assertEquals("\u001b[?2004h\u001b[01;32mandrea\u001b[00m:~\$ ", String(output.data, Charsets.UTF_8))
         assertEquals(TmuxControlEvent.Reply(emptyList(), failed = false), events[5])
-        assertEquals(TmuxControlEvent.LayoutChanged(0, "f25d,40x6,0,0,0"), events[6])
+        assertEquals(TmuxControlEvent.LayoutChanged(0, "f25d,40x6,0,0,0", "f25d,40x6,0,0,0"), events[6])
         assertEquals(TmuxControlEvent.Reply(listOf("@0 1 %0 40 6"), failed = false), events[7])
         assertEquals(8, events.size)
+    }
+
+    @Test
+    fun aLayoutChangeTellsWhatAZoomedWindowShowsAndHas() {
+        val full = "8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}"
+
+        assertEquals(
+            listOf(
+                TmuxControlEvent.LayoutChanged(0, visible = "b25d,80x24,0,0,0", full = full),
+                TmuxControlEvent.LayoutChanged(0, visible = full, full = full),
+            ),
+            parse("%layout-change @0 $full b25d,80x24,0,0,0 *Z\r\n%layout-change @0 $full\r\n"),
+        )
     }
 
     @Test

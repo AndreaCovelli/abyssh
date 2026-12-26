@@ -6,9 +6,6 @@ import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxPaneSize
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxWindow
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxWindowLayout
 
-// How much of a pane's output waits for its tab, for the notifications in it.
-private const val MAX_EARLY_BYTES = 64 * 1024
-
 /** What [TmuxWindowBindings] asks of the tabs; the control session passes each call to the main thread. */
 internal interface TmuxWindowTabs {
     fun open(windowId: Int, select: Boolean)
@@ -51,6 +48,9 @@ internal class TmuxWindowBinding(val view: TmuxPaneView, var shown: Boolean, var
 
     fun shows(paneId: Int): Boolean = layout?.pane(paneId) != null
 
+    /** Whether [paneId] is in the tab's window, also while a zoomed pane covers it. */
+    fun has(paneId: Int): Boolean = layout?.let { paneId in it.paneIds } == true
+
     /** Labels the tab with [window]'s number and name, and has [tabs] give it that number, when they changed. */
     fun nameAfter(window: TmuxWindow?, tabs: TmuxWindowTabs) {
         window ?: return
@@ -72,8 +72,9 @@ internal class TmuxWindowBinding(val view: TmuxPaneView, var shown: Boolean, var
  * windows, and fills each pane in from `capture-pane` when it appears or its size
  * changes. The panes of a tab nothing has shown yet are captured once the tab is shown, so
  * attaching to a session with many windows downloads only the windows the user looks at;
- * until then their output is only read for notifications. When the user wants hidden
- * output paused, tmux sends nothing for those panes, nor for a quiet tab's.
+ * until then their output is only read for notifications, as is that of the panes a zoomed
+ * one covers. When the user wants hidden output paused, tmux sends nothing for the panes of
+ * those tabs, nor for a quiet tab's.
  *
  * When only a pane's height changes, as when the keyboard
  * shows or hides, its terminal keeps the history and only the screens are captured.
@@ -94,7 +95,10 @@ internal class TmuxWindowBindings(
     private val requested = mutableSetOf<Int>()
 
     // What panes have printed before a tab shows them, as while a new window's tab opens.
-    private val early = mutableMapOf<Int, ByteArray>()
+    private val early = TmuxEarlyOutput()
+
+    // Counts the times the panes were forgotten, since when an older list of windows means nothing.
+    private var generation = 0
 
     private val captures: TmuxPaneCaptures =
         TmuxPaneCaptures(
@@ -178,8 +182,8 @@ internal class TmuxWindowBindings(
         return (binding.windowId ?: return null) to (binding.activePane ?: return null)
     }
 
-    /** Whether pane [paneId] is in the window [view] shows. */
-    fun shows(view: TmuxPaneView, paneId: Int): Boolean = bindings.any { it.view === view && it.shows(paneId) }
+    /** Whether pane [paneId] is in the window [view] shows, also while a zoomed pane covers it. */
+    fun has(view: TmuxPaneView, paneId: Int): Boolean = bindings.any { it.view === view && it.has(paneId) }
 
     /** The user picked pane [paneId] in [view]'s window; tmux reports the change back, which then changes nothing. */
     fun selectPane(view: TmuxPaneView, paneId: Int) {
@@ -218,7 +222,7 @@ internal class TmuxWindowBindings(
         val layout = binding.layout ?: return
         val activePane = binding.activePane ?: return
         if (binding.held) {
-            layout.panes.forEach { pause(binding, it.paneId) }
+            layout.paneIds.forEach { pause(binding, it) }
             return
         }
         if (!attached()) return
@@ -256,13 +260,15 @@ internal class TmuxWindowBindings(
     }
 
     /**
-     * After a reconnect, every pane is captured again, and laid out only from a new list of
-     * windows, which comes after tmux has said which session this is.
+     * After a reconnect, or once tmux shows another session, every pane is captured again,
+     * and laid out only from a list of windows asked for from now on, which comes after tmux
+     * has said which session this is.
      */
     fun forgetPanes() {
+        generation++
         windows = emptyMap()
         bindings.forEach { binding ->
-            binding.layout?.panes?.forEach { binding.view.outputSkipped(it.paneId) }
+            binding.layout?.paneIds?.forEach(binding.view::outputSkipped)
             binding.layout = null
             binding.activePane = null
             binding.captured.clear()
@@ -274,14 +280,14 @@ internal class TmuxWindowBindings(
     }
 
     fun output(paneId: Int, data: ByteArray) {
-        val binding = bindings.firstOrNull { it.shows(paneId) }
+        val binding = bindings.firstOrNull { it.has(paneId) }
         if (binding == null) {
-            val all = (early[paneId] ?: byteArrayOf()) + data
-            early[paneId] = all.copyOfRange((all.size - MAX_EARLY_BYTES).coerceAtLeast(0), all.size)
+            early.add(paneId, data)
             return
         }
         val view = binding.view
-        if (!binding.shown || captures.pending(paneId)) view.scanOutput(paneId, data) else view.paneOutput(paneId, data)
+        val drawn = binding.shown && binding.shows(paneId) && !captures.pending(paneId)
+        if (drawn) view.paneOutput(paneId, data) else view.scanOutput(paneId, data)
     }
 
     /**
@@ -289,20 +295,24 @@ internal class TmuxWindowBindings(
      * continues. A held tab's pane stays paused, as when this client paused it.
      */
     fun paused(paneId: Int) {
-        val binding = bindings.firstOrNull { it.shows(paneId) }
+        val binding = bindings.firstOrNull { it.has(paneId) }
         if (binding?.held == true) {
             binding.paused += paneId
             return
         }
         link.send(TmuxControlCommands.continuePane(paneId))
-        binding ?: return
+        if (binding == null) {
+            early.skip(paneId)
+            return
+        }
         binding.view.outputSkipped(paneId)
-        if (binding.shown) captures.seed(paneId)
+        if (binding.shown && binding.shows(paneId)) captures.seed(paneId)
     }
 
-    fun layoutChanged(windowId: Int, layout: String) {
+    /** Window [windowId] now shows the layout [visible], and has the panes of [full], as [TmuxLayout.parse] reads them. */
+    fun layoutChanged(windowId: Int, visible: String, full: String) {
         val binding = bindings.firstOrNull { it.windowId == windowId } ?: return
-        val parsed = TmuxLayout.parse(layout)
+        val parsed = TmuxLayout.parse(visible, full)
         // A pane that was split off becomes the active one, which only a new list reports.
         val activePane = binding.activePane?.takeIf { parsed?.pane(it) != null }
         if (parsed == null || activePane == null) {
@@ -314,8 +324,9 @@ internal class TmuxWindowBindings(
     }
 
     fun listWindows() {
+        val asked = generation
         link.send(TmuxControlCommands.LIST_WINDOWS) { reply ->
-            if (!reply.failed) applyWindows(TmuxControlCommands.parseWindows(reply.lines))
+            if (asked == generation && !reply.failed) applyWindows(TmuxControlCommands.parseWindows(reply.lines))
         }
     }
 
@@ -325,7 +336,7 @@ internal class TmuxWindowBindings(
      */
     private fun applyWindows(list: List<TmuxWindow>) {
         windows = list.associateBy { it.id }
-        early.keys.retainAll(list.flatMap { window -> window.layout.panes.map { it.paneId } }.toSet())
+        early.keepOnly(list.flatMap { it.layout.paneIds }.toSet())
         list.firstOrNull { it.active }?.let { focusReports.windowChanged(it.id) }
         bindings.filter { binding -> binding.windowId.let { it != null && it !in windows } }.forEach { binding ->
             bindings -= binding
@@ -376,21 +387,20 @@ internal class TmuxWindowBindings(
             binding.activePane = activePane
             binding.view.showLayout(layout, activePane)
         }
-        val paneIds = layout.panes.map { it.paneId }.toSet()
-        binding.captured.keys.retainAll(paneIds)
+        // A covered pane is captured again once it shows.
+        binding.captured.keys.retainAll(layout.panes.map { it.paneId }.toSet())
         // A pane moved to another window must send its output there.
-        resume(binding, binding.paused - paneIds)
+        resume(binding, binding.paused - layout.paneIds)
+        if (binding.held) layout.paneIds.forEach { pause(binding, it) }
         layout.panes.forEach { pane ->
-            if (binding.held) {
-                pause(binding, pane.paneId)
-            } else if (binding.shown && binding.captured[pane.paneId] != pane.size) {
+            if (!binding.held && binding.shown && binding.captured[pane.paneId] != pane.size) {
                 val old = binding.captured.put(pane.paneId, pane.size)
                 // A pane whose full capture hasn't landed has no terminal to keep yet.
                 val kept = old != null && old.cols == pane.size.cols && !captures.pendingFull(pane.paneId)
                 if (kept) captures.resize(pane.paneId, old, pane.size) else captures.seed(pane.paneId)
             }
-            early.remove(pane.paneId)?.let { binding.view.scanOutput(pane.paneId, it) }
         }
+        layout.paneIds.forEach { early.moveTo(binding.view, it) }
     }
 
     /** Pauses pane [paneId] of [binding]'s held tab, unless it already is. */

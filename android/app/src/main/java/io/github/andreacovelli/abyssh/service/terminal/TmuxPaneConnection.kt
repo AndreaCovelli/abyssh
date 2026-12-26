@@ -27,7 +27,7 @@ internal class TmuxPaneConnection(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
     private val state: MutableStateFlow<SessionState>,
-    newEmulator: (paneId: Int, MutableStateFlow<SessionState>, () -> Unit) -> TerminalEmulator,
+    newEmulator: (paneId: Int, MutableStateFlow<SessionState>, (bells: Int) -> Unit) -> TerminalEmulator,
     val control: TmuxControlSession,
     windowId: Int?,
     snapshotIntervalMs: () -> Long = { DEFAULT_SNAPSHOT_INTERVAL_MS },

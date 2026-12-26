@@ -21,6 +21,7 @@ internal class TerminalAlerts(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
     private val handle: () -> Long,
+    private val publishTitle: (String) -> Unit,
     private val publish: (List<TerminalNotification>) -> Unit,
     private val onProgressChanged: (TerminalProgress?) -> Unit,
 ) {
@@ -32,10 +33,15 @@ internal class TerminalAlerts(
     /** Publishes what the output just written asked for. The terminal must be open. */
     fun read() {
         val handle = handle()
+        val reports = bridge.nativePollProgress(handle)
+        val notifications = bridge.nativeDrainNotifications(handle)
+        if (reports == null && notifications == null) return
+        // Their cards show the title, which the same output may have just set.
+        bridge.nativePollTitle(handle)?.let(publishTitle)
         val previous = progress
-        bridge.nativePollProgress(handle)?.let { update(TerminalProgress.next(progress, it)) }
+        reports?.let { update(TerminalProgress.next(previous, it)) }
         if (progress != previous) onProgressChanged(progress)
-        bridge.nativeDrainNotifications(handle)?.let { publish(decodeTerminalNotifications(it)) }
+        notifications?.let { publish(decodeTerminalNotifications(it)) }
     }
 
     /** Reads what [data] asks for without drawing it. The terminal must be open. */

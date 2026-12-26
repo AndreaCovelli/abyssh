@@ -50,8 +50,9 @@ internal class TerminalEmulator(
     private val publishClipboardText: (String) -> Unit,
     publishNotifications: (List<TerminalNotification>) -> Unit,
     private val scrollbackLimitBytes: () -> Int,
-    // Runs after each update to [state], as when a tmux pane's terminal feeds its window's view.
-    private val onPublished: () -> Unit = {},
+    // Runs after each update to [state] with the bells rung since the last one, as when a
+    // tmux pane's terminal feeds its window's view.
+    private val onPublished: (bells: Int) -> Unit = {},
     private val snapshotIntervalMs: () -> Long = { DEFAULT_SNAPSHOT_INTERVAL_MS },
     private val echoPredictionMode: () -> EchoPredictionMode = { EchoPredictionMode.Off },
     kittyImages: KittyImageStore? = null,
@@ -73,18 +74,15 @@ internal class TerminalEmulator(
         scope = scope,
         dispatcher = dispatcher,
         handle = { handle },
-        publish = { notifications ->
-            // A card can show the title, which the same output may have just set.
-            bridge.nativePollTitle(handle)?.let { polled ->
-                title = polled
-                state.update { it.copy(title = polled) }
-            }
-            publishNotifications(notifications)
+        publishTitle = { polled ->
+            title = polled
+            state.update { it.copy(title = polled) }
         },
+        publish = publishNotifications,
         // At once, since an image that is still loading holds back every snapshot.
         onProgressChanged = { progress ->
             state.update { it.copy(progress = progress) }
-            onPublished()
+            onPublished(0)
         },
     )
 
@@ -99,7 +97,7 @@ internal class TerminalEmulator(
             lastSnapshot.takeIf { isOpen }
         },
         state = state,
-        onPublished = onPublished,
+        onPublished = { onPublished(0) },
     )
 
     private val animationFrames = AnimationFrames(
@@ -357,7 +355,7 @@ internal class TerminalEmulator(
                     )
                 }
             }
-            onPublished()
+            onPublished(bellCount)
         } catch (e: Exception) {
             Log.e(TAG, "emitSnapshot failed", e)
         }
@@ -375,7 +373,7 @@ internal class TerminalEmulator(
     private fun publishMetadata() {
         val bellCount = pollMetadata()
         state.update { it.copy(title = title, pwd = pwd, bellCount = bellCount, progress = alerts.progress) }
-        onPublished()
+        onPublished(bellCount)
     }
 
     private fun publishClipboard(text: String) {

@@ -7,9 +7,11 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+private const val FULL = "0000,7x2,0,0{3x2,0,0,1,3x2,4,0,2}"
+
 class TmuxWindowPanesTest {
     // Two panes side by side, columns 0-2 and 4-6, with 10x20 pixel cells.
-    private val layout = TmuxLayout.parse("0000,7x2,0,0{3x2,0,0,1,3x2,4,0,2}")!!
+    private val layout = TmuxLayout.parse(FULL)!!
 
     @Test
     fun `a press picks the pane under it and a drag stays with it`() = runTest {
@@ -85,5 +87,61 @@ class TmuxWindowPanesTest {
         panes.sendTo(2, "report".toByteArray())
 
         assertEquals(listOf(2 to "report"), sent)
+    }
+
+    @Test
+    fun `progress and other updates without a bell don't ring the last one again`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val window = MutableStateFlow(SessionState())
+        lateinit var pane: MutableStateFlow<SessionState>
+        lateinit var publish: (Int) -> Unit
+        val panes = TmuxWindowPanes(
+            scope = backgroundScope,
+            dispatcher = dispatcher,
+            state = window,
+            newEmulator = { _, state, onPublished ->
+                pane = state
+                publish = onPublished
+                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {}, {}, { 0 }, onPublished)
+            },
+            sendKeys = { _, _ -> },
+            selectPane = {},
+            snapshotIntervalMs = { 0 },
+        )
+        panes.showLayout(TmuxLayout.parse("0000,3x2,0,0,1")!!, activePane = 1, runId = "run")
+
+        pane.value = SessionState(snapshot = textSnapshot("$ ", cols = 3), bellCount = 1)
+        publish(1)
+        assertEquals(1, window.value.bellCount)
+
+        pane.value = pane.value.copy(progress = TerminalProgress(TerminalProgress.SET, 40))
+        publish(0)
+        assertEquals(0, window.value.bellCount)
+        assertEquals(40, window.value.progress?.percent)
+    }
+
+    @Test
+    fun `a zoomed pane covers the others without closing them`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val created = mutableListOf<Int>()
+        val panes = TmuxWindowPanes(
+            scope = backgroundScope,
+            dispatcher = dispatcher,
+            state = MutableStateFlow(SessionState()),
+            newEmulator = { paneId, state, onPublished ->
+                created += paneId
+                TerminalEmulator(GhosttyBridge(), backgroundScope, dispatcher, state, {}, {}, { 0 }, onPublished)
+            },
+            sendKeys = { _, _ -> },
+            selectPane = {},
+        )
+        panes.showLayout(layout, activePane = 1, runId = "run")
+        panes.showLayout(TmuxLayout.parse("0000,7x2,0,0,1", FULL)!!, activePane = 1, runId = "run")
+        panes.showLayout(layout, activePane = 1, runId = "run")
+        assertEquals(listOf(1, 2), created)
+
+        panes.showLayout(TmuxLayout.parse("0000,7x2,0,0,1")!!, activePane = 1, runId = "run")
+        panes.showLayout(layout, activePane = 1, runId = "run")
+        assertEquals(listOf(1, 2, 2), created)
     }
 }

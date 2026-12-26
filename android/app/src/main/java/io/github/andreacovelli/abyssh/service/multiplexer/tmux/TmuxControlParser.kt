@@ -33,8 +33,11 @@ internal sealed interface TmuxControlEvent {
     /** Window [windowId] is now named [name]. */
     data class WindowRenamed(val windowId: Int, val name: String) : TmuxControlEvent
 
-    /** Window [windowId] has a new layout, so its panes may have new sizes. */
-    data class LayoutChanged(val windowId: Int, val layout: String) : TmuxControlEvent
+    /**
+     * Window [windowId] has a new layout, so its panes may have new sizes. [visible] shows
+     * only the zoomed pane, at its zoomed size, while one is zoomed; [full] has every pane.
+     */
+    data class LayoutChanged(val windowId: Int, val visible: String, val full: String) : TmuxControlEvent
 
     /** This client is now attached to session [sessionId], named [name]. */
     data class SessionChanged(val sessionId: Int, val name: String) : TmuxControlEvent
@@ -177,9 +180,8 @@ internal class TmuxControlParser {
 
             "%layout-change" -> {
                 val windowId = args.getOrNull(1)?.let(::windowId) ?: return null
-                // The visible layout, which shows a zoomed pane at its zoomed size.
-                val layout = args.getOrNull(3) ?: args.getOrNull(2) ?: return null
-                TmuxControlEvent.LayoutChanged(windowId, layout)
+                val full = args.getOrNull(2) ?: return null
+                TmuxControlEvent.LayoutChanged(windowId, visible = args.getOrNull(3) ?: full, full = full)
             }
 
             "%session-changed" -> {

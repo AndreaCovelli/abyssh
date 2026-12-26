@@ -270,7 +270,7 @@ internal class TmuxControlSession(
 
     /** Sends [data] to pane [paneId] of [view]'s window. */
     fun sendKeys(view: TmuxPaneView, paneId: Int, data: ByteArray) = onThread {
-        if (!attached || data.isEmpty() || !windows.shows(view, paneId)) return@onThread
+        if (!attached || data.isEmpty() || !windows.has(view, paneId)) return@onThread
         link.sendAll(TmuxControlCommands.sendKeys(paneId, data))
     }
 
@@ -453,7 +453,7 @@ internal class TmuxControlSession(
 
             is TmuxControlEvent.WindowRenamed -> windows.windowRenamed(event.windowId, event.name)
 
-            is TmuxControlEvent.LayoutChanged -> windows.layoutChanged(event.windowId, event.layout)
+            is TmuxControlEvent.LayoutChanged -> windows.layoutChanged(event.windowId, event.visible, event.full)
 
             is TmuxControlEvent.Pause -> windows.paused(event.paneId)
 

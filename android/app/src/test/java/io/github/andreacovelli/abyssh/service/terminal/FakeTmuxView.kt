@@ -12,6 +12,9 @@ internal class FakeTmuxView : TmuxPaneView {
     val output = mutableListOf<ByteArray>()
     val scanned = mutableListOf<ByteArray>()
 
+    // What was scanned, and the gaps, in order.
+    val scans = mutableListOf<String>()
+
     // The pane fills and focus reports, in order.
     val calls = mutableListOf<String>()
 
@@ -57,10 +60,12 @@ internal class FakeTmuxView : TmuxPaneView {
 
     override fun scanOutput(paneId: Int, data: ByteArray) {
         scanned += data
+        scans += "scan $paneId ${data.take(8)}"
     }
 
     override fun outputSkipped(paneId: Int) {
         skipped += paneId
+        scans += "skip $paneId"
     }
 
     val skipped = mutableListOf<Int>()

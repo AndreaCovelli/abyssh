@@ -8,10 +8,8 @@ import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxPassthrough
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxWindowLayout
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 
 // Cancels the sequence a parser is in.
 private const val CAN: Byte = 0x18
@@ -23,15 +21,15 @@ private const val CAN: Byte = 0x18
  * [selectPane]. Every call runs on the tab's session thread, [dispatcher].
  */
 internal class TmuxWindowPanes(
-    private val scope: CoroutineScope,
-    private val dispatcher: CoroutineDispatcher,
+    scope: CoroutineScope,
+    dispatcher: CoroutineDispatcher,
     private val state: MutableStateFlow<SessionState>,
     // The terminal of the given pane, which publishes to the given state and calls the given function after each update.
-    private val newEmulator: (paneId: Int, MutableStateFlow<SessionState>, () -> Unit) -> TerminalEmulator,
+    private val newEmulator: (paneId: Int, MutableStateFlow<SessionState>, (bells: Int) -> Unit) -> TerminalEmulator,
     private val sendKeys: (paneId: Int, data: ByteArray) -> Unit,
     private val selectPane: (paneId: Int) -> Unit,
     // The shortest time between two compositions of the window, read each time one is due.
-    private val snapshotIntervalMs: () -> Long = { DEFAULT_SNAPSHOT_INTERVAL_MS },
+    snapshotIntervalMs: () -> Long = { DEFAULT_SNAPSHOT_INTERVAL_MS },
     // Runs each time something starts showing the window after nothing did.
     private val onShown: () -> Unit = {},
 ) : TabTerminals {
@@ -41,6 +39,14 @@ internal class TmuxWindowPanes(
         private var scanned = false
         private var redrawn = false
         private var cut = false
+        private var viewers = 0
+
+        /** Tells the terminal how many things show it. */
+        fun setViewers(count: Int) {
+            repeat(count - viewers) { emulator.addViewer() }
+            repeat(viewers - count) { emulator.removeViewer() }
+            viewers = count
+        }
 
         /** The terminal was drawn again from a capture, so it no longer knows what sequence the output is in. */
         fun redrawn() {
@@ -87,10 +93,7 @@ internal class TmuxWindowPanes(
     // The window's number and name, which the tab shows as its title instead of the pane's.
     private var windowLabel: String? = null
 
-    // Bells the panes rang since the window was last composed, and when that was.
-    private var pendingBells = 0
-    private var lastComposeAtMs: Long? = null
-    private var composeScheduled = false
+    private val pace = TmuxWindowPace(scope, dispatcher, snapshotIntervalMs, ::compose)
 
     // The pane a drag started in, which gets the rest of the drag.
     private var pointerPane: Int? = null
@@ -108,14 +111,15 @@ internal class TmuxWindowPanes(
     }
 
     /**
-     * Shows [layout] with [activePane] active: panes it leaves out close, and new ones wait
-     * for [showPane]. Another [runId] than the last means that the panes' programs are new
-     * ones, though tmux may number their panes the same.
+     * Shows [layout] with [activePane] active: panes the window no longer has close, those a
+     * zoomed one covers are only read for notifications, and new ones wait for [showPane].
+     * Another [runId] than the last means that the panes' programs are new ones, though tmux
+     * may number their panes the same.
      */
     fun showLayout(layout: TmuxWindowLayout, activePane: Int, runId: String) {
         this.layout = layout
         this.activePane = activePane
-        val paneIds = layout.panes.map { it.paneId }.toSet()
+        val paneIds = layout.paneIds
         panes.keys.filter { it !in paneIds }.forEach { paneId -> panes.remove(paneId)?.emulator?.destroy() }
         if (runId != this.runId) {
             this.runId = runId
@@ -125,6 +129,7 @@ internal class TmuxWindowPanes(
             }
         }
         paneIds.filter { it !in panes }.forEach { paneId -> panes[paneId] = newPane(paneId) }
+        syncViewers()
         compose()
     }
 
@@ -261,14 +266,19 @@ internal class TmuxWindowPanes(
 
     override fun addViewer() {
         viewers++
-        panes.values.forEach { it.emulator.addViewer() }
+        syncViewers()
         if (viewers == 1) onShown()
     }
 
     override fun removeViewer() {
         if (viewers == 0) return
         viewers--
-        panes.values.forEach { it.emulator.removeViewer() }
+        syncViewers()
+    }
+
+    /** Passes the window's viewers on to its panes, but for those a zoomed one covers, which nothing shows. */
+    private fun syncViewers() = panes.forEach { (paneId, pane) ->
+        pane.setViewers(if (paneId in layout?.covered.orEmpty()) 0 else viewers)
     }
 
     override fun setColorScheme(isDark: Boolean) {
@@ -288,45 +298,21 @@ internal class TmuxWindowPanes(
         activePane = null
         runId = null
         pointerPane = null
-        pendingBells = 0
+        pace.reset()
     }
 
     private fun newPane(paneId: Int): Pane {
         val paneState = MutableStateFlow(SessionState())
-        lateinit var pane: Pane
-        val emulator = newEmulator(paneId, paneState) { onPanePublished(pane) }
-        pane = Pane(emulator, paneState)
+        val emulator = newEmulator(paneId, paneState, pace::panePublished)
         isDark?.let(emulator::setColorScheme)
         colors?.let(emulator::setDefaultColors)
-        repeat(viewers) { emulator.addViewer() }
-        return pane
+        return Pane(emulator, paneState)
     }
 
     private fun select(paneId: Int) {
         activePane = paneId
         selectPane(paneId)
         compose()
-    }
-
-    /**
-     * Composes the window after [pane] published, now if a frame has passed since the last
-     * composition and otherwise once it has, so panes that publish together compose once.
-     */
-    private fun onPanePublished(pane: Pane) {
-        pendingBells += pane.state.value.bellCount
-        val elapsed = lastComposeAtMs?.let { monotonicMillis() - it }
-        val interval = snapshotIntervalMs()
-        if (elapsed == null || elapsed >= interval) {
-            compose()
-            return
-        }
-        if (composeScheduled) return
-        composeScheduled = true
-        scope.launch(dispatcher) {
-            delay((interval - elapsed).coerceAtLeast(1L))
-            composeScheduled = false
-            compose()
-        }
     }
 
     /** Publishes the window to the tab, with the bells the panes rang since the last time. */
@@ -342,9 +328,7 @@ internal class TmuxWindowPanes(
             state.update { it.copy(progress = progress) }
             return
         }
-        val bellCount = pendingBells
-        pendingBells = 0
-        lastComposeAtMs = monotonicMillis()
+        val bellCount = pace.composed()
         state.update {
             it.copy(
                 snapshot = snapshot,

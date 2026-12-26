@@ -58,6 +58,19 @@ class TmuxLayoutTest {
     }
 
     @Test
+    fun aZoomedPaneCoversTheOthers() {
+        val full = "8205,80x24,0,0{40x24,0,0,0,39x24,41,0,1}"
+
+        val zoomed = TmuxLayout.parse(visible = "b25d,80x24,0,0,0", full = full)
+        assertEquals(TmuxWindowLayout(80, 24, listOf(TmuxPaneRect(0, 0, 0, 80, 24)), covered = setOf(1)), zoomed)
+        assertEquals(setOf(0, 1), zoomed?.paneIds)
+
+        assertEquals(TmuxLayout.parse(full), TmuxLayout.parse(visible = full, full = full))
+        assertEquals(TmuxLayout.parse(full), TmuxLayout.parse(visible = full, full = "nonsense"))
+        assertNull(TmuxLayout.parse(visible = "nonsense", full = full))
+    }
+
+    @Test
     fun rejectsSizesLargerThanATmuxWindow() {
         assertEquals(10_000, TmuxLayout.parse("abcd,10000x6,0,0,0")?.cols)
         assertNull(TmuxLayout.parse("abcd,10001x6,0,0,0"))

@@ -32,6 +32,9 @@ class TerminalAlertsTest {
 
     // The tab's title as each batch of notifications arrived.
     private val titles = mutableListOf<String?>()
+
+    // The bells each update to the state came with.
+    private val bells = mutableListOf<Int>()
     private val scope = CoroutineScope(Dispatchers.Unconfined)
     private val terminal = TerminalEmulator(
         bridge = GhosttyBridge(),
@@ -44,6 +47,7 @@ class TerminalAlertsTest {
             titles += state.value.title
         },
         scrollbackLimitBytes = { 0 },
+        onPublished = { bells += it },
         snapshotIntervalMs = { 0 },
     )
 
@@ -194,6 +198,19 @@ class TerminalAlertsTest {
         print("\\e]2;New\\e\\\\e]9;Done\\e\\")
 
         assertEquals(listOf<String?>("New"), titles)
+    }
+
+    @Test
+    fun progressComesWithTheTitleSetNextToItAndWithoutTheLastBell() {
+        print("\\e]2;Old\\e\\\u0007")
+        terminal.requestSnapshot(force = true)
+        assertEquals(1, bells.last())
+
+        print("\\e]9;4;3\\e\\\\e]2;New\\e\\")
+
+        assertEquals("New", state.value.title)
+        assertNotNull(state.value.progress)
+        assertEquals(0, bells.last())
     }
 
     @Test

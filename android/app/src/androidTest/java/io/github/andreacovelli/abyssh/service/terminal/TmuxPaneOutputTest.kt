@@ -100,6 +100,18 @@ class TmuxPaneOutputTest {
     }
 
     @Test
+    fun aPaneNotifiesWhileAZoomedOneCoversIt() {
+        capture()
+        draw("\u001b]99;i=a:d=0;Build\u001b\\")
+
+        val full = "0000,80x24,0,0{40x24,0,0,$PANE,39x24,41,0,2}"
+        panes.showLayout(TmuxLayout.parse("0000,80x24,0,0,2", full)!!, activePane = 2, runId = "run")
+        scan("\u001b]99;i=a:p=body; done\u001b\\")
+
+        assertEquals(listOf("Build done"), notifications)
+    }
+
+    @Test
     fun aPaneTakesInputOnlyOnceItsScreenIsKnown() {
         scan("text")
         assertNull(panes.focused())
