@@ -42,6 +42,14 @@ data class TerminalProgress(val state: Int, val percent: Int?) {
             SET -> TerminalProgress(state, percent.coerceAtLeast(0))
             else -> TerminalProgress(state, percent.takeIf { it >= 0 } ?: previous?.percent)
         }
+
+        /** The progress after the [reports] of [GhosttyBridge.nativePollProgress]; a malformed record changes nothing. */
+        fun next(previous: TerminalProgress?, reports: IntArray): TerminalProgress? {
+            if (reports.size % 2 != 0) return previous
+            return reports.asList().chunked(2).fold(previous) { progress, (state, percent) ->
+                next(progress, state, percent)
+            }
+        }
     }
 }
 

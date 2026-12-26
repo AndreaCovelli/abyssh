@@ -81,6 +81,12 @@ internal interface TmuxPaneView {
     /** Reads the notifications and progress in [data], which a capture on its way replaces on screen. */
     fun scanOutput(paneId: Int, data: ByteArray)
 
+    /**
+     * tmux left out some of pane [paneId]'s output, so a sequence the output so far left
+     * unfinished doesn't go on in the next.
+     */
+    fun outputSkipped(paneId: Int)
+
     /** Tells the active pane's program that it gained or lost the focus, if it asked for focus events. */
     fun sendFocus(focused: Boolean)
 }
@@ -224,10 +230,11 @@ internal class TmuxControlSession(
 
     /**
      * Binds [view] to window [windowId], or to a window that has no tab yet when null.
-     * Unless [shown], its panes are captured only once [setWindowVisibility] says it is.
+     * Unless [shown], its panes are captured only once [setWindowVisibility] says it is, and
+     * with [pauseHiddenOutput] on tmux sends nothing for them until then.
      */
-    fun attach(view: TmuxPaneView, windowId: Int?, shown: Boolean) = onThread {
-        windows.attach(view, windowId, shown)
+    fun attach(view: TmuxPaneView, windowId: Int?, shown: Boolean, pauseHiddenOutput: Boolean) = onThread {
+        windows.attach(view, windowId, shown, pauseHiddenOutput)
         reconnectWait.setHidden(windows.allQuiet)
     }
 
@@ -247,8 +254,8 @@ internal class TmuxControlSession(
     }
 
     /**
-     * Pauses the panes of [view]'s window until it has been [shown], and while [quiet] with
-     * [pauseHiddenOutput] on, then resumes and captures them. While every tab is quiet, the
+     * With [pauseHiddenOutput] on, pauses the panes of [view]'s window until it has been
+     * [shown], and while [quiet], then resumes and captures them. While every tab is quiet, the
      * connection sends keepalives less often and a failed reconnect waits for one to be shown.
      */
     fun setWindowVisibility(view: TmuxPaneView, shown: Boolean, quiet: Boolean, pauseHiddenOutput: Boolean) = onThread {

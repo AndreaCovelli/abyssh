@@ -19,6 +19,8 @@ const max_title_bytes = 4096;
 const max_body_bytes = 8192;
 const max_inflight = 32;
 const max_ready = 64;
+/// Close requests have their own limit, so no flood of notifications evicts one.
+const max_ready_closes = 1024;
 /// As in kitty, longer ids are cut to this length.
 const max_id_bytes = 512;
 
@@ -34,6 +36,11 @@ const Notification = struct {
     close_report: bool = false,
     /// 0 never expires, and -1 leaves it to Android.
     expire_ms: i32 = -1,
+    /// The start of a base64 group that a later chunk may finish, and whether it
+    /// belongs to the body.
+    group: [3]u8 = undefined,
+    group_len: u2 = 0,
+    group_in_body: bool = false,
 
     fn deinit(self: *Notification, allocator: std.mem.Allocator) void {
         allocator.free(self.id);
@@ -51,6 +58,42 @@ const Notification = struct {
         }
         if (metadataOption(osc.metadata, 'c') != null) self.close_report = osc.readOption(.c);
         if (metadataOption(osc.metadata, 'w') != null) self.expire_ms = osc.readOption(.w);
+    }
+
+    fn appendText(self: *Notification, allocator: std.mem.Allocator, in_body: bool, text: []const u8) !void {
+        const list = if (in_body) &self.body else &self.title;
+        const limit: usize = if (in_body) max_body_bytes else max_title_bytes;
+        if (list.items.len < limit) try list.appendSlice(allocator, text);
+    }
+
+    /// Decodes a chunk's payload. As in kitty, a program may split its text before or
+    /// after encoding it, so a group cut off at the end waits for the next chunk.
+    /// A payload that isn't base64 adds nothing.
+    fn appendBase64(self: *Notification, allocator: std.mem.Allocator, in_body: bool, payload: []const u8) !void {
+        if (self.group_in_body != in_body) try self.finishGroup(allocator);
+        const encoded = try std.mem.concat(allocator, u8, &.{ self.group[0..self.group_len], payload });
+        defer allocator.free(encoded);
+        self.group_len = 0;
+        const groups, const rest = .{ encoded[0 .. encoded.len / 4 * 4], encoded[encoded.len / 4 * 4 ..] };
+        const decoder = std.base64.standard.Decoder;
+        const text = try allocator.alloc(u8, decoder.calcSizeForSlice(groups) catch return);
+        defer allocator.free(text);
+        decoder.decode(text, groups) catch return;
+        try self.appendText(allocator, in_body, text);
+        @memcpy(self.group[0..rest.len], rest);
+        self.group_len = @intCast(rest.len);
+        self.group_in_body = in_body;
+    }
+
+    /// Decodes the group that no chunk finished, as when a program leaves out the padding.
+    fn finishGroup(self: *Notification, allocator: std.mem.Allocator) !void {
+        const encoded = self.group[0..self.group_len];
+        self.group_len = 0;
+        const decoder = std.base64.standard_no_pad.Decoder;
+        var text: [2]u8 = undefined;
+        const len = decoder.calcSizeForSlice(encoded) catch return;
+        decoder.decode(text[0..len], encoded) catch return;
+        try self.appendText(allocator, self.group_in_body, text[0..len]);
     }
 
     /// The flags byte nativeDrainNotifications sends.
@@ -78,6 +121,21 @@ const Notification = struct {
     }
 };
 
+/// The progress reports the app hasn't taken. An error, a pause, or an
+/// indeterminate state without a percentage keeps the one before it, so the last
+/// report alone may not say what to show.
+pub const ProgressReports = struct {
+    /// The last report that doesn't depend on an earlier one.
+    base: ?ProgressReport = null,
+    /// The last report, when it depends on the one before.
+    dependent: ?ProgressReport = null,
+
+    pub fn add(self: *ProgressReports, report: ProgressReport) void {
+        const independent = report.progress != null or report.state == .remove or report.state == .set;
+        if (independent) self.* = .{ .base = report } else self.dependent = report;
+    }
+};
+
 pub const TerminalNotifications = struct {
     allocator: std.mem.Allocator,
     /// Kitty notifications waiting for their last chunk. The one that has
@@ -85,8 +143,7 @@ pub const TerminalNotifications = struct {
     inflight: std.ArrayList(Notification) = .empty,
     ready: std.ArrayList(Notification) = .empty,
     responses: std.ArrayList(u8) = .empty,
-    /// The last progress report, until the app takes it.
-    progress: ?ProgressReport = null,
+    progress: ProgressReports = .{},
 
     pub fn init(allocator: std.mem.Allocator) TerminalNotifications {
         return .{ .allocator = allocator };
@@ -100,17 +157,24 @@ pub const TerminalNotifications = struct {
         self.responses.deinit(self.allocator);
     }
 
+    /// Drops everything collected so far.
+    pub fn reset(self: *TerminalNotifications) void {
+        const allocator = self.allocator;
+        self.deinit();
+        self.* = .init(allocator);
+    }
+
     /// Adds an OSC 9 or OSC 777 notification, copying its texts.
     pub fn add(self: *TerminalNotifications, title: []const u8, body: []const u8) !void {
         var notification: Notification = .{};
         errdefer notification.deinit(self.allocator);
         try notification.title.appendSlice(self.allocator, title);
         try notification.body.appendSlice(self.allocator, body);
-        try self.push(&self.ready, max_ready, notification);
+        try self.pushReady(notification);
     }
 
-    pub fn takeProgress(self: *TerminalNotifications) ?ProgressReport {
-        defer self.progress = null;
+    pub fn takeProgress(self: *TerminalNotifications) ProgressReports {
+        defer self.progress = .{};
         return self.progress;
     }
 
@@ -145,7 +209,7 @@ pub const TerminalNotifications = struct {
                 try self.responses.print(
                     a,
                     "\x1b]99;i={s}:p=?;a=report,focus:c=1:o=always:p=title,body,close,?:w=1\x1b\\",
-                    .{if (id.len == 0) "0" else id},
+                    .{replyId(id)},
                 );
             },
             .close => if (id.len > 0) {
@@ -154,15 +218,9 @@ pub const TerminalNotifications = struct {
                 chunks.deinit(a);
                 var notification: Notification = .{ .id = try a.dupe(u8, id), .close = true };
                 errdefer notification.deinit(a);
-                try self.push(&self.ready, max_ready, notification);
+                try self.pushReady(notification);
             },
-            .title, .body => {
-                // A payload that doesn't decode adds no text, but its chunk
-                // still counts: it may be the one that completes the notification.
-                const decoded: ?[]u8 = if (osc.readOption(.e)) decodeBase64(a, osc.payload) catch &.{} else null;
-                defer if (decoded) |text| a.free(text);
-                try self.addChunk(osc, id, kind == .body, decoded orelse osc.payload);
-            },
+            .title, .body => try self.addChunk(osc, id, kind == .body, osc.payload),
             // Not shown, but their chunk can still complete the notification.
             .icon, .buttons, .unknown => try self.addChunk(osc, id, false, ""),
             // Not advertised: the bridge doesn't know what is still on screen.
@@ -170,22 +228,33 @@ pub const TerminalNotifications = struct {
         }
     }
 
-    fn addChunk(self: *TerminalNotifications, osc: Osc99, id: []const u8, is_body: bool, text: []const u8) !void {
+    fn addChunk(self: *TerminalNotifications, osc: Osc99, id: []const u8, in_body: bool, payload: []const u8) !void {
         const a = self.allocator;
+        // Chunks without an id join only when nothing with an id comes between
+        // them, as in kitty, or they could join another program's.
+        if (id.len > 0) {
+            var unnamed = self.takeInflight("") orelse Notification{};
+            unnamed.deinit(a);
+        }
         var notification = self.takeInflight(id) orelse Notification{ .id = try a.dupe(u8, id) };
         errdefer notification.deinit(a);
         notification.readOptions(osc);
-        const list = if (is_body) &notification.body else &notification.title;
-        const limit: usize = if (is_body) max_body_bytes else max_title_bytes;
-        if (list.items.len < limit) try list.appendSlice(a, text);
+        if (osc.readOption(.e)) {
+            try notification.appendBase64(a, in_body, payload);
+        } else {
+            try notification.finishGroup(a);
+            try notification.appendText(a, in_body, payload);
+        }
 
-        // Without an id, no later chunk can add to it.
-        if (id.len > 0 and !osc.readOption(.d)) {
-            try self.push(&self.inflight, max_inflight, notification);
-        } else if (notification.title.items.len == 0 and notification.body.items.len == 0) {
+        if (!osc.readOption(.d)) {
+            try self.pushInflight(notification);
+            return;
+        }
+        try notification.finishGroup(a);
+        if (notification.title.items.len == 0 and notification.body.items.len == 0) {
             notification.deinit(a);
         } else {
-            try self.push(&self.ready, max_ready, notification);
+            try self.pushReady(notification);
         }
     }
 
@@ -196,13 +265,34 @@ pub const TerminalNotifications = struct {
         return null;
     }
 
-    /// Appends the notification to `list`, in place of the first when it is full.
-    fn push(self: *TerminalNotifications, list: *std.ArrayList(Notification), limit: usize, notification: Notification) !void {
-        if (list.items.len >= limit) {
-            var first = list.orderedRemove(0);
+    /// Adds an unfinished notification, in place of the first when there are too many.
+    fn pushInflight(self: *TerminalNotifications, notification: Notification) !void {
+        if (self.inflight.items.len >= max_inflight) {
+            var first = self.inflight.orderedRemove(0);
             first.deinit(self.allocator);
         }
-        try list.append(self.allocator, notification);
+        try self.inflight.append(self.allocator, notification);
+    }
+
+    /// Adds a finished notification or a close request, in place of the first of its
+    /// kind when there are too many. A program that asked to hear when the dropped
+    /// notification closes hears so, since it will never show.
+    fn pushReady(self: *TerminalNotifications, notification: Notification) !void {
+        var count: usize = 0;
+        var first: usize = 0;
+        for (self.ready.items, 0..) |queued, index| {
+            if (queued.close != notification.close) continue;
+            if (count == 0) first = index;
+            count += 1;
+        }
+        if (count >= @as(usize, if (notification.close) max_ready_closes else max_ready)) {
+            var dropped = self.ready.orderedRemove(first);
+            defer dropped.deinit(self.allocator);
+            if (dropped.close_report) {
+                self.responses.print(self.allocator, "\x1b]99;i={s}:p=close;\x1b\\", .{replyId(dropped.id)}) catch {};
+            }
+        }
+        try self.ready.append(self.allocator, notification);
     }
 
     /// The finished notifications the way nativeDrainNotifications sends them, or
@@ -226,7 +316,7 @@ pub const TerminalNotifications = struct {
         for (self.ready.items) |notification| try notification.encode(writer);
     }
 
-    /// Query replies to write back to the pty, or null.
+    /// Query replies and close reports to write back to the pty, or null.
     /// The caller frees the returned slice.
     pub fn takeResponses(self: *TerminalNotifications) ?[]u8 {
         if (self.responses.items.len == 0) return null;
@@ -244,7 +334,7 @@ pub const ScanStream = ghostty.Stream(struct {
     pub fn vt(self: *@This(), comptime action: ghostty.StreamAction.Tag, value: ghostty.StreamAction.Value(action)) void {
         switch (action) {
             .show_desktop_notification => self.notifications.add(value.title, value.body) catch {},
-            .progress_report => self.notifications.progress = value,
+            .progress_report => self.notifications.progress.add(value),
             else => {},
         }
     }
@@ -268,31 +358,21 @@ fn readId(metadata: []const u8, buffer: *[max_id_bytes]u8) []const u8 {
     return buffer[0..len];
 }
 
+/// What a reply calls a notification: its id, or `0` when it has none.
+fn replyId(id: []const u8) []const u8 {
+    return if (id.len == 0) "0" else id;
+}
+
 /// Returns the value of the first `key=value` field in the raw metadata, or
-/// null when the key is absent.
+/// null when the key is absent. Spaces around either don't count, as in readOption.
 fn metadataOption(metadata: []const u8, key: u8) ?[]const u8 {
     var it = std.mem.splitScalar(u8, metadata, ':');
     while (it.next()) |field| {
-        if (field.len >= 2 and field[0] == key and field[1] == '=') return field[2..];
+        const separator = std.mem.indexOfScalar(u8, field, '=') orelse continue;
+        const name = std.mem.trim(u8, field[0..separator], &std.ascii.whitespace);
+        if (std.mem.eql(u8, name, &.{key})) return std.mem.trim(u8, field[separator + 1 ..], &std.ascii.whitespace);
     }
     return null;
-}
-
-fn decodeBase64(a: std.mem.Allocator, payload: []const u8) ![]u8 {
-    const decoders = [_]std.base64.Base64Decoder{
-        std.base64.standard.Decoder,
-        std.base64.standard_no_pad.Decoder,
-    };
-    for (decoders) |decoder| {
-        const size = decoder.calcSizeForSlice(payload) catch continue;
-        const decoded = try a.alloc(u8, size);
-        decoder.decode(decoded, payload) catch {
-            a.free(decoded);
-            continue;
-        };
-        return decoded;
-    }
-    return error.BadBase64;
 }
 
 const testing = std.testing;
@@ -335,6 +415,10 @@ const TestTerminal = struct {
             try testing.expectEqual(notification.expire_ms, try reader.takeInt(i32, .big));
         }
         try testing.expectEqual(bytes.len, reader.seek);
+    }
+
+    fn expectProgress(self: *TestTerminal, expected: ProgressReports) !void {
+        try testing.expectEqualDeep(expected, self.notifications.takeProgress());
     }
 
     fn expectResponse(self: *TestTerminal, expected: ?[]const u8) !void {
@@ -382,9 +466,18 @@ test "the latest progress report is taken once" {
     var t: TestTerminal = .init();
     defer t.deinit();
     t.feed("\x1b]9;4;1;40\x1b\\\x1b]9;4;2;80\x1b\\");
-    try testing.expectEqualDeep(ProgressReport{ .state = .@"error", .progress = 80 }, t.notifications.takeProgress());
-    try testing.expectEqual(null, t.notifications.takeProgress());
+    try t.expectProgress(.{ .base = .{ .state = .@"error", .progress = 80 } });
+    try t.expectProgress(.{});
     try t.expectNotifications(&.{});
+}
+
+test "a progress report without a percentage keeps the one it depends on" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]9;4;1;40\x1b\\\x1b]9;4;4\x1b\\\x1b]9;4;2\x1b\\");
+    try t.expectProgress(.{ .base = .{ .state = .set, .progress = 40 }, .dependent = .{ .state = .@"error" } });
+    t.feed("\x1b]9;4;1;40\x1b\\\x1b]9;4;0;\x1b\\\x1b]9;4;2\x1b\\");
+    try t.expectProgress(.{ .base = .{ .state = .remove }, .dependent = .{ .state = .@"error" } });
 }
 
 test "a full queue drops the oldest notification" {
@@ -397,6 +490,53 @@ test "a full queue drops the oldest notification" {
         notification.* = .{ .title = "Kept" };
     }
     try t.expectNotifications(&expected);
+}
+
+test "a full queue keeps every close, and reports the notifications it drops" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=up:p=close;\x1b\\\x1b]99;i=a:c=1;Dropped\x1b\\\x1b]99;c=1;Dropped\x1b\\");
+    var expected: [max_ready + 1]TestNotification = undefined;
+    expected[0] = .{ .flags = close_flag, .id = "up" };
+    for (expected[1..]) |*notification| {
+        t.feed("\x1b]99;;Kept\x1b\\");
+        notification.* = .{ .title = "Kept" };
+    }
+    try t.expectNotifications(&expected);
+    try t.expectResponse("\x1b]99;i=a:p=close;\x1b\\\x1b]99;i=0:p=close;\x1b\\");
+}
+
+test "chunks without an id join until one with an id comes" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;d=0;Title\x1b\\\x1b]99;p=body;Body\x1b\\\x1b]99;;Next\x1b\\");
+    t.feed("\x1b]99;d=0;Lost\x1b\\\x1b]99;i=a;Named\x1b\\\x1b]99;p=body;Alone\x1b\\");
+    try t.expectNotifications(&.{
+        .{ .title = "Title", .body = "Body" },
+        .{ .title = "Next" },
+        .{ .id = "a", .title = "Named" },
+        .{ .body = "Alone" },
+    });
+}
+
+test "spaces around a key or its value don't count" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99; i = a : w = 5000 : c=1: a =report;Title\x1b\\");
+    try t.expectNotifications(&.{
+        .{ .flags = report_flag | close_report_flag, .id = "a", .title = "Title", .expire_ms = 5000 },
+    });
+}
+
+test "a reset drops everything collected" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=a:d=0;Old\x1b\\\x1b]9;Done\x1b\\\x1b]9;4;1;40\x1b\\\x1b]99;p=?;\x1b\\");
+    t.notifications.reset();
+    t.feed("\x1b]99;i=a;New\x1b\\");
+    try t.expectNotifications(&.{.{ .id = "a", .title = "New" }});
+    try t.expectProgress(.{});
+    try t.expectResponse(null);
 }
 
 test "chunks under one id complete on the default done flag" {
@@ -429,6 +569,21 @@ test "a base64 payload decodes" {
     defer t.deinit();
     t.feed("\x1b]99;e=1;SGVsbG8=\x1b\\\x1b]99;e=1;SGVsbG8\x1b\\");
     try t.expectNotifications(&.{ .{ .title = "Hello" }, .{ .title = "Hello" } });
+}
+
+test "base64 split across chunks decodes, whether it was split before or after encoding" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=a:d=0:e=1;SGV\x1b\\\x1b]99;i=a:e=1;sbG8=\x1b\\");
+    t.feed("\x1b]99;i=b:d=0:e=1;SGVsbG8=\x1b\\\x1b]99;i=b:e=1;IQ==\x1b\\");
+    t.feed("\x1b]99;i=c:d=0:e=1;SGk\x1b\\\x1b]99;i=c:d=0:p=body:e=1;Qm9\x1b\\\x1b]99;i=c:p=body:e=1;keQ\x1b\\");
+    t.feed("\x1b]99;i=d:d=0:e=1;SGk\x1b\\\x1b]99;i=d; there\x1b\\");
+    try t.expectNotifications(&.{
+        .{ .id = "a", .title = "Hello" },
+        .{ .id = "b", .title = "Hello!" },
+        .{ .id = "c", .title = "Hi", .body = "Body" },
+        .{ .id = "d", .title = "Hi there" },
+    });
 }
 
 const capabilities = "a=report,focus:c=1:o=always:p=title,body,close,?:w=1\x1b\\";
@@ -608,7 +763,8 @@ test "running out of memory loses notifications but leaks nothing" {
             defer notifications.deinit();
             try notifications.add("Title", "Body");
             try notifications.handle(.{ .metadata = "i=a:d=0", .payload = "Title", .terminator = .st });
-            try notifications.handle(.{ .metadata = "i=a:p=body:e=1", .payload = "SGVsbG8=", .terminator = .st });
+            try notifications.handle(.{ .metadata = "i=a:d=0:p=body:e=1", .payload = "SGVsb", .terminator = .st });
+            try notifications.handle(.{ .metadata = "i=a:p=body:e=1", .payload = "G8=", .terminator = .st });
             try notifications.handle(.{ .metadata = "i=a:p=close", .payload = "", .terminator = .st });
             allocator.free(notifications.drain() orelse return error.OutOfMemory);
         }

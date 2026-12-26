@@ -60,14 +60,19 @@ class GhosttyBridge {
     // never and -1 when unset. Null means none.
     external fun nativeDrainNotifications(handle: Long): ByteArray?
 
-    // The latest OSC 9;4 progress: [state, percent]. States: 0 remove, 1 set, 2 error, 3 indeterminate, 4 pause;
-    // percent is -1 when the state has none. Null means nothing changed since the last call.
+    // Drops the notifications and progress nothing read yet, and those still unfinished.
+    external fun nativeResetNotifications(handle: Long)
+
+    // The OSC 9;4 progress since the last call, as [state, percent] pairs, oldest first: the last report that doesn't
+    // depend on an earlier one, then the last that does. States: 0 remove, 1 set, 2 error, 3 indeterminate, 4 pause;
+    // percent is -1 when the state has none. Null means no report.
     external fun nativePollProgress(handle: Long): IntArray?
 
     // Reads the notifications, progress, and kitty queries in [data] without drawing it.
     external fun nativeScanNotifications(handle: Long, data: ByteArray)
 
-    // Replies to kitty notification queries, which nativeDrainPtyWrites leaves out. Null means none.
+    // Replies to kitty notification queries, and close reports of the notifications dropped before the app read them,
+    // which nativeDrainPtyWrites leaves out. Null means none.
     external fun nativeDrainKittyReplies(handle: Long): ByteArray?
 
     external fun nativeSetColorScheme(handle: Long, scheme: Int)

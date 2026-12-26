@@ -82,4 +82,17 @@ class TerminalNotificationsTest {
         assertEquals(0, next(set, TerminalProgress.SET, -1))
         assertNull(TerminalProgress.next(set, TerminalProgress.REMOVE, -1))
     }
+
+    @Test
+    fun `progress reports apply in order, and a malformed record changes nothing`() {
+        val set = TerminalProgress(TerminalProgress.SET, 50)
+        fun next(vararg reports: Int) = TerminalProgress.next(set, reports)
+
+        assertEquals(TerminalProgress(TerminalProgress.ERROR, 40), next(1, 40, 2, -1))
+        assertEquals(TerminalProgress(TerminalProgress.ERROR, null), next(0, -1, 2, -1))
+        assertEquals(TerminalProgress(TerminalProgress.PAUSE, 50), next(4, -1))
+        for (malformed in listOf(intArrayOf(), intArrayOf(0), intArrayOf(0, -1, 2))) {
+            assertEquals(set, TerminalProgress.next(set, malformed))
+        }
+    }
 }

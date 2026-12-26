@@ -11,8 +11,12 @@ internal object TmuxPaneResize {
     private const val CSI = "\u001b["
     private const val SAVE_CURSOR = "\u001b7"
 
-    /** A request for the cursor position, which the terminal answers with [cursorRow]. */
-    val CURSOR_REPORT: ByteArray = "${CSI}6n".toByteArray(Charsets.US_ASCII)
+    /**
+     * A request for the cursor position, which the terminal answers with [cursorRow]. The
+     * CAN before it cancels a sequence the pane's output left unfinished, which the ESC
+     * would end as if it were complete.
+     */
+    val CURSOR_REPORT: ByteArray = "\u0018${CSI}6n".toByteArray(Charsets.US_ASCII)
 
     // How many lines of history past those that may move are checked.
     private const val CHECKED_ROWS = 8

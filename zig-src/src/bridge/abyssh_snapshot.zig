@@ -418,7 +418,7 @@ fn abysshProgressReport(
     handler: *ghostty.TerminalStream.Handler,
     report: ghostty.osc.Command.ProgressReport,
 ) void {
-    terminalFromHandler(handler).notifications.progress = report;
+    terminalFromHandler(handler).notifications.progress.add(report);
 }
 
 fn abysshTitleChanged(handler: *ghostty.TerminalStream.Handler) void {
@@ -606,7 +606,7 @@ fn abyssh_destroy_terminal(handle: c.jlong) void {
     if (terminal.title) |buf| allocator.free(buf);
     if (terminal.pwd) |buf| allocator.free(buf);
     if (terminal.clipboard) |buf| allocator.free(buf);
-    if (terminal.scan) |*scan| scan.deinit();
+    discardScan(terminal);
     terminal.notifications.deinit();
     terminal.render_state.deinit(allocator);
     terminal.stream.deinit();
@@ -656,6 +656,14 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     const source = abysshFromHandle(from) orelse return;
     const target = abysshFromHandle(to) orelse return;
     std.mem.swap(terminal_notifications.TerminalNotifications, &source.notifications, &target.notifications);
+}
+
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeResetNotifications(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) void {
+    _ = env;
+    _ = thiz;
+    const terminal = abysshFromHandle(handle) orelse return;
+    discardScan(terminal);
+    terminal.notifications.reset();
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeImageIndex(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, force: c.jboolean) callconv(.c) c.jbyteArray {
@@ -833,8 +841,16 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativePollProgress(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jintArray {
     _ = thiz;
     const terminal = abysshFromHandle(handle) orelse return null;
-    const report = (terminal.notifications.takeProgress() orelse return null).cval();
-    return jni_util.newIntArray(env, &[_]c.jint{ report.state, report.progress });
+    const reports = terminal.notifications.takeProgress();
+    var record: [4]c.jint = undefined;
+    var len: usize = 0;
+    for ([_]@TypeOf(reports.base){ reports.base, reports.dependent }) |entry| {
+        const report = (entry orelse continue).cval();
+        record[len..][0..2].* = .{ report.state, report.progress };
+        len += 2;
+    }
+    if (len == 0) return null;
+    return jni_util.newIntArray(env, record[0..len]);
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeScanNotifications(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, data: c.jbyteArray) callconv(.c) void {
@@ -1600,13 +1616,16 @@ fn abyssh_write_remote(handle: c.jlong, data_ptr: [*c]const u8, data_len: usize)
     const terminal = abysshFromHandle(handle) orelse return;
     if (data_ptr == null or data_len == 0) return;
     const data = data_ptr[0..data_len];
-    // The next scan starts afresh, without a sequence the last one left unfinished.
-    if (terminal.scan) |*scan| {
-        scan.deinit();
-        terminal.scan = null;
-    }
+    // The next scan starts afresh. TmuxWindowPanes hands each parser the sequence the
+    // other one left unfinished.
+    discardScan(terminal);
     terminal.notifications.feed(&terminal.stream, data);
     update_render_state(terminal);
+}
+
+fn discardScan(terminal: *AbysshTerminal) void {
+    if (terminal.scan) |*scan| scan.deinit();
+    terminal.scan = null;
 }
 
 fn abyssh_resize(handle: c.jlong, cols: c.jint, rows: c.jint, cell_width: c.jint, cell_height: c.jint) void {

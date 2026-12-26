@@ -17,7 +17,7 @@ class TmuxWindowBindingsTest {
     @Test
     fun attachingCapturesOnlyTheShownTab() {
         val first = FakeTmuxView()
-        bindings.attach(first, windowId = null, shown = true)
+        bindings.attach(first, windowId = null, shown = true, pauseHiddenOutput = false)
 
         answerWindows(window(1, active = true, pane = 1), window(2, active = false, pane = 2))
 
@@ -28,12 +28,12 @@ class TmuxWindowBindingsTest {
 
     @Test
     fun aTabNothingHasShownKeepsItsPanesPausedUntilShown() {
-        bindings.attach(FakeTmuxView(), windowId = null, shown = true)
+        bindings.attach(FakeTmuxView(), windowId = null, shown = true, pauseHiddenOutput = false)
         answerWindows(window(1, active = true, pane = 1), window(2, active = false, pane = 2))
         sink.clear()
         val hidden = FakeTmuxView()
 
-        bindings.attach(hidden, windowId = 2, shown = false)
+        bindings.attach(hidden, windowId = 2, shown = false, pauseHiddenOutput = true)
 
         assertEquals(listOf(TmuxControlCommands.pausePane(2)), sink.sent)
         sink.clear()
@@ -45,9 +45,55 @@ class TmuxWindowBindingsTest {
     }
 
     @Test
+    fun aTabNothingHasShownIsOnlyScannedUntilShownWhenHiddenOutputIsNotPaused() {
+        val hidden = FakeTmuxView()
+        bindings.attach(hidden, windowId = 1, shown = false, pauseHiddenOutput = false)
+        answerWindows(window(1, active = true, pane = 1))
+        bindings.output(1, byteArrayOf(1))
+
+        assertEquals(emptyList<Int>(), sink.captured())
+        assertTrue(sink.sent.none { it == TmuxControlCommands.pausePane(1) })
+        assertEquals(listOf(1.toByte()), hidden.scanned.map { it.single() })
+
+        bindings.show(hidden)
+        assertEquals(listOf(1), sink.captured())
+        answerCapture(1, TmuxPaneSize(80, 24))
+        bindings.output(1, byteArrayOf(2))
+
+        assertEquals(listOf(2.toByte()), hidden.output.map { it.single() })
+    }
+
+    @Test
+    fun aPaneTmuxPausesContinuesWithoutACaptureUntilItsTabIsShown() {
+        val hidden = FakeTmuxView()
+        bindings.attach(hidden, windowId = 1, shown = false, pauseHiddenOutput = false)
+        answerWindows(window(1, active = true, pane = 1))
+        sink.clear()
+
+        bindings.paused(1)
+
+        assertEquals(listOf(TmuxControlCommands.continuePane(1)), sink.sent)
+        assertEquals(listOf(1), hidden.skipped)
+    }
+
+    @Test
+    fun outputIsSkippedWhileAPaneIsPausedAndAcrossAReconnect() {
+        val view = shownWindow()
+        answerCapture(1, TmuxPaneSize(80, 24))
+
+        bindings.setQuiet(view, quiet = true, pauseHiddenOutput = true)
+        assertTrue(view.skipped.isEmpty())
+        bindings.setQuiet(view, quiet = false, pauseHiddenOutput = true)
+        assertEquals(listOf(1), view.skipped)
+
+        bindings.forgetPanes()
+        assertEquals(listOf(1, 1), view.skipped)
+    }
+
+    @Test
     fun tmuxPausingAHiddenTabsPaneLeavesItPaused() {
         val hidden = FakeTmuxView()
-        bindings.attach(hidden, windowId = 1, shown = false)
+        bindings.attach(hidden, windowId = 1, shown = false, pauseHiddenOutput = true)
         answerWindows(window(1, active = true, pane = 1))
         sink.clear()
 
@@ -195,7 +241,7 @@ class TmuxWindowBindingsTest {
     @Test
     fun detachingResumesThePanesTheTabPaused() {
         val hidden = FakeTmuxView()
-        bindings.attach(hidden, windowId = 1, shown = false)
+        bindings.attach(hidden, windowId = 1, shown = false, pauseHiddenOutput = true)
         answerWindows(window(1, active = true, pane = 1))
         sink.clear()
 
@@ -208,8 +254,8 @@ class TmuxWindowBindingsTest {
     fun aWindowThatIsGoneClosesItsTab() {
         val first = FakeTmuxView()
         val second = FakeTmuxView()
-        bindings.attach(first, windowId = 1, shown = true)
-        bindings.attach(second, windowId = 2, shown = true)
+        bindings.attach(first, windowId = 1, shown = true, pauseHiddenOutput = false)
+        bindings.attach(second, windowId = 2, shown = true, pauseHiddenOutput = false)
 
         answerWindows(window(1, active = true, pane = 1))
 
@@ -220,7 +266,7 @@ class TmuxWindowBindingsTest {
     fun nothingIsSentBeforeTmuxAttaches() {
         attached = false
 
-        bindings.attach(FakeTmuxView(), windowId = 1, shown = true)
+        bindings.attach(FakeTmuxView(), windowId = 1, shown = true, pauseHiddenOutput = false)
 
         assertTrue(sink.sent.isEmpty())
     }
@@ -250,7 +296,7 @@ class TmuxWindowBindingsTest {
 
     @Test
     fun aWindowThisClientCreatedOpensSelected() {
-        bindings.attach(FakeTmuxView(), windowId = 1, shown = true)
+        bindings.attach(FakeTmuxView(), windowId = 1, shown = true, pauseHiddenOutput = false)
 
         bindings.created(2)
         bindings.listWindows()
@@ -262,7 +308,7 @@ class TmuxWindowBindingsTest {
     @Test
     fun aTabIsLabelledWithItsWindowsNumberAndName() {
         val view = FakeTmuxView()
-        bindings.attach(view, windowId = null, shown = true)
+        bindings.attach(view, windowId = null, shown = true, pauseHiddenOutput = false)
 
         answerWindows(window(1, active = true, pane = 1, index = 3, name = "build logs"))
 
@@ -283,8 +329,8 @@ class TmuxWindowBindingsTest {
     fun tabsFollowTheWindowsNumbersOnlyWhenTheOrderChanges() {
         val first = FakeTmuxView()
         val second = FakeTmuxView()
-        bindings.attach(first, windowId = 1, shown = true)
-        bindings.attach(second, windowId = 2, shown = true)
+        bindings.attach(first, windowId = 1, shown = true, pauseHiddenOutput = false)
+        bindings.attach(second, windowId = 2, shown = true, pauseHiddenOutput = false)
 
         answerWindows(window(1, active = true, pane = 1, index = 5), window(2, active = false, pane = 2, index = 0))
         bindings.listWindows()
@@ -297,9 +343,9 @@ class TmuxWindowBindingsTest {
     fun tabsTakeTheirWindowsNumbersAndFollowARenumbering() {
         val first = FakeTmuxView()
         val second = FakeTmuxView()
-        bindings.attach(first, windowId = null, shown = true)
+        bindings.attach(first, windowId = null, shown = true, pauseHiddenOutput = false)
         answerWindows(window(4, active = true, pane = 1, index = 4), window(1, active = false, pane = 2, index = 1))
-        bindings.attach(second, windowId = 1, shown = false)
+        bindings.attach(second, windowId = 1, shown = false, pauseHiddenOutput = true)
 
         bindings.listWindows()
         answerWindows(window(4, active = true, pane = 1, index = 2), window(1, active = false, pane = 2, index = 1))
@@ -411,8 +457,8 @@ class TmuxWindowBindingsTest {
     private fun twoWindows(): Pair<FakeTmuxView, FakeTmuxView> {
         val first = FakeTmuxView()
         val second = FakeTmuxView()
-        bindings.attach(first, windowId = 1, shown = true)
-        bindings.attach(second, windowId = 2, shown = true)
+        bindings.attach(first, windowId = 1, shown = true, pauseHiddenOutput = false)
+        bindings.attach(second, windowId = 2, shown = true, pauseHiddenOutput = false)
         answerWindows(window(1, active = true, pane = 1), window(2, active = false, pane = 2))
         answerCapture(1, TmuxPaneSize(80, 24))
         answerCapture(2, TmuxPaneSize(80, 24))
@@ -425,7 +471,7 @@ class TmuxWindowBindingsTest {
     /** A tab showing window 1, an 80x24 pane 1, whose capture is on its way. */
     private fun shownWindow(): FakeTmuxView {
         val view = FakeTmuxView()
-        bindings.attach(view, windowId = 1, shown = true)
+        bindings.attach(view, windowId = 1, shown = true, pauseHiddenOutput = false)
         answerWindows(window(1, active = true, pane = 1))
         return view
     }

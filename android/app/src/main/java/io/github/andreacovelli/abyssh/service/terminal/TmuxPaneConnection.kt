@@ -54,7 +54,7 @@ internal class TmuxPaneConnection(
     private var quiet = false
     private var pauseHiddenOutput = false
 
-    // Whether anything has shown the tab yet; until then tmux sends nothing for its panes.
+    // Whether anything has shown the tab yet; until then its panes aren't captured.
     private var shown = false
 
     // Whether anything shows the tab now.
@@ -96,7 +96,7 @@ internal class TmuxPaneConnection(
                     }
                 }
             }
-            control.attach(this@TmuxPaneConnection, windowId, shown)
+            control.attach(this@TmuxPaneConnection, windowId, shown, pauseHiddenOutput)
             if (quiet) updateVisibility()
             if (visible) control.keepaliveProbe.setVisible(this@TmuxPaneConnection, true)
         }
@@ -157,7 +157,8 @@ internal class TmuxPaneConnection(
     }
 
     override fun showLayout(layout: TmuxWindowLayout, activePane: Int) {
-        onSessionThread { panes.showLayout(layout, activePane) }
+        val runId = control.runId
+        onSessionThread { panes.showLayout(layout, activePane, runId) }
     }
 
     override fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray) {
@@ -182,6 +183,10 @@ internal class TmuxPaneConnection(
     override fun paneOutput(paneId: Int, data: ByteArray) = queueOutput(data) { panes.paneOutput(paneId, data) }
 
     override fun scanOutput(paneId: Int, data: ByteArray) = queueOutput(data) { panes.scanOutput(paneId, data) }
+
+    override fun outputSkipped(paneId: Int) {
+        onSessionThread { panes.outputSkipped(paneId) }
+    }
 
     private fun queueOutput(data: ByteArray, write: () -> Unit) {
         val backlog = control.paneBacklog

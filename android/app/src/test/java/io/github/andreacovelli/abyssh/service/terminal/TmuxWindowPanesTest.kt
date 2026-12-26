@@ -25,7 +25,7 @@ class TmuxWindowPanesTest {
             sendKeys = { _, _ -> },
             selectPane = { selected += it },
         )
-        panes.showLayout(layout, activePane = 1)
+        panes.showLayout(layout, activePane = 1, runId = "run")
         panes.resize(TerminalGeometry(cols = 7, rows = 2, cellWidth = 10, cellHeight = 20))
 
         panes.pointer(55f, 5f, TerminalMouseAction.Press)
@@ -80,7 +80,7 @@ class TmuxWindowPanesTest {
             sendKeys = { paneId, data -> sent += paneId to data.decodeToString() },
             selectPane = {},
         )
-        panes.showLayout(layout, activePane = 1)
+        panes.showLayout(layout, activePane = 1, runId = "run")
 
         panes.sendTo(2, "report".toByteArray())
 

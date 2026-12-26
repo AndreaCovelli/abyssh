@@ -1,7 +1,9 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
+import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
+import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -17,6 +19,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+
+private const val TAB = "TerminalAlertsTest"
 
 /** The notifications of terminal programs, from the native library to Android's notification service. */
 @RunWith(AndroidJUnit4::class)
@@ -39,9 +43,11 @@ class TerminalAlertsTest {
 
     @Before
     fun openTerminal() {
-        InstrumentationRegistry.getInstrumentation().uiAutomation
-            .grantRuntimePermission(context.packageName, "android.permission.POST_NOTIFICATIONS")
-        manager.cancelAll()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        cancelCards()
         terminal.open()
     }
 
@@ -49,7 +55,7 @@ class TerminalAlertsTest {
     fun closeTerminal() {
         terminal.destroy()
         scope.cancel()
-        manager.cancelAll()
+        cancelCards()
     }
 
     private fun print(data: String) = terminal.writeRemote(data.replace("\\e", "\u001b").toByteArray())
@@ -87,7 +93,7 @@ class TerminalAlertsTest {
     fun progressIsPartOfTheStateUntilTheTerminalGoes() {
         print("\\e]9;4;1;40\\e\\\\e]9;4;2\\e\\")
         terminal.requestSnapshot(force = true)
-        assertEquals(TerminalProgress.ERROR, state.value.progress?.state)
+        assertEquals(TerminalProgress(TerminalProgress.ERROR, 40), state.value.progress)
 
         terminal.destroy()
 
@@ -125,6 +131,46 @@ class TerminalAlertsTest {
     }
 
     @Test
+    fun aTerminalOpenedByAScanShowsNothingUntilItIsOpened() {
+        terminal.destroy()
+        terminal.open(drawn = false)
+        terminal.alerts.scan("text\u001b]9;4;1;40\u001b\\\u001b]99;i=a:d=0;Build\u001b\\".toByteArray())
+        terminal.requestSnapshot(force = true)
+        assertEquals(TerminalProgress(TerminalProgress.SET, 40), state.value.progress)
+        assertNull(state.value.snapshot)
+
+        terminal.open(carry = true)
+        print("\\e]99;i=a:p=body;done\\e\\")
+        terminal.requestSnapshot(force = true)
+
+        assertNotNull(state.value.snapshot)
+        assertEquals(listOf(TerminalNotification("Build", "done", id = "a")), notifications)
+    }
+
+    @Test
+    fun aNewSessionsProgramsDoNotFinishTheOldOnesNotifications() {
+        print("\\e]9;4;1;40\\e\\\\e]99;i=a:d=0:c=1;Old\\e\\")
+        terminal.requestSnapshot(force = true)
+
+        terminal.alerts.forget()
+        assertNull(state.value.progress)
+        print("\\e]99;i=a;New\\e\\")
+        terminal.requestSnapshot(force = true)
+
+        assertEquals(listOf(TerminalNotification("New", "", id = "a")), notifications)
+    }
+
+    @Test
+    fun aHiddenTerminalNotifiesAtOnce() {
+        terminal.requestSnapshot(force = true)
+
+        print("\\e]9;Done\\e\\")
+        terminal.requestSnapshot()
+
+        assertEquals(listOf(TerminalNotification("", "Done")), notifications)
+    }
+
+    @Test
     fun progressGoesWhenNoReportFollows() {
         print("\\e]9;4;1;40\\e\\")
         terminal.requestSnapshot(force = true)
@@ -146,12 +192,12 @@ class TerminalAlertsTest {
     fun aPostedCardKeepsItsCloseReportUntilItsProgramClosesIt() {
         val notifier = TerminalNotifier(context, scope)
         val card = TerminalNotification("Build", "", id = "a", closeReport = true)
-        notifier.post("tab", "run", null, null, listOf(card))
+        notifier.post(TAB, "run", null, null, listOf(card))
         waitFor { cards().size == 1 }
 
         // TerminalNotifier reports a close through the intent Android returns here.
         assertNotNull(cards().single().notification.deleteIntent)
-        notifier.post("tab", "run", null, null, listOf(card.copy(close = true)))
+        notifier.post(TAB, "run", null, null, listOf(card.copy(close = true)))
 
         waitFor { cards().isEmpty() }
     }
@@ -160,17 +206,19 @@ class TerminalAlertsTest {
     fun aCardGoesAwayWhenItsTimeIsUpUnlessItIsPostedAgain() {
         val notifier = TerminalNotifier(context, scope)
         val card = TerminalNotification("Short", "", id = "a", expireMs = 2000)
-        notifier.post("tab", "run", null, null, listOf(card, card.copy(id = "b"), card.copy(id = "b", expireMs = -1)))
+        notifier.post(TAB, "run", null, null, listOf(card, card.copy(id = "b"), card.copy(id = "b", expireMs = -1)))
         waitFor { cards().size == 2 }
 
         waitFor { cards().size == 1 }
         Thread.sleep(1000)
 
-        assertEquals("terminal:tab::b", cards().single().tag)
+        assertEquals("terminal:$TAB::b", cards().single().tag)
     }
 
-    // Without the summary Android adds when an app has several.
-    private fun cards() = manager.activeNotifications.filter { it.tag.orEmpty().startsWith("terminal:") }
+    // Only this test's, since the app on a phone may show some of its own.
+    private fun cards() = manager.activeNotifications.filter { it.tag.orEmpty().startsWith("terminal:$TAB:") }
+
+    private fun cancelCards() = cards().forEach { manager.cancel(it.tag, it.id) }
 
     private fun waitFor(seconds: Int = 10, condition: () -> Boolean) {
         val deadline = System.nanoTime() + seconds * 1_000_000_000L

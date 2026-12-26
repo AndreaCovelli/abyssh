@@ -55,6 +55,12 @@ internal class FakeTmuxView : TmuxPaneView {
         scanned += data
     }
 
+    override fun outputSkipped(paneId: Int) {
+        skipped += paneId
+    }
+
+    val skipped = mutableListOf<Int>()
+
     override fun sendFocus(focused: Boolean) {
         calls += "sendFocus $focused"
     }

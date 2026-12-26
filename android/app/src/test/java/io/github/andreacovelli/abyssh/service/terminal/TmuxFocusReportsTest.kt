@@ -186,5 +186,5 @@ class TmuxFocusReportsTest {
     private fun reply(failed: Boolean = false) = TmuxControlEvent.Reply(emptyList(), failed)
 
     private fun binding(view: TmuxPaneView, windowId: Int) =
-        TmuxWindowBinding(view, shown = true).also { it.windowId = windowId }
+        TmuxWindowBinding(view, shown = true, pauseHiddenOutput = false).also { it.windowId = windowId }
 }

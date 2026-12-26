@@ -74,7 +74,7 @@ internal class TerminalEmulator(
         dispatcher = dispatcher,
         handle = { handle },
         publish = publishNotifications,
-        onProgressExpired = { if (isOpen) publishMetadata() },
+        onProgressChanged = { if (isOpen) publishMetadata() },
     )
 
     /** What the user types, drawn before the host echoes it, for the connections that turn it on. */
@@ -116,6 +116,8 @@ internal class TerminalEmulator(
     private val imageReader = ImageSnapshotReader(bridge)
     private val persistence = kittyImages?.let { KittyImagePersistence(it, bridge) }
 
+    private var drawn = true
+
     val isOpen: Boolean get() = handle != 0L
 
     /**
@@ -123,8 +125,14 @@ internal class TerminalEmulator(
      * [carry], the new terminal keeps the old one's Kitty images, progress, and unfinished
      * notifications, for a remote session that outlived the old terminal, as tmux does: its
      * programs believe the terminal still has their images, so they never send them again.
+     * Unless [drawn], only [alerts] reads the output, and nothing shows until the next open.
      */
-    fun open(carry: Boolean = false, imagePrefix: String? = null, uncertain: ImageScope? = null) {
+    fun open(
+        carry: Boolean = false,
+        imagePrefix: String? = null,
+        uncertain: ImageScope? = null,
+        drawn: Boolean = true,
+    ) {
         val pending = persistence?.checking == true
         val carried = carry && isOpen && !pending && imagePrefix == persistence?.prefix
         val created = bridge.nativeCreate(geometry.cols, geometry.rows, scrollbackLimitBytes())
@@ -133,6 +141,7 @@ internal class TerminalEmulator(
         destroy(keepImages = carried, keepAlerts = carry)
         check(created != 0L) { "Native terminal creation failed" }
         handle = created
+        this.drawn = drawn
         // A new terminal knows only its grid. Without the cell size its pixel size is 0,
         // so wheel events land on the first cell and Kitty images get 1-pixel cells.
         applyGeometry()
@@ -246,10 +255,12 @@ internal class TerminalEmulator(
 
     /** Publishes a snapshot now when [force] or a frame has passed, and otherwise schedules one. */
     fun requestSnapshot(force: Boolean = false) {
-        if (!isOpen) return
-        // Nothing shows the terminal, so publish only its title and bell, now and then.
+        if (!isOpen || !drawn) return
+        // Nothing shows the terminal, so publish only its title and bell, now and then, and
+        // its notifications at once, before the phone sleeps again.
         // The first snapshot still goes out, because the pane appears only once there is one.
         if (!viewers.isShown && lastSnapshot != null) {
+            alerts.read()
             viewers.onHiddenOutput()
             return
         }
