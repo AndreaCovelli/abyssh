@@ -168,6 +168,10 @@ class TerminalSessionEngine internal constructor(
     // row, until the next mouse event; see TmuxDragConfinement.
     private var tmuxEdgeScroll: Job? = null
 
+    // Whether the steps of a fling scroll this tab, on the session thread. Only a finger or
+    // wheel scroll here lets them, until a key, a jump, or leaving the tab ends the fling.
+    private var takesFling = false
+
     // What the program heard of the focus, on the session thread; a tmux window's tab
     // leaves that to its control session.
     private val focusGate = FocusGate()
@@ -275,6 +279,7 @@ class TerminalSessionEngine internal constructor(
 
     fun removeViewer() {
         scope.launch(dispatcher) {
+            takesFling = false
             terminals.removeViewer()
             quietWhenHidden.removeViewer()
         }
@@ -297,24 +302,30 @@ class TerminalSessionEngine internal constructor(
 
     /**
      * Scrolls the terminal under pixel ([x], [y]), or sends its program wheel events or
-     * arrow keys. A [momentum] step, from a fling, reaches a program only capped.
+     * arrow keys. A step of a [fling] reaches a program only capped, and one with nothing
+     * left to scroll after it cancels the fling, so that it doesn't run on unseen.
      */
-    fun scroll(delta: Int, x: Float, y: Float, momentum: Boolean = false) {
+    fun scroll(delta: Int, x: Float, y: Float, fling: Job? = null) {
         if (delta == 0) return
         scope.launch(dispatcher) {
-            val target = terminals.pointer(x, y, action = null) ?: return@launch
-            if (!bridge.nativeScroll(
-                    target.emulator.handle,
-                    delta,
-                    x - target.xPx,
-                    y - target.yPx,
-                    momentum,
-                )
-            ) {
+            if (fling == null) takesFling = true
+            val target = if (takesFling) terminals.pointer(x, y, action = null) else null
+            if (target == null) {
+                fling?.cancel()
                 return@launch
             }
-            target.flush()
-            target.emulator.requestSnapshot(force = true)
+            val result = bridge.nativeScroll(
+                target.emulator.handle,
+                delta,
+                x - target.xPx,
+                y - target.yPx,
+                momentum = fling != null,
+            )
+            if (result == ScrollResult.REFUSED || result == ScrollResult.REACHED_END) fling?.cancel()
+            if (result == ScrollResult.SCROLLED || result == ScrollResult.REACHED_END) {
+                target.flush()
+                target.emulator.requestSnapshot(force = true)
+            }
         }
     }
 
@@ -325,6 +336,7 @@ class TerminalSessionEngine internal constructor(
      */
     fun scrollToActive() {
         scope.launch(dispatcher) {
+            takesFling = false
             val target = terminals.focused() ?: return@launch
             if (bridge.nativeScrollToActive(target.emulator.handle)) target.emulator.requestSnapshot(force = true)
         }
@@ -339,6 +351,7 @@ class TerminalSessionEngine internal constructor(
     fun scrollBy(delta: Int, unit: ScrollUnit) {
         if (delta == 0) return
         scope.launch(dispatcher) {
+            takesFling = false
             val target = terminals.focused() ?: return@launch
             val emulator = target.emulator
             val moved = when (unit) {
@@ -355,6 +368,7 @@ class TerminalSessionEngine internal constructor(
     }
 
     fun scrollToScreenRow(screenRow: Int) = onFocused { target ->
+        takesFling = false
         bridge.nativeScrollToScreenRow(target.emulator.handle, screenRow - target.row)
     }
 

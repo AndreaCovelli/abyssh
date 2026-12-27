@@ -4,6 +4,7 @@ import android.view.ViewConfiguration
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.splineBasedDecay
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -30,6 +31,7 @@ import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
@@ -43,6 +45,7 @@ import kotlin.math.round
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /** Rows scrolled per mouse wheel notch, as in most desktop terminals. */
@@ -62,9 +65,6 @@ private const val MAX_TAPS_IN_A_ROW = 3
 
 /** A two-finger tap must lift within this many long-press timeouts. */
 private const val TWO_FINGER_TAP_TIMEOUTS = 2
-
-/** Rows to scroll at a point; [momentum] marks a step of a fling after the finger lifted. */
-internal data class TerminalScrollDelta(val delta: Int, val x: Float, val y: Float, val momentum: Boolean = false)
 
 /** What the canvas calls back for pointer input; see [TerminalCanvas] for each. */
 internal class TerminalCanvasCallbacks(
@@ -216,7 +216,7 @@ private enum class DragMode {
 internal class TerminalCanvasGestures(
     private val env: State<TerminalGestureEnv>,
     private val config: TerminalGestureConfig,
-    private val scroll: (TerminalScrollDelta) -> Unit,
+    private val scrollRequests: TerminalScrollRequests,
 ) {
     /**
      * True while a selection drag held at the canvas edge scrolls the viewport. The
@@ -227,7 +227,10 @@ internal class TerminalCanvasGestures(
 
     private val taps = TapCounter()
 
-    /** The fling running after a one-finger scroll lifted, until it slows to a stop or a touch stops it. */
+    /**
+     * The fling running after a one-finger scroll lifted, until it slows to a stop, or a
+     * touch or whoever takes its steps stops it.
+     */
     private var fling: Job? = null
 
     val modifier: Modifier = Modifier
@@ -253,7 +256,7 @@ internal class TerminalCanvasGestures(
                 if (rows != 0) {
                     remainder -= rows
                     val p = env.value.toSnapshot(change.position)
-                    scroll(TerminalScrollDelta(rows, p.x, p.y))
+                    scrollRequests.add(TerminalScrollDelta(rows, p.x, p.y))
                 }
                 change.consume()
             }
@@ -284,10 +287,13 @@ internal class TerminalCanvasGestures(
     /**
      * Keeps scrolling after the finger lifts at [velocityY] snapshot pixels a second,
      * slowing as Android lists do. The steps go to the terminal under [position]. A
-     * full-screen program gets only a few rows a frame, for about a second.
+     * full-screen program gets only a few rows a frame, for about a second. It ends with
+     * the last whole row, since a tap while it runs only stops it.
      */
     private fun startFling(scope: CoroutineScope, velocityY: Float, position: Offset) {
         fling = scope.launch {
+            val job = coroutineContext.job
+            val end = config.flingDecay.calculateTargetValue(0f, velocityY)
             var lastValue = 0f
             var rows = 0f
             AnimationState(initialValue = 0f, initialVelocity = velocityY).animateDecay(config.flingDecay) {
@@ -297,8 +303,9 @@ internal class TerminalCanvasGestures(
                 val whole = rows.toInt()
                 if (whole != 0) {
                     rows -= whole
-                    scroll(TerminalScrollDelta(-whole, position.x, position.y, momentum = true))
+                    scrollRequests.add(TerminalScrollDelta(-whole, position.x, position.y, job))
                 }
+                if (abs(rows * cellHeight + end - value) < cellHeight) cancelAnimation()
             }
         }
     }
@@ -451,7 +458,7 @@ internal class TerminalCanvasGestures(
 
         private fun step() {
             if (direction == 0) return
-            scroll(TerminalScrollDelta(direction * rows, at.x, at.y))
+            scrollRequests.add(TerminalScrollDelta(direction * rows, at.x, at.y))
             nextStepAt = now + AUTO_SCROLL_INTERVAL_MS
         }
     }
@@ -560,7 +567,7 @@ internal class TerminalCanvasGestures(
         private val scrollArea = env.value.let { it.paneArea(it.cellAt(it.toSnapshot(down.position))) }
         private var lastPointerPos = down.position
         private var autoScrollDir = 0
-        private val velocity = VelocityTracker()
+        private val velocity = VelocityTracker().apply { addPointerInputChange(down) }
 
         /** How long to wait for the next event before [onTimeout], or null to wait for it. */
         fun timeoutMs(): Long? = when {
@@ -588,7 +595,7 @@ internal class TerminalCanvasGestures(
                     return
                 }
                 event.changes.firstOrNull { it.id == lastSinglePointerId }?.let { lift ->
-                    velocity.addPosition(lift.uptimeMillis, env.value.toSnapshot(lift.position))
+                    velocity.addPointerInputChange(lift)
                     lastPointerPos = lift.position
                 }
                 onRelease()
@@ -641,7 +648,7 @@ internal class TerminalCanvasGestures(
             }.coerceAtLeast(0f)
             val rows = (depth / current.cell.height).toInt().coerceIn(1, AUTO_SCROLL_MAX_ROWS)
             val at = current.keepIn(current.selection?.area, current.toSnapshot(pos))
-            scroll(TerminalScrollDelta(autoScrollDir * rows, at.x, at.y))
+            scrollRequests.add(TerminalScrollDelta(autoScrollDir * rows, at.x, at.y))
         }
 
         private fun onRelease() {
@@ -655,6 +662,7 @@ internal class TerminalCanvasGestures(
                 current.appDrag(TerminalMouseAction.Release, held.primary, current.toSnapshot(lastPointerPos))
             }
             if (releasedDragMode != DragMode.None) return
+            if (didScroll) scrollRequests.flush()
             if (didScroll && !didPinch) flingIfFast()
             val heldMs = lastEventUptime - down.uptimeMillis
             val twoFingerTap = didPinch &&
@@ -678,7 +686,8 @@ internal class TerminalCanvasGestures(
             val vy = v.y.coerceIn(-max, max)
             if (abs(vy) < config.minFlingVelocityPx || abs(v.y) <= abs(v.x)) return
             val current = env.value
-            startFling(flingScope, vy, current.keepIn(scrollArea, current.toSnapshot(lastPointerPos)))
+            val snapshotVy = current.toSnapshot(Offset(0f, vy)).y - current.toSnapshot(Offset.Zero).y
+            startFling(flingScope, snapshotVy, current.keepIn(scrollArea, current.toSnapshot(lastPointerPos)))
         }
 
         private fun onPinch(pressed: List<PointerInputChange>) {
@@ -751,7 +760,7 @@ internal class TerminalCanvasGestures(
             }
             stopAutoScroll()
             lastPointerPos = change.position
-            velocity.addPosition(change.uptimeMillis, pos)
+            velocity.addPointerInputChange(change)
             if (didDragGesture && verticalSwipe == null) {
                 val moved = pos - current.toSnapshot(down.position)
                 verticalSwipe = abs(moved.y) > abs(moved.x) * VERTICAL_INTENT_RATIO
@@ -762,7 +771,7 @@ internal class TerminalCanvasGestures(
                 dragRemainder -= delta
                 didScroll = true
                 val at = current.keepIn(scrollArea, pos)
-                scroll(TerminalScrollDelta(-delta, at.x, at.y))
+                scrollRequests.add(TerminalScrollDelta(-delta, at.x, at.y))
             }
             if (change.position != change.previousPosition) change.consume()
         }
