@@ -1,5 +1,7 @@
 package io.github.andreacovelli.abyssh.ui
 
+import androidx.compose.animation.core.calculateTargetValue
+import androidx.compose.animation.splineBasedDecay
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
@@ -43,7 +45,10 @@ class TerminalCanvasGestureTest {
     private val linkTaps = mutableListOf<String?>()
     private val clicks = mutableListOf<Offset>()
     private val scrolls = mutableListOf<Int>()
-    private val momentumScrolls = mutableListOf<Int>()
+    private val flingScrolls = mutableListOf<Int>()
+
+    // Whether the terminal stops a fling at its first step, as it does with nothing left to scroll.
+    private var refusesFlings = false
     private val selections = mutableListOf<TerminalSelection?>()
 
     private fun snapshot(appTracksMouse: Boolean, vararg rows: String): TerminalSnapshot {
@@ -76,7 +81,10 @@ class TerminalCanvasGestureTest {
                 },
                 onLinkTap = { _, _, url, noLink -> if (url == null) noLink() else linkTaps += url },
                 onPrimaryClick = { _, x, y -> clicks += Offset(x, y) },
-                onScroll = { delta, _, _, momentum -> if (momentum) momentumScrolls += delta else scrolls += delta },
+                onScroll = { delta, _, _, fling ->
+                    if (fling == null) scrolls += delta else flingScrolls += delta
+                    if (refusesFlings) fling?.cancel()
+                },
                 onSelectionChange = { selections += it },
             )
         }
@@ -151,15 +159,80 @@ class TerminalCanvasGestureTest {
         }
         compose.mainClock.advanceTimeBy(150)
         assertTrue(scrolls.sum() < 0)
-        assertTrue(momentumScrolls.isNotEmpty())
-        assertTrue(momentumScrolls.all { it < 0 })
+        assertTrue(flingScrolls.isNotEmpty())
+        assertTrue(flingScrolls.all { it < 0 })
 
         compose.onNodeWithTag("canvas").performTouchInput { click(center) }
         compose.mainClock.advanceTimeBy(50)
-        val stoppedAt = momentumScrolls.size
+        val stoppedAt = flingScrolls.size
         compose.mainClock.advanceTimeBy(2_000)
-        assertEquals(stoppedAt, momentumScrolls.size)
+        assertEquals(stoppedAt, flingScrolls.size)
         assertTrue(clicks.isEmpty())
+    }
+
+    @Test
+    fun aTapAfterTheTerminalStoppedTheFlingClicks() {
+        refusesFlings = true
+        show(snapshot(appTracksMouse = false, "a", "b", "c"))
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("canvas").performTouchInput {
+            swipeDown(startY = top + 1f, endY = bottom - 1f, durationMillis = 60)
+        }
+        compose.mainClock.advanceTimeBy(150)
+        assertEquals(1, flingScrolls.size)
+
+        compose.onNodeWithTag("canvas").performTouchInput { click(center) }
+        compose.mainClock.advanceTimeBy(50)
+        assertEquals(1, clicks.size)
+        assertEquals(1, flingScrolls.size)
+    }
+
+    @Test
+    fun aLiftSendsTheLastDraggedRowsWithoutWaitingForTheFrame() {
+        show(snapshot(appTracksMouse = false, "a", "b", "c"))
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("canvas").performTouchInput {
+            down(Offset(centerX, top + 1f))
+            // All in one frame, whose first request goes out at once and the rest at its end.
+            repeat(4) { moveBy(Offset(0f, cellHeight.toFloat()), delayMillis = 1) }
+            up()
+        }
+        assertEquals(-4, scrolls.sum())
+    }
+
+    @Test
+    fun aTapAfterTheLastRowOfAFlingClicks() {
+        show(snapshot(appTracksMouse = false, "a", "b", "c"))
+        val pxPerMs = 2f
+        val distance = splineBasedDecay<Float>(compose.density).calculateTargetValue(0f, pxPerMs * 1_000)
+        val rows = (distance / cellHeight).toInt()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("canvas").performTouchInput {
+            down(Offset(centerX, top + 1f))
+            repeat(8) { moveBy(Offset(0f, pxPerMs * 16), delayMillis = 16) }
+            up()
+        }
+        compose.mainClock.advanceTimeUntil(timeoutMillis = 5_000) { -flingScrolls.sum() >= rows }
+
+        compose.onNodeWithTag("canvas").performTouchInput { click(center) }
+        compose.mainClock.advanceTimeBy(50)
+        assertEquals(1, clicks.size)
+    }
+
+    @Test
+    fun aFlingStartsAtTheSpeedTheFingerHad() {
+        show(snapshot(appTracksMouse = false, "a", "b", "c"))
+        val pxPerMs = 2f
+        compose.onNodeWithTag("canvas").performTouchInput {
+            down(Offset(centerX, top + 1f))
+            repeat(8) { moveBy(Offset(0f, pxPerMs * 16), delayMillis = 16) }
+            // The lift repeats the last position a little later, as on a touchscreen.
+            advanceEventTime(8)
+            up()
+        }
+        compose.mainClock.advanceTimeBy(5_000)
+        val distance = splineBasedDecay<Float>(compose.density).calculateTargetValue(0f, pxPerMs * 1_000)
+        assertEquals(distance / cellHeight, -flingScrolls.sum().toFloat(), 1.5f)
     }
 
     @Test
@@ -173,7 +246,7 @@ class TerminalCanvasGestureTest {
         }
         compose.mainClock.advanceTimeBy(2_000)
         assertTrue(scrolls.sum() < 0)
-        assertTrue(momentumScrolls.isEmpty())
+        assertTrue(flingScrolls.isEmpty())
     }
 
     @Test

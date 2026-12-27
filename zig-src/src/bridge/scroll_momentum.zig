@@ -14,7 +14,8 @@ pub const window_ms: u64 = 1000;
 pub const max_rows_per_step: i32 = 6;
 
 /// The rows of a fling step of [delta] rows that go to the program, [elapsed_ms]
-/// after the finger's last scroll step, or null when the finger never scrolled.
+/// after the finger's last scroll step, or null when the finger never scrolled. Zero
+/// means that the fling no longer reaches the program.
 pub fn rowsForProgram(delta: i32, elapsed_ms: ?u64) i32 {
     const elapsed = elapsed_ms orelse return 0;
     if (elapsed > window_ms) return 0;

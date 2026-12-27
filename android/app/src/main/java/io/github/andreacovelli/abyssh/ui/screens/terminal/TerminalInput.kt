@@ -16,6 +16,7 @@ import io.github.andreacovelli.abyssh.ui.terminal.TerminalSpecialKey
 import io.github.andreacovelli.abyssh.ui.terminal.decodeCustomActionValue
 import io.github.andreacovelli.abyssh.ui.terminal.modifierStateForCustomAction
 import io.github.andreacovelli.abyssh.ui.terminal.toGhosttyKey
+import kotlinx.coroutines.Job
 
 /** Sends keys, text, mouse events, size, focus, and colors to the active terminal. */
 class TerminalInput internal constructor(private val sessionRepository: TerminalSessionRepository) {
@@ -48,8 +49,9 @@ class TerminalInput internal constructor(private val sessionRepository: Terminal
         sessionRepository.viewSize.setKeyboardPending(pending)
     }
 
-    fun onScroll(delta: Int, x: Float, y: Float, momentum: Boolean) {
-        activeEngine?.scroll(delta, x, y, momentum)
+    /** Scrolls the active tab, which cancels [fling] once its steps scroll nothing more. */
+    fun onScroll(delta: Int, x: Float, y: Float, fling: Job?) {
+        activeEngine?.scroll(delta, x, y, fling)
     }
 
     /** Brings the view back to the live output. */

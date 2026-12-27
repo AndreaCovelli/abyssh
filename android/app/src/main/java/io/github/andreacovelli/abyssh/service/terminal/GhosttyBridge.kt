@@ -44,9 +44,9 @@ class GhosttyBridge {
     /**
      * Scrolls by [delta] rows at ([x], [y]): the scrollback, wheel events, or arrow keys,
      * depending on the program. A [momentum] step reaches a program only capped, and
-     * only shortly after the finger's last scroll. Returns whether anything changed.
+     * only shortly after the finger's last scroll. Returns a [ScrollResult].
      */
-    external fun nativeScroll(handle: Long, delta: Int, x: Float, y: Float, momentum: Boolean): Boolean
+    external fun nativeScroll(handle: Long, delta: Int, x: Float, y: Float, momentum: Boolean): Int
     external fun nativeScrollToActive(handle: Long): Boolean
     external fun nativeSnapshot(handle: Long, full: Boolean): ByteBuffer
     external fun nativePollTitle(handle: Long): String?
@@ -159,4 +159,19 @@ class GhosttyBridge {
     // Scrolls delta OSC 133 prompts up (negative) or down; false when the view stayed put.
     external fun nativeScrollToPrompt(handle: Long, delta: Int): Boolean
     external fun nativeHyperlinkAt(handle: Long, cellX: Int, cellY: Int): String?
+}
+
+/** What [GhosttyBridge.nativeScroll] did; ScrollResult in abyssh_snapshot.zig has the same values. */
+internal object ScrollResult {
+    /** Nothing: the view is at that end of the scrollback, or the program takes no scrolling, or no more of a fling. */
+    const val REFUSED = 0
+
+    /** The rows wait until they add up to a wheel event. */
+    const val PENDING = 1
+
+    /** The view moved, or the program was sent wheel events or arrow keys. */
+    const val SCROLLED = 2
+
+    /** The view moved as far as the scrollback goes that way. */
+    const val REACHED_END = 3
 }

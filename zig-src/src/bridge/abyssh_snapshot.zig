@@ -697,10 +697,10 @@ export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nat
     abyssh_resize(handle, cols, rows, cell_width, cell_height);
 }
 
-export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeScroll(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, delta: c.jint, x: c.jfloat, y: c.jfloat, momentum: c.jboolean) callconv(.c) c.jboolean {
+export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeScroll(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong, delta: c.jint, x: c.jfloat, y: c.jfloat, momentum: c.jboolean) callconv(.c) c.jint {
     _ = env;
     _ = thiz;
-    return if (abyssh_scroll(handle, delta, x, y, momentum != c.JNI_FALSE)) c.JNI_TRUE else c.JNI_FALSE;
+    return @backingInt(abyssh_scroll(handle, delta, x, y, momentum != c.JNI_FALSE));
 }
 
 export fn Java_io_github_andreacovelli_abyssh_service_terminal_GhosttyBridge_nativeScrollToActive(env: *c.JNIEnv, thiz: c.jobject, handle: c.jlong) callconv(.c) c.jboolean {
@@ -1640,16 +1640,29 @@ fn takeWheelEvents(terminal: *AbysshTerminal, delta: i32) i32 {
     return events;
 }
 
+/// What a scroll did. ScrollResult in GhosttyBridge.kt has the same values.
+const ScrollResult = enum(c.jint) {
+    /// Nothing: the view is at that end of the scrollback, or the program takes no
+    /// scrolling, or no more of this fling.
+    refused = 0,
+    /// The rows wait in terminal.wheel_rows until they add up to a wheel event.
+    pending = 1,
+    /// The view moved, or the program was sent wheel events or arrow keys.
+    scrolled = 2,
+    /// The view moved as far as the scrollback goes that way.
+    reached_end = 3,
+};
+
 /// Scrolls by [delta] rows, the way the terminal's program expects. Programs
 /// that take the mouse get wheel events at ([x], [y]). Full-screen programs
 /// without the mouse, such as less and man, get up and down arrow keys, as
 /// xterm and Ghostty send in alternate scroll mode (1007). Anything else
 /// scrolls the scrollback. A [momentum] step, from a fling after the finger
 /// lifts, reaches a program capped, as scroll_momentum.zig describes, so a flick
-/// never floods it with keys. Returns whether anything changed.
-fn abyssh_scroll(handle: c.jlong, delta: c.jint, x: c.jfloat, y: c.jfloat, momentum: bool) bool {
-    const terminal = abysshFromHandle(handle) orelse return false;
-    if (delta == 0) return false;
+/// never floods it with keys.
+fn abyssh_scroll(handle: c.jlong, delta: c.jint, x: c.jfloat, y: c.jfloat, momentum: bool) ScrollResult {
+    const terminal = abysshFromHandle(handle) orelse return .refused;
+    if (delta == 0) return .refused;
     const now = time.monotonicMillis();
     if (!momentum) terminal.last_direct_scroll_ms = now;
 
@@ -1664,20 +1677,27 @@ fn abyssh_scroll(handle: c.jlong, delta: c.jint, x: c.jfloat, y: c.jfloat, momen
 
     if (in_alt_screen or mouse_reporting_enabled) {
         const rows = if (momentum) scroll_momentum.rowsForProgram(delta, elapsedSince(terminal.last_direct_scroll_ms, now)) else delta;
-        if (rows == 0) return false;
-        const sent = if (mouse_reporting_enabled)
+        if (rows == 0) return .refused;
+        const result = if (mouse_reporting_enabled)
             sendWheelEvents(terminal, rows, x, y)
         else if (terminal.terminal.modes.get(.mouse_alternate_scroll))
             sendCursorKeys(terminal, rows)
         else
-            false;
-        if (!sent) return false;
+            .refused;
+        if (result != .scrolled) return result;
     } else {
+        const pages = &terminal.terminal.screens.active.pages;
+        const top = pages.getTopLeft(.viewport);
         terminal.terminal.scrollViewport(.{ .delta = @intCast(delta) });
+        const new_top = pages.getTopLeft(.viewport);
+        if (new_top.eql(top)) return .refused;
+        const end = pages.getTopLeft(if (delta < 0) .screen else .active);
+        update_render_state(terminal);
+        return if (new_top.eql(end)) .reached_end else .scrolled;
     }
 
     update_render_state(terminal);
-    return true;
+    return .scrolled;
 }
 
 /// The milliseconds from [since] to [now], or null when [since] is.
@@ -1686,12 +1706,12 @@ fn elapsedSince(since: ?u64, now: u64) ?u64 {
     return now -| start;
 }
 
-/// Wheel events for [delta] rows at ([x], [y]). Returns whether any were queued.
-fn sendWheelEvents(terminal: *AbysshTerminal, delta: i32, x: f32, y: f32) bool {
+/// Queues wheel events for [delta] rows at ([x], [y]).
+fn sendWheelEvents(terminal: *AbysshTerminal, delta: i32, x: f32, y: f32) ScrollResult {
     // Negative delta = scroll up (older content) → button 4.
     // Positive delta = scroll down (newer content) → button 5.
     const events = takeWheelEvents(terminal, delta);
-    if (events == 0) return false;
+    if (events == 0) return .pending;
     const button: u8 = if (events < 0) 4 else 5;
     // A fast swipe can cover many rows in one frame; cap the burst so
     // programs that parse input in chunks are not flooded.
@@ -1729,9 +1749,9 @@ fn sendWheelEvents(terminal: *AbysshTerminal, delta: i32, x: f32, y: f32) bool {
         len += encoded.len;
     }
 
-    if (len == 0) return false;
+    if (len == 0) return .refused;
     appendPtyWrite(terminal, buf[0..len]);
-    return true;
+    return .scrolled;
 }
 
 /// The most arrow keys one scroll sends, as many rows as the wheel events cap.
@@ -1739,7 +1759,7 @@ const max_cursor_keys_per_scroll: usize = max_wheel_events_per_scroll * rows_per
 
 /// One up or down arrow key per row of [delta], in the cursor key mode
 /// (DECCKM) the program set, so less and man move with the finger.
-fn sendCursorKeys(terminal: *AbysshTerminal, delta: i32) bool {
+fn sendCursorKeys(terminal: *AbysshTerminal, delta: i32) ScrollResult {
     const application = terminal.terminal.modes.get(.cursor_keys);
     const key: *const [3]u8 = if (delta < 0)
         (if (application) "\x1bOA" else "\x1b[A")
@@ -1749,7 +1769,7 @@ fn sendCursorKeys(terminal: *AbysshTerminal, delta: i32) bool {
     var buf: [max_cursor_keys_per_scroll * 3]u8 = undefined;
     for (0..count) |i| @memcpy(buf[i * 3 ..][0..3], key);
     appendPtyWrite(terminal, buf[0 .. count * 3]);
-    return true;
+    return .scrolled;
 }
 
 /// Scrolls the viewport to the active area, and returns whether it moved. Every key

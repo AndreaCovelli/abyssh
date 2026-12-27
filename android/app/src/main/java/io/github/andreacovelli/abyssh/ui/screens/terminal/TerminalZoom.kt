@@ -30,12 +30,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Velocity
@@ -208,16 +210,20 @@ private class ZoomPanFling(
             stoppedFling = job?.isActive == true
             job?.cancel()
             val velocity = VelocityTracker()
-            velocity.addPosition(down.uptimeMillis, down.position)
+            velocity.addPointerInputChange(down)
             var multiTouch = false
+            var cancelled = false
             do {
-                val event = awaitPointerEvent()
+                // Before the pan and tap detectors, which consume lifts too: here only a touch
+                // the system cancelled is a consumed lift.
+                val event = awaitPointerEvent(PointerEventPass.Initial)
                 if (event.changes.count { it.pressed } > 1) multiTouch = true
-                event.changes.firstOrNull {
-                    it.id == down.id
-                }?.let { velocity.addPosition(it.uptimeMillis, it.position) }
+                event.changes.firstOrNull { it.id == down.id }?.let { change ->
+                    velocity.addPointerInputChange(change)
+                    cancelled = !change.pressed && change.isConsumed
+                }
             } while (event.changes.any { it.pressed })
-            if (!multiTouch) job = flingScope.fling(velocity.calculateVelocity(), size)
+            if (!multiTouch && !cancelled) job = flingScope.fling(velocity.calculateVelocity(), size)
         }
     }
 

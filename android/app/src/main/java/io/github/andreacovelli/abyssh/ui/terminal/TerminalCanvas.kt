@@ -14,7 +14,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -33,9 +32,8 @@ import io.github.andreacovelli.abyssh.service.terminal.TerminalCellArea
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
 import kotlin.math.floor
 import kotlin.math.max
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.isActive
 
 // Columns, rows, cell width and height, and canvas width and height.
 private const val RESIZE_VALUES = 6
@@ -96,8 +94,9 @@ fun TerminalCanvas(
     ligatures: Boolean = false,
     // Whether the cursor blinks for an app that doesn't choose with DECSCUSR.
     cursorBlinkDefault: Boolean = false,
-    // Rows to scroll at a point. Momentum steps come from a fling after the finger lifts.
-    onScroll: (delta: Int, x: Float, y: Float, momentum: Boolean) -> Unit = { _, _, _, _ -> },
+    // Rows to scroll at a point. After the finger lifts they come from a fling, which the
+    // callback cancels once there is nothing left to scroll.
+    onScroll: (delta: Int, x: Float, y: Float, fling: Job?) -> Unit = { _, _, _, _ -> },
     minFontSizeSp: Float = 1f,
     maxFontSizeSp: Float = Float.MAX_VALUE,
     onFontSizeChange: (sizeSp: Float) -> Unit = {},
@@ -145,10 +144,10 @@ fun TerminalCanvas(
             callbacks = callbacks,
         ),
     )
-    val scrollDeltas = rememberScrollDeltas(onScroll)
+    val scrollRequests = rememberTerminalScrollRequests(onScroll)
     val gestureConfig = rememberTerminalGestureConfig()
     val gestures = remember(gestureConfig) {
-        TerminalCanvasGestures(env, gestureConfig) { scrollDeltas.trySend(it) }
+        TerminalCanvasGestures(env, gestureConfig, scrollRequests)
     }
 
     TerminalSelectionEffects(
@@ -224,33 +223,6 @@ private fun rememberScreenReaderOn(): Boolean {
 /** The text on screen, without the blank rows below the last line of output. */
 internal fun visibleScreenText(snapshot: TerminalSnapshot): String =
     extractSelectionText(snapshot, 0 until snapshot.cellCount)?.trimEnd('\n').orEmpty()
-
-/**
- * Scroll requests, merged so the app gets at most one per frame. The merged step counts
- * as momentum only when every request in it does, so a finger's rows are never dropped.
- */
-@Composable
-private fun rememberScrollDeltas(
-    onScroll: (delta: Int, x: Float, y: Float, momentum: Boolean) -> Unit,
-): Channel<TerminalScrollDelta> {
-    val currentOnScroll by rememberUpdatedState(onScroll)
-    val channel = remember { Channel<TerminalScrollDelta>(capacity = Channel.UNLIMITED) }
-    LaunchedEffect(channel) {
-        while (isActive) {
-            var latest = channel.receive()
-            var accumulated = latest.delta
-            var momentum = latest.momentum
-            generateSequence { channel.tryReceive().getOrNull() }.forEach { next ->
-                accumulated += next.delta
-                momentum = momentum && next.momentum
-                latest = next
-            }
-            if (accumulated != 0) currentOnScroll(accumulated, latest.x, latest.y, momentum)
-            withFrameNanos { }
-        }
-    }
-    return channel
-}
 
 /**
  * Reports the selection's on-screen state, and keeps the selection on the same text
