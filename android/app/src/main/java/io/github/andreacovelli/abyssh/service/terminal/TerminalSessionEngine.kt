@@ -28,9 +28,8 @@ private const val TMUX_EDGE_SCROLL_MS = 40L
  */
 class TerminalSessionEngine internal constructor(
     publishClipboardText: (String) -> Unit,
-    // Shows notifications of the program in the given tmux pane, or in the tab's only terminal when null,
-    // which ran under the given [TabConnection.runId].
-    publishNotifications: (paneId: Int?, runId: String, List<TerminalNotification>) -> Unit,
+    // Shows the notifications the given program posted.
+    publishNotifications: (TerminalProgram, List<TerminalNotification>) -> Unit,
     kittyImages: KittyImageStore,
     // The scrollback budget in bytes, read each time the terminal is created.
     scrollbackLimitBytes: () -> Int,
@@ -95,7 +94,7 @@ class TerminalSessionEngine internal constructor(
                         paneState,
                         publishClipboardText,
                         // The control session may already be in another tmux session than these panes.
-                        { publishNotifications(paneId, checkNotNull(tmux.panes.runId), it) },
+                        { publishNotifications(tmux.panes.programIn(paneId), it) },
                         scrollbackLimitBytes,
                         onPublished,
                         snapshotIntervalMs,
@@ -119,7 +118,7 @@ class TerminalSessionEngine internal constructor(
                 dispatcher,
                 _state,
                 publishClipboardText,
-                { publishNotifications(null, session.runId, it) },
+                { publishNotifications(TerminalProgram(session.runId), it) },
                 scrollbackLimitBytes,
                 snapshotIntervalMs = snapshotIntervalMs,
                 echoPredictionMode = echoPredictionMode,
@@ -177,7 +176,7 @@ class TerminalSessionEngine internal constructor(
         scope.launch(dispatcher) { pauseHiddenOutput.collect(connection::setPauseHiddenOutput) }
 
     /** The tab's view of its tmux window, when it is part of a control session. */
-    internal val tmuxView: TmuxPaneView? get() = connection as? TmuxPaneConnection
+    internal val tmuxView: TmuxPaneConnection? get() = connection as? TmuxPaneConnection
 
     /** Opens [spec], replacing whatever this session had open. */
     fun connect(spec: TabSpec, sessionKey: String) {
@@ -212,12 +211,9 @@ class TerminalSessionEngine internal constructor(
         }
     }
 
-    /**
-     * Sends [data] to the program in tmux pane [paneId], or in the tab's only terminal when
-     * null, unless [runId] says it was meant for the programs of an earlier connection.
-     */
-    internal fun sendToPane(paneId: Int?, runId: String, data: ByteArray) {
-        scope.launch(dispatcher) { if (runId == connection.runId) terminals.sendTo(paneId, data) }
+    /** Sends [data] to the tab's terminal, unless [runId] says it was meant for an earlier connection's programs. */
+    internal fun sendToRun(runId: String, data: ByteArray) {
+        scope.launch(dispatcher) { if (runId == connection.runId) terminals.focused()?.send?.invoke(data) }
     }
 
     fun sendMouseEvent(

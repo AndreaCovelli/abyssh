@@ -11,8 +11,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class KittyReportTest {
-    private val tap =
-        KittyReport("tab", runId = "run", paneId = 3, kittyId = "build-1", activated = true, closed = true)
+    private val pane = TerminalProgram("run", TmuxPaneProcess(paneId = 3, pid = 4021))
+    private val tap = KittyReport("tab", pane, kittyId = "build-1", activated = true, closed = true)
 
     @Test
     fun `a tap reports the activation, then the close`() {
@@ -27,7 +27,9 @@ class KittyReportTest {
 
     @Test
     fun `a report survives its intent`() {
-        for (report in listOf(tap, tap.copy(paneId = null, kittyId = "", closed = false), tap.copy(paneId = 0))) {
+        val panes = listOf(null, TmuxPaneProcess(paneId = 0, pid = null))
+        for (report in listOf(tap, tap.copy(kittyId = "", closed = false)) +
+            panes.map { tap.copy(program = TerminalProgram("run", it)) }) {
             assertEquals(report, KittyReport.from(report.putInto(Intent())))
         }
     }

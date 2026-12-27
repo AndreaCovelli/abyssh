@@ -279,9 +279,9 @@ class TerminalSessionRepository internal constructor(
         val engine =
             TerminalSessionEngine(
                 publishClipboardText = { text -> publishTerminalClipboard(id, text) },
-                publishNotifications = { paneId, runId, notifications ->
+                publishNotifications = { program, notifications ->
                     // A tab that is closing still posts what its program sent last.
-                    notifier.post(id, runId, paneId, tab.cardTitle(_tabs.value), notifications)
+                    notifier.post(id, program, tab.cardTitle(_tabs.value), notifications)
                 },
                 kittyImages = kittyImages,
                 scrollbackLimitBytes = {

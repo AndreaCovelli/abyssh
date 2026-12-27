@@ -4,12 +4,13 @@ import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxControlComman
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxControlEvent
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxPaneResize
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxPaneSize
+import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxWindow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TmuxWindowBindingsTest {
-    private val sink = FakeSink()
+    private val sink = FakeTmuxSink()
     private val tabs = FakeTabs()
     private var attached = true
     private val bindings = TmuxWindowBindings(sink, tabs, attached = { attached }, onThread = { it() })
@@ -113,6 +114,7 @@ class TmuxWindowBindingsTest {
         val split = "0000,80x24,0,0{40x24,0,0,1,39x24,41,0,2}"
         val view = shownWindow()
         changeLayout(1, split)
+        answerWindows(window(1, active = true, pane = 1, layout = split, pids = "%1=101/%2=102/"))
         answerCapture(2, TmuxPaneSize(39, 24))
         changeLayout(1, layout(pane = 1, cols = 80, rows = 24), split)
         sink.clear()
@@ -585,6 +587,89 @@ class TmuxWindowBindingsTest {
         return first to second
     }
 
+    @Test
+    fun aRespawnedPaneShowsItsNewProcessWithoutAnotherCapture() {
+        val view = shownWindow()
+        answerCapture(1, TmuxPaneSize(80, 24))
+        assertEquals(mapOf(1 to 101), view.pids)
+        sink.clear()
+
+        bindings.listWindows()
+        answerWindows(window(1, active = true, pane = 1, pids = "%1=999/"))
+
+        assertEquals(mapOf(1 to 999), view.pids)
+        assertEquals(listOf(TmuxWindow.LIST), sink.sent)
+    }
+
+    @Test
+    fun aNewPaneShowsOnlyOnceItsProcessIsKnown() {
+        val split = "0000,80x24,0,0{40x24,0,0,1,39x24,41,0,2}"
+        val view = shownWindow()
+        view.layouts.clear()
+
+        changeLayout(1, split)
+        bindings.output(2, byteArrayOf(1))
+        assertTrue(view.layouts.isEmpty() && view.scanned.isEmpty())
+
+        answerWindows(window(1, active = true, pane = 1, layout = split, pids = "%1=101/%2=102/"))
+        assertEquals(mapOf(1 to 101, 2 to 102), view.pids)
+        assertEquals(listOf(1.toByte()), view.scanned.map { it.single() })
+    }
+
+    @Test
+    fun aPaneMovedToAnotherWindowShowsThere() {
+        val from = shownWindow()
+        val to = FakeTmuxView()
+        bindings.attach(to, windowId = 2, shown = false, pauseHiddenOutput = false)
+        val joined = "0000,80x24,0,0{40x24,0,0,2,39x24,41,0,1}"
+        answerWindows(window(1, active = true, pane = 1), window(2, active = false, pane = 2))
+
+        // `join-pane` took window 1's only pane, so the window closed.
+        changeLayout(2, joined)
+        answerWindows(window(2, active = true, pane = 1, layout = joined, pids = "%2=102/%1=101/"))
+
+        assertEquals(listOf<TmuxPaneView>(from), tabs.closed)
+        assertEquals(setOf(1, 2), to.layouts.last().paneIds)
+        assertEquals(mapOf(1 to 101, 2 to 102), to.pids)
+    }
+
+    @Test
+    fun aPausedPaneMovedOutOfAWindowThatClosedResumes() {
+        shownWindow()
+        bindings.attach(FakeTmuxView(), windowId = 2, shown = false, pauseHiddenOutput = true)
+        answerWindows(window(1, active = true, pane = 1), window(2, active = false, pane = 2))
+        assertTrue(TmuxControlCommands.pausePane(2) in sink.sent)
+
+        // `join-pane` took window 2's only pane.
+        val joined = "0000,80x24,0,0{40x24,0,0,1,39x24,41,0,2}"
+        changeLayout(1, joined)
+        answerWindows(window(1, active = true, pane = 2, layout = joined, pids = "%1=101/%2=102/"))
+
+        assertEquals(1, sink.sent.count { it == TmuxControlCommands.continuePane(2) })
+        assertTrue(sink.sent.indexOf(TmuxControlCommands.continuePane(2)) < sink.sent.indexOf(captureOf(2)))
+    }
+
+    @Test
+    fun aPaneBrokenOutIntoItsOwnWindowShowsThere() {
+        val split = "0000,80x24,0,0{40x24,0,0,1,39x24,41,0,2}"
+        val from = FakeTmuxView()
+        bindings.attach(from, windowId = 1, shown = true, pauseHiddenOutput = false)
+        answerWindows(window(1, active = true, pane = 2, layout = split, pids = "%1=101/%2=102/"))
+
+        // `break-pane` moves pane 2 to a new window.
+        changeLayout(1, layout(1, cols = 80, rows = 24))
+        answerWindows(window(1, active = false, pane = 1), window(2, active = true, pane = 2))
+        assertEquals(listOf(2 to false), tabs.opened)
+        bindings.output(2, byteArrayOf(1))
+        val to = FakeTmuxView()
+        bindings.attach(to, windowId = 2, shown = false, pauseHiddenOutput = false)
+
+        assertEquals(mapOf(1 to 101), from.pids)
+        assertEquals(mapOf(2 to 102), to.pids)
+        assertTrue(from.scanned.isEmpty())
+        assertEquals(listOf(1.toByte()), to.scanned.map { it.single() })
+    }
+
     /** A tab showing window 1, an 80x24 pane 1, whose capture is on its way. */
     private fun shownWindow(): FakeTmuxView {
         val view = FakeTmuxView()
@@ -594,12 +679,14 @@ class TmuxWindowBindingsTest {
     }
 
     private fun answerWindows(vararg lines: String) {
-        sink.answer(TmuxControlCommands.LIST_WINDOWS, listOf(reply(lines.toList())))
+        sink.answer(TmuxWindow.LIST, listOf(reply(lines.toList())))
     }
+
+    private fun captureOf(paneId: Int): String = TmuxControlCommands.capturePane(paneId).first()
 
     private fun answerCapture(paneId: Int, size: TmuxPaneSize, privateModes: String = "7,25") {
         sink.answer(
-            TmuxControlCommands.capturePane(paneId).first(),
+            captureOf(paneId),
             listOf(
                 reply(listOf(paneState(size, privateModes))),
                 reply(emptyList()),
@@ -617,11 +704,9 @@ class TmuxWindowBindingsTest {
         rows: Int = 24,
         index: Int = id,
         name: String = "zsh",
-    ): String = "@$id $index ${if (active) 1 else 0} %$pane $cols $rows ${layout(
-        pane,
-        cols,
-        rows,
-    )} ${layout(pane, cols, rows)} $name"
+        layout: String = layout(pane, cols, rows),
+        pids: String = "%$pane=${100 + pane}/",
+    ): String = "@$id $index ${if (active) 1 else 0} %$pane $cols $rows $layout $layout $pids $name"
 
     private fun changeLayout(windowId: Int, visible: String, full: String = visible) =
         bindings.layoutChanged(windowId, visible, full)
@@ -633,34 +718,6 @@ class TmuxWindowBindingsTest {
         "${size.cols} ${size.rows} 0 0 0 0 0 1 0 0 0 0 0 0 0 0 1 0 0 ${size.rows - 1} 0 0 $privateModes"
 
     private fun reply(lines: List<String>) = TmuxControlEvent.Reply(lines, failed = false)
-
-    /** Keeps what was sent and answers each batch of commands when the test says so. */
-    private class FakeSink : TmuxCommandSink {
-        val sent = mutableListOf<String>()
-        private val waiting = mutableListOf<Pair<List<String>, (List<TmuxControlEvent.Reply>) -> Unit>>()
-
-        override fun send(command: String, onReply: (TmuxControlEvent.Reply) -> Unit) = sendAll(listOf(command)) {
-            onReply(it.single())
-        }
-
-        override fun sendAll(commands: List<String>, onReplies: (List<TmuxControlEvent.Reply>) -> Unit) {
-            sent += commands
-            waiting += commands to onReplies
-        }
-
-        /** Answers the oldest batch that starts with [command]. */
-        fun answer(command: String, replies: List<TmuxControlEvent.Reply>) {
-            val index = waiting.indexOfFirst { it.first.first() == command }
-            check(index >= 0) { "Nothing waits for $command" }
-            waiting.removeAt(index).second(replies)
-        }
-
-        /** The panes whose capture was sent since the last [clear]. */
-        fun captured(): List<Int> = sent.filter { it.startsWith("display-message -p -t %") }
-            .map { it.removePrefix("display-message -p -t %").substringBefore(' ').toInt() }
-
-        fun clear() = sent.clear()
-    }
 
     private class FakeTabs : TmuxWindowTabs {
         val opened = mutableListOf<Pair<Int, Boolean>>()

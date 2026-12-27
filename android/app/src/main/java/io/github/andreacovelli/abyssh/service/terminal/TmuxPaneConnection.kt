@@ -76,6 +76,13 @@ internal class TmuxPaneConnection(
 
     override val runId: String get() = control.runId
 
+    // The window's panes, which a tap on a notification looks up from the main thread.
+    @Volatile private var paneIds: Set<Int> = emptySet()
+
+    /** Whether the tab's window holds the pane [program] runs in, as tmux last reported. */
+    fun shows(program: TerminalProgram): Boolean =
+        program.runId == runId && program.pane != null && program.pane.paneId in paneIds
+
     override fun connect(spec: TabSpec, sessionKey: String) {
         scope.launch(dispatcher) {
             if (attached) {
@@ -156,9 +163,10 @@ internal class TmuxPaneConnection(
         onSessionThread { panes.nameWindow(label) }
     }
 
-    override fun showLayout(layout: TmuxWindowLayout, activePane: Int) {
+    override fun showLayout(layout: TmuxWindowLayout, activePane: Int, pids: Map<Int, Int>) {
         val runId = control.runId
-        onSessionThread { panes.showLayout(layout, activePane, runId) }
+        paneIds = layout.paneIds
+        onSessionThread { panes.showLayout(layout, activePane, runId, pids) }
     }
 
     override fun showPane(paneId: Int, size: TmuxPaneSize, seed: ByteArray) {

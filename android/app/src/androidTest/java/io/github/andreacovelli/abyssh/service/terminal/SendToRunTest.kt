@@ -21,9 +21,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
-/** Which shell gets what [TerminalSessionEngine.sendToPane] sends, seen by the notifications it makes the shell post. */
+/** Which shell gets what [TerminalSessionEngine.sendToRun] sends, seen by the notifications it makes the shell post. */
 @RunWith(AndroidJUnit4::class)
-class SendToPaneTest {
+class SendToRunTest {
     @get:Rule
     val folder = TemporaryFolder()
 
@@ -33,7 +33,9 @@ class SendToPaneTest {
     private val engine by lazy {
         TerminalSessionEngine(
             publishClipboardText = {},
-            publishNotifications = { _, runId, notifications -> notifications.forEach { posted += runId to it.body } },
+            publishNotifications = { program, notifications ->
+                notifications.forEach { posted += program.runId to it.body }
+            },
             kittyImages = KittyImageStore(folder.root) { SecretBox(SecretKeySpec(ByteArray(32), "AES")) },
             scrollbackLimitBytes = { 0 },
             scope = scope,
@@ -65,13 +67,13 @@ class SendToPaneTest {
     @Test
     fun aReportForAnEarlierShellNeverReachesTheNextOne() {
         val first = connect("first shell")
-        engine.sendToPane(null, first, "${notify("same shell")}\n".toByteArray())
+        engine.sendToRun(first, "${notify("same shell")}\n".toByteArray())
         assertEquals(first to "same shell", nextPosted())
 
         val second = connect("second shell")
         assertNotEquals(first, second)
-        engine.sendToPane(null, first, "${notify("too late")}\n".toByteArray())
-        engine.sendToPane(null, second, "${notify("on time")}\n".toByteArray())
+        engine.sendToRun(first, "${notify("too late")}\n".toByteArray())
+        engine.sendToRun(second, "${notify("on time")}\n".toByteArray())
 
         assertEquals(second to "on time", nextPosted())
     }
