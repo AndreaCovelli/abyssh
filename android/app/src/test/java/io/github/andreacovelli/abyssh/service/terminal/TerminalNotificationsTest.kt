@@ -76,7 +76,7 @@ class TerminalNotificationsTest {
     fun `a notification shows only on the occasion its program chose`() {
         val shownAt = TerminalNotification.Occasion.entries.associateWith { occasion ->
             val notification = TerminalNotification("Done", "", id = "a", occasion = occasion)
-            TerminalAttention.entries.filter { notification.forAttention(it) == notification }
+            TerminalAttention.entries.filter { notification.isWanted(it) }
         }
         assertEquals(
             mapOf(
@@ -89,15 +89,9 @@ class TerminalNotificationsTest {
     }
 
     @Test
-    fun `a notification that isn't wanted goes away, telling only a program that asked`() {
-        val unwanted = TerminalNotification("Done", "", id = "a", occasion = TerminalNotification.Occasion.Unfocused)
-        assertNull(unwanted.forAttention(TerminalAttention.Focused))
-
-        val asking = unwanted.copy(closeReport = true)
-        assertEquals(asking.copy(close = true), asking.forAttention(TerminalAttention.Focused))
-
-        val close = unwanted.copy(close = true)
-        assertEquals(close, close.forAttention(TerminalAttention.Focused))
+    fun `a close request counts on every occasion`() {
+        val close = TerminalNotification("", "", "a", close = true, occasion = TerminalNotification.Occasion.Invisible)
+        assertEquals(TerminalAttention.entries, TerminalAttention.entries.filter(close::isWanted))
     }
 
     @Test

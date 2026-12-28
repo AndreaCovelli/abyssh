@@ -16,7 +16,7 @@ internal class TabAttention(private val scope: CoroutineScope, private val dispa
         scope.launch(dispatcher) { hasFocus = focused }
     }
 
-    /** The file browser now shows in place of the tab's terminal, or no longer does. */
+    /** Something that isn't one of the tab's viewers, such as the file browser, now hides its terminal, or no longer does. */
     fun setCovered(covered: Boolean) {
         scope.launch(dispatcher) { isCovered = covered }
     }

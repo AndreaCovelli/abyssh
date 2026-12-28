@@ -45,7 +45,7 @@ internal class TerminalAlerts(
         if (progress != previous) onProgressChanged(progress)
         if (notifications == null) return
         val attention = attention()
-        val wanted = decodeTerminalNotifications(notifications).mapNotNull { it.forAttention(attention) }
+        val wanted = decodeTerminalNotifications(notifications).filter { it.isWanted(attention) }
         if (wanted.isNotEmpty()) publish(wanted)
     }
 

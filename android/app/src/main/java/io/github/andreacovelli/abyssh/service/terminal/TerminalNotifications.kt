@@ -27,17 +27,14 @@ internal data class TerminalNotification(
     enum class Occasion { Always, Unfocused, Invisible }
 
     /**
-     * What to post while the user pays the terminal [attention], or null for nothing. One
-     * that isn't wanted now will never show, so a program that asked to hear when it goes
-     * away hears of it at once.
+     * Whether to post this while the user pays the terminal [attention]. As in kitty, a
+     * request that isn't wanted has no effect at all: the last one with the same [id] stays,
+     * and the program hears nothing, or it could tell when the user looks at it.
      */
-    fun forAttention(attention: TerminalAttention): TerminalNotification? {
-        val wanted = when (occasion) {
-            Occasion.Always -> true
-            Occasion.Unfocused -> attention != TerminalAttention.Focused
-            Occasion.Invisible -> attention == TerminalAttention.Hidden
-        }
-        return if (wanted || close) this else copy(close = true).takeIf { closeReport }
+    fun isWanted(attention: TerminalAttention): Boolean = close || when (occasion) {
+        Occasion.Always -> true
+        Occasion.Unfocused -> attention != TerminalAttention.Focused
+        Occasion.Invisible -> attention == TerminalAttention.Hidden
     }
 }
 
