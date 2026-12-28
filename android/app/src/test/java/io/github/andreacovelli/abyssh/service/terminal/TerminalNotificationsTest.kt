@@ -21,6 +21,8 @@ class TerminalNotificationsTest {
                 notification.closeReport,
                 !notification.focus,
                 notification.silent,
+                notification.occasion == TerminalNotification.Occasion.Unfocused,
+                notification.occasion == TerminalNotification.Occasion.Invisible,
             )
             out.writeByte(flags.withIndex().sumOf { (bit, set) -> if (set) 1 shl bit else 0 })
             for (text in listOf(notification.id, notification.title, notification.body)) {
@@ -45,6 +47,8 @@ class TerminalNotificationsTest {
             TerminalNotification("", "OSC 9 body"),
             named,
             named.copy(silent = true),
+            named.copy(occasion = TerminalNotification.Occasion.Unfocused),
+            named.copy(occasion = TerminalNotification.Occasion.Invisible),
             TerminalNotification("", "", id = "a", close = true),
             TerminalNotification("T", "", focus = false, expireMs = 0),
         )
@@ -66,6 +70,35 @@ class TerminalNotificationsTest {
         for (bytes in listOf("ffffffff", "7fffffff", "00000001" + "00" + "ffffffff", "00000001" + "00" + "7fffffff")) {
             assertEquals(emptyList<TerminalNotification>(), decodeTerminalNotifications(bytes.hexToByteArray()))
         }
+    }
+
+    @Test
+    fun `a notification shows only on the occasion its program chose`() {
+        val shownAt = TerminalNotification.Occasion.entries.associateWith { occasion ->
+            val notification = TerminalNotification("Done", "", id = "a", occasion = occasion)
+            TerminalAttention.entries.filter { notification.isWanted(it) }
+        }
+        assertEquals(
+            mapOf(
+                TerminalNotification.Occasion.Always to TerminalAttention.entries,
+                TerminalNotification.Occasion.Unfocused to listOf(TerminalAttention.Hidden, TerminalAttention.Visible),
+                TerminalNotification.Occasion.Invisible to listOf(TerminalAttention.Hidden),
+            ),
+            shownAt,
+        )
+    }
+
+    @Test
+    fun `a notification dropped in a flood is reported only on the occasion its program chose`() {
+        val dropped = TerminalNotification(
+            title = "",
+            body = "",
+            id = "a",
+            close = true,
+            closeReport = true,
+            occasion = TerminalNotification.Occasion.Invisible,
+        )
+        assertEquals(listOf(TerminalAttention.Hidden), TerminalAttention.entries.filter(dropped::isWanted))
     }
 
     @Test

@@ -3,8 +3,8 @@
 //! `add`; the rest is kitty's OSC 99. Ghostty 1.4 parses OSC 99 but drops the
 //! command at the stream layer ("unimplemented OSC callback"), so `feed` reads
 //! the parsed command from the stream each time an OSC ends. It supports i, d, a,
-//! c, e, s, w, and the title, body, close, and ? values of p. Chunks join under one
-//! id, a repeat of an id replaces the notification on the Android side, and a
+//! c, e, o, s, u, w, and the title, body, close, and ? values of p. Chunks join under
+//! one id, a repeat of an id replaces the notification on the Android side, and a
 //! close cancels it.
 
 const std = @import("std");
@@ -35,6 +35,12 @@ const Notification = struct {
     report: bool = false,
     close_report: bool = false,
     silent: bool = false,
+    /// Also shows silently. High urgency shows as normal does.
+    low_urgency: bool = false,
+    /// Show it only while the terminal has no focus, or isn't on screen either. The
+    /// Android side, which knows, decides.
+    if_unfocused: bool = false,
+    if_invisible: bool = false,
     /// 0 never expires, and -1 leaves it to Android.
     expire_ms: i32 = -1,
     /// The start of a base64 group that a later chunk may finish, and whether it
@@ -62,6 +68,12 @@ const Notification = struct {
         const sound = osc.readOption(.s);
         if (std.mem.eql(u8, sound, "c2lsZW50")) self.silent = true;
         if (std.mem.eql(u8, sound, "c3lzdGVt")) self.silent = false;
+        if (metadataOption(osc.metadata, 'u') != null) self.low_urgency = osc.readOption(.u) == .low;
+        if (metadataOption(osc.metadata, 'o') != null) {
+            const occasion = osc.readOption(.o);
+            self.if_unfocused = occasion == .unfocused;
+            self.if_invisible = occasion == .invisible;
+        }
         if (metadataOption(osc.metadata, 'w') != null) self.expire_ms = osc.readOption(.w);
     }
 
@@ -108,7 +120,9 @@ const Notification = struct {
         close_report: bool,
         no_focus: bool,
         silent: bool,
-        _: u3 = 0,
+        if_unfocused: bool,
+        if_invisible: bool,
+        _: u1 = 0,
     };
 
     fn encode(self: Notification, writer: *std.Io.Writer) !void {
@@ -117,7 +131,9 @@ const Notification = struct {
             .report = self.report,
             .close_report = self.close_report,
             .no_focus = !self.focus,
-            .silent = self.silent,
+            .silent = self.silent or self.low_urgency,
+            .if_unfocused = self.if_unfocused,
+            .if_invisible = self.if_invisible,
         };
         try writer.writeByte(@bitCast(flags));
         for ([_][]const u8{ self.id, self.title.items, self.body.items }) |text| {
@@ -211,11 +227,10 @@ pub const TerminalNotifications = struct {
                 // A reply carries the capabilities as its payload, and a tty
                 // with echo on returns those bytes to us: ignore it.
                 if (osc.payload.len != 0) return;
-                // Advertise exactly what is implemented. o=always says that the
-                // unfocused and invisible policies aren't.
+                // Advertise exactly what is implemented. u leaves out 2, which shows as 1 does.
                 try self.responses.print(
                     a,
-                    "\x1b]99;i={s}:p=?;a=report,focus:c=1:o=always:p=title,body,close,?:s=system,silent:w=1\x1b\\",
+                    "\x1b]99;i={s}:p=?;a=report,focus:c=1:o=always,unfocused,invisible:p=title,body,close,?:s=system,silent:u=0,1:w=1\x1b\\",
                     .{replyId(id)},
                 );
             },
@@ -283,8 +298,8 @@ pub const TerminalNotifications = struct {
 
     /// Adds a close request, or a finished notification in place of the first when there
     /// are too many. A dropped notification whose program asked to hear when it closes
-    /// becomes a close with that option: the app reports it, and takes down the version
-    /// on screen, if any.
+    /// becomes a close with its options: the app reports it, and takes down the version
+    /// on screen, if any, unless the program didn't want it shown now.
     fn pushReady(self: *TerminalNotifications, notification: Notification) !void {
         try self.ready.append(self.allocator, notification);
         if (notification.close) return;
@@ -460,6 +475,8 @@ const report_flag = 2;
 const close_report_flag = 4;
 const no_focus_flag = 8;
 const silent_flag = 16;
+const if_unfocused_flag = 32;
+const if_invisible_flag = 64;
 
 const TestNotification = struct {
     flags: u8 = 0,
@@ -520,13 +537,13 @@ test "a full queue drops the oldest notification" {
     try t.expectNotifications(&expected);
 }
 
-test "a full queue keeps every close, and closes the notifications it drops" {
+test "a full queue keeps every close, and closes the notifications it drops on their occasion" {
     var t: TestTerminal = .init();
     defer t.deinit();
-    t.feed("\x1b]99;i=up:p=close;\x1b\\\x1b]99;i=a:c=1;Dropped\x1b\\\x1b]99;c=1;Dropped\x1b\\\x1b]99;i=b:c=1;Old\x1b\\\x1b]99;i=b:c=1;New\x1b\\");
+    t.feed("\x1b]99;i=up:p=close:c=1:o=invisible;\x1b\\\x1b]99;i=a:c=1:o=invisible;Dropped\x1b\\\x1b]99;c=1;Dropped\x1b\\\x1b]99;i=b:c=1;Old\x1b\\\x1b]99;i=b:c=1;New\x1b\\");
     var expected: [max_ready + 3]TestNotification = undefined;
     expected[0] = .{ .flags = close_flag, .id = "up" };
-    expected[1] = .{ .flags = close_flag | close_report_flag, .id = "a" };
+    expected[1] = .{ .flags = close_flag | close_report_flag | if_invisible_flag, .id = "a" };
     expected[2] = .{ .flags = close_flag | close_report_flag };
     expected[3] = .{ .flags = close_report_flag, .id = "b", .title = "New" };
     for (expected[4..]) |*notification| {
@@ -625,7 +642,7 @@ test "base64 split across chunks decodes, whether it was split before or after e
     });
 }
 
-const capabilities = "a=report,focus:c=1:o=always:p=title,body,close,?:s=system,silent:w=1\x1b\\";
+const capabilities = "a=report,focus:c=1:o=always,unfocused,invisible:p=title,body,close,?:s=system,silent:u=0,1:w=1\x1b\\";
 
 test "a query is answered with what is implemented" {
     var t: TestTerminal = .init();
@@ -738,6 +755,32 @@ test "only a recognized sound overrides silence on an earlier chunk" {
     try t.expectNotifications(&.{
         .{ .id = "a", .title = "AB" },
         .{ .flags = silent_flag, .id = "b", .title = "CD" },
+    });
+}
+
+test "low urgency is silent, whatever the sound" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=a:d=0:u=0;Low\x1b\\\x1b]99;i=a:p=body:s=c3lzdGVt;Body\x1b\\");
+    t.feed("\x1b]99;u=1;Normal\x1b\\\x1b]99;u=2;High\x1b\\\x1b]99;u=2:s=c2lsZW50;Silent\x1b\\");
+    try t.expectNotifications(&.{
+        .{ .flags = silent_flag, .id = "a", .title = "Low", .body = "Body" },
+        .{ .title = "Normal" },
+        .{ .title = "High" },
+        .{ .flags = silent_flag, .title = "Silent" },
+    });
+}
+
+test "the occasion survives later chunks but not a replacement" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=a:d=0:o=unfocused;Title\x1b\\\x1b]99;i=a:p=body;Body\x1b\\");
+    t.feed("\x1b]99;i=a:o=invisible;Hidden\x1b\\\x1b]99;i=a:o=always;Always\x1b\\\x1b]99;i=a;Unset\x1b\\");
+    try t.expectNotifications(&.{
+        .{ .flags = if_unfocused_flag, .id = "a", .title = "Title", .body = "Body" },
+        .{ .flags = if_invisible_flag, .id = "a", .title = "Hidden" },
+        .{ .id = "a", .title = "Always" },
+        .{ .id = "a", .title = "Unset" },
     });
 }
 

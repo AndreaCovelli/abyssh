@@ -64,6 +64,31 @@ class SendToRunTest {
 
     private fun nextPosted() = checkNotNull(posted.poll(10, TimeUnit.SECONDS)) { "No notification arrived" }
 
+    private fun notifyOn(occasion: String, message: String) = "printf '\\033]99;o=$occasion:p=body;$message\\033\\\\'\n"
+
+    /** What the shell posts when it asks for an unfocused, an invisible, and a plain notification. */
+    private fun bodiesPosted(run: String): List<String> {
+        val script = notifyOn("unfocused", "unfocused") + notifyOn("invisible", "invisible") + "${notify("end")}\n"
+        engine.sendToRun(run, script.toByteArray())
+        return generateSequence { nextPosted().second }.takeWhile { it != "end" }.toList()
+    }
+
+    @Test
+    fun aProgramHearsOfTheTabsFocusAndVisibilityThroughWhatItMayPost() {
+        val run = connect("shell")
+        assertEquals(listOf("unfocused", "invisible"), bodiesPosted(run))
+        engine.addViewer()
+        assertEquals(listOf("unfocused"), bodiesPosted(run))
+        engine.reportFocus(true)
+        assertEquals(emptyList<String>(), bodiesPosted(run))
+        engine.attention.setCovered(true)
+        assertEquals(listOf("unfocused", "invisible"), bodiesPosted(run))
+        engine.attention.setCovered(false)
+        assertEquals(emptyList<String>(), bodiesPosted(run))
+        engine.reportFocus(false)
+        assertEquals(listOf("unfocused"), bodiesPosted(run))
+    }
+
     @Test
     fun aReportForAnEarlierShellNeverReachesTheNextOne() {
         val first = connect("first shell")

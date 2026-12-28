@@ -72,6 +72,7 @@ import io.github.andreacovelli.abyssh.data.repository.SettingsRepository
 import io.github.andreacovelli.abyssh.model.Transport
 import io.github.andreacovelli.abyssh.service.terminal.SessionState
 import io.github.andreacovelli.abyssh.service.terminal.SessionStatus
+import io.github.andreacovelli.abyssh.service.terminal.TabSession
 import io.github.andreacovelli.abyssh.service.terminal.TerminalSnapshot
 import io.github.andreacovelli.abyssh.ui.HoldEscapeKey
 import io.github.andreacovelli.abyssh.ui.components.AbyssButton
@@ -130,6 +131,8 @@ internal fun TerminalSessionContent(
     }
     TerminalSessionEffects(vm, input, host.settings.ghosttyTheme, sessionState, activeTabId)
     val files = rememberFilesShortcut(vm, filesSupported = activeTab?.spec?.transport != Transport.LocalShell)
+    val showsFiles = waiting == null && selectedPane == ConnectionTab.Files && files.supported
+    TerminalCoveredEffect(activeTab, host, showsFiles)
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -167,7 +170,7 @@ internal fun TerminalSessionContent(
                             TerminalNoSessions(onNewConnection = host.onNewConnection)
                         }
 
-                    waiting == null && selectedPane == ConnectionTab.Files && files.supported ->
+                    showsFiles ->
                         TerminalFilesPane(vm, paneModifier)
 
                     // One call for a session that opens and one that is open, so the input view,
@@ -325,6 +328,26 @@ internal fun TerminalOnScreenEffect(vm: TerminalViewModel) {
     LifecycleStartEffect(engine) {
         engine?.addViewer()
         onStopOrDispose { engine?.removeViewer() }
+    }
+}
+
+/**
+ * Tells the active tab when its terminal is hidden while the terminal screen shows, which
+ * [TerminalOnScreenEffect] leaves out: behind the tab manager, behind a palette that
+ * previews another tab, or while the file browser takes its place ([showsFiles]).
+ */
+@Composable
+private fun TerminalCoveredEffect(activeTab: TabSession?, host: TerminalSessionHost, showsFiles: Boolean) {
+    val overlay = host.overlay
+    val covered = when {
+        overlay.showTabManager -> true
+        overlay.showTabSheet -> host.routeTabs.getOrNull(overlay.focusedTabIndex)?.id != activeTab?.id
+        else -> showsFiles
+    }
+    val attention = activeTab?.engine?.attention
+    DisposableEffect(attention, covered) {
+        attention?.setCovered(covered)
+        onDispose { attention?.setCovered(false) }
     }
 }
 
