@@ -40,20 +40,9 @@ jobs:
           version: 2026.12.14
           install_args: java
 
-      # Read Check's cache directly. The Gradle action uses a different key format.
-      - name: Restore Gradle caches
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: >-
-            deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('android/gradle/libs.versions.toml',
-            'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: deps-${{ runner.os }}-${{ runner.arch }}-
-
       - name: Generate and submit dependency graph
         uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           build-root-directory: android
-          cache-disabled: true
+          # Read Check's cache. Saving this smaller one would replace it for other jobs.
+          cache-read-only: true
