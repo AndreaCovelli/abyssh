@@ -1,6 +1,7 @@
 package io.github.andreacovelli.abyssh.service.multiplexer.tmux
 
-import io.github.andreacovelli.abyssh.service.multiplexer.shellQuote
+import io.github.andreacovelli.abyssh.service.multiplexer.TmuxMultiplexer
+import io.github.andreacovelli.abyssh.service.multiplexer.posixShell
 
 /**
  * A pane on a plain tmux client's screen: its cells ([rect]), and whether tmux selects
@@ -27,9 +28,11 @@ internal object TmuxClientPanes {
 
     /** The command whose output [parse] reads: the status line's place, then one line per pane. */
     fun command(sessionName: String): String {
-        val target = shellQuote("=$sessionName:")
-        return "tmux display-message -p -t $target '#{status} #{status-position}' \\; " +
-            "list-panes -t $target -F '$PANE_FORMAT'"
+        val find = TmuxMultiplexer.findSession("\"\$1\"")
+        val script = "$find; [ -n \"\$id\" ] && " +
+            "tmux display-message -p -t \"\$id:\" '#{status} #{status-position}' \\; " +
+            "list-panes -t \"\$id:\" -F '$PANE_FORMAT'"
+        return posixShell(script, sessionName)
     }
 
     /**

@@ -59,10 +59,10 @@ class TmuxImageSessionTest {
     @Test
     fun onlyTheTmuxBranchMarksTheLaunch() {
         val command = requireNotNull(spec.copy(multiplexerCreateIfMissing = false).multiplexerStartupCommand())
-        val marker = command.indexOf("99997")
-        assertTrue(marker > command.indexOf("tmux has-session"))
-        assertTrue(marker < command.indexOf("exec tmux attach"))
-        assertFalse(command.substringAfter("no longer available").contains("99997"))
+        val (missing, insideTmux, attach) = command.split("; elif ", "; else ").takeLast(3)
+        assertTrue("99997;abyssh=0" in missing)
+        assertFalse("99997" in insideTmux)
+        assertTrue(attach.indexOf("99997;abyssh=%s") in 0..<attach.indexOf("exec tmux attach"))
     }
 
     private val states = mutableListOf<State>()

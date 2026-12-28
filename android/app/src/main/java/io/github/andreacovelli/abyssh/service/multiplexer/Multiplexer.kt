@@ -17,7 +17,10 @@ interface Multiplexer {
 
     fun launchCommand(sessionName: String, createIfMissing: Boolean, trustedRemoteName: Boolean = false): String
 
-    /** Ends session [sessionName] and every program in it; exits non-zero when it fails. */
+    /**
+     * Ends session [sessionName] and every program in it; exits non-zero when it fails.
+     * tmux first prints the session's [TmuxMultiplexer.IDENTITY_FORMAT].
+     */
     fun killSessionCommand(sessionName: String): String
 
     fun defaultSessionName(

@@ -37,17 +37,26 @@ internal const val TMUX_HISTORY_LINES = 5000
 internal object TmuxControlCommands {
     /** The shell command that attaches to [sessionName] in control mode, creating it when [createIfMissing]. */
     fun attach(sessionName: String, createIfMissing: Boolean): String = if (createIfMissing) {
-        startControlMode("new-session -A -s", sessionName)
+        startControlMode("new-session -A -s \"\$1\"", sessionName)
     } else {
-        startControlMode("attach-session -t", "=$sessionName")
+        val find = TmuxMultiplexer.findSession("\"\$1\"")
+        val gone = TmuxMultiplexer.sessionGone("\"\$1\"")
+        startControlMode(
+            "attach-session -t \"\$id\"",
+            sessionName,
+            "$find; if [ -z \"\$id\" ]; then $gone; exit 1; fi; ",
+        )
     }
 
-    /** Runs `tmux -CC` [command] with [target] as its last argument and a TERM the server knows. */
-    private fun startControlMode(command: String, target: String): String {
-        val script = "if infocmp $CONTROL_CLIENT_TERM >/dev/null 2>&1; " +
+    /**
+     * Runs `tmux -CC` [command] after the shell code [before], with [sessionName] as `$1` and
+     * a TERM the server knows.
+     */
+    private fun startControlMode(command: String, sessionName: String, before: String = ""): String {
+        val script = "${before}if infocmp $CONTROL_CLIENT_TERM >/dev/null 2>&1; " +
             "then term=$CONTROL_CLIENT_TERM; else term=$FALLBACK_CLIENT_TERM; fi; " +
-            "exec env TERM=\$term tmux -CC $command \"\$1\""
-        return posixShell(script, target)
+            "exec env TERM=\$term tmux -u -CC $command"
+        return posixShell(script, sessionName)
     }
 
     /**
@@ -103,6 +112,9 @@ internal object TmuxControlCommands {
     /** Lists every session on the tmux server, in the lines that [TmuxMultiplexer.parseSessions] reads. */
     const val LIST_SESSIONS = "list-sessions -F '${TmuxMultiplexer.LIST_SESSIONS_FORMAT}'"
 
+    /** Lists every session's ID and name, in the lines that [TmuxMultiplexer.parseSessionId] reads. */
+    const val LIST_SESSION_IDS = "list-sessions -F '${TmuxMultiplexer.SESSION_IDS_FORMAT}'"
+
     const val NEW_WINDOW = "new-window -P -F '#{window_id}'"
 
     fun parseNewWindow(lines: List<String>): Int? = lines.firstNotNullOfOrNull { windowId(it.trim()) }
@@ -138,8 +150,8 @@ internal object TmuxControlCommands {
 
     const val DETACH = "detach-client"
 
-    /** Shows session [name] in this client; tmux reads quotes as a shell does. */
-    fun switchClient(name: String): String = "switch-client -t ${shellQuote("=$name")}"
+    /** Shows session [sessionId] in this client; the quotes keep tmux from expanding the `$`. */
+    fun switchClient(sessionId: Int): String = "switch-client -t '\$$sessionId'"
 
     /** Sends [data] to pane [paneId] as raw bytes, in commands short enough for tmux's line reader. */
     fun sendKeys(paneId: Int, data: ByteArray): List<String> = hexKeys("send-keys -t %$paneId -H ", data)

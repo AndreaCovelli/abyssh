@@ -58,14 +58,4 @@ class TmuxClientPanesTest {
         assertNull(TmuxClientPanes.parse("1 bottom\n%3 1 0 0 0 0 0 79 23\nno server running"))
         assertNull(TmuxClientPanes.parse("1 bottom\n%3 1 0 0 0 10 0 9 23"))
     }
-
-    @Test
-    fun quotesTheSessionInTheCommand() {
-        assertEquals(
-            "tmux display-message -p -t '=it'\\''s:' '#{status} #{status-position}' \\; " +
-                "list-panes -t '=it'\\''s:' -F '#{pane_id} #{pane_active} #{window_zoomed_flag} " +
-                "#{pane_in_mode} #{mouse_any_flag} #{pane_left} #{pane_top} #{pane_right} #{pane_bottom}'",
-            TmuxClientPanes.command("it's"),
-        )
-    }
 }

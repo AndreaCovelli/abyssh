@@ -74,10 +74,15 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
+      # TmuxShellTest runs the tmux commands through these. The cache-seeding run below
+      # needs them too, so a setup-task, which it skips, can't install them.
+      - name: Install login shells
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fish zsh
+
       - name: Check Android
         uses: AndreaCovelli/repo-baseline/.github/actions/check@9e0b411baa11ff7100d9443ff421fbb3648606b1 # v3.0.0
         with:
-          install-args: java
+          install-args: java tmux
           task: check:android
           # A merged PR cannot seed main's cache. On a reused push only a
           # missing key needs a build. On other runs Gradle runs once.

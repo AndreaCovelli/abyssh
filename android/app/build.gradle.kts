@@ -212,6 +212,11 @@ android {
                     .withPathSensitivity(PathSensitivity.NONE)
                 test.systemProperty("robolectric.offline", "true")
                 test.systemProperty("robolectric.dependency.dir", robolectricRuntimeDir.get().asFile.absolutePath)
+                // mise.lock names the tmux that TmuxShellTest runs. Without it, a result from
+                // the build cache would stand for another tmux.
+                test.inputs.file(rootProject.file("../mise.lock"))
+                    .withPropertyName("miseLock")
+                    .withPathSensitivity(PathSensitivity.NONE)
                 // Robolectric tests are slow to start; spread them over half the cores.
                 test.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
             }

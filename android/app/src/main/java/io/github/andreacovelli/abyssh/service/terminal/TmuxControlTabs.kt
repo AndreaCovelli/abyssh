@@ -112,10 +112,10 @@ internal class TmuxControlTabs(
         selectTab(tabs[Math.floorMod(index + delta, tabs.size)].id)
     }
 
-    /** Shows tmux session [name] in the control session behind [tab]. */
-    fun switchSession(tab: TabSession, name: String): Boolean {
+    /** Shows tmux session [name] in the control session behind [tab], or runs [onUnavailable] when it is gone. */
+    fun switchSession(tab: TabSession, name: String, onUnavailable: () -> Unit): Boolean {
         val control = tab.engine.tmuxControl ?: return false
-        control.switchSession(name)
+        control.switchSession(name, onUnavailable)
         return true
     }
 

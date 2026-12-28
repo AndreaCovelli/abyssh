@@ -1,6 +1,7 @@
 package io.github.andreacovelli.abyssh.service.terminal
 
 import io.github.andreacovelli.abyssh.model.MultiplexerType
+import io.github.andreacovelli.abyssh.service.multiplexer.TmuxMultiplexer
 import io.github.andreacovelli.abyssh.service.ssh.NativeSshService
 import java.security.MessageDigest
 
@@ -14,7 +15,7 @@ internal class TmuxImageSession private constructor(val socket: String, val pref
     fun pane(id: Int): String = "${prefix}pane$id-"
 
     companion object {
-        const val FORMAT = "#{session_id} #{session_created} #{pid} #{start_time} #{socket_path}"
+        const val FORMAT = TmuxMultiplexer.IDENTITY_FORMAT
         private val fields = Regex("""[$]([0-9]+) [0-9]+ [0-9]+ [0-9]+ (/[^\r\n]+)""")
 
         fun authority(spec: TabSpec, serverKey: ByteArray?): String? {
