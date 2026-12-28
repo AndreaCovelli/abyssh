@@ -7,7 +7,8 @@ import java.nio.ByteBuffer
  * Only kitty's sets more than the texts: [id] names it for updates, [close] cancels the
  * earlier one with the same [id], or with [closeReport] stands for one that will never
  * show, [report] asks to hear of a tap, [closeReport] asks to
- * hear when it goes away, [focus] opens its tab on a tap, and [expireMs] takes it away
+ * hear when it goes away, [focus] opens its tab on a tap, [silent] suppresses sound,
+ * vibration and the banner for this post only, and [expireMs] takes it away
  * after that long: 0 means never, and -1 leaves it to the app.
  */
 internal data class TerminalNotification(
@@ -19,6 +20,7 @@ internal data class TerminalNotification(
     val closeReport: Boolean = false,
     val focus: Boolean = true,
     val expireMs: Int = -1,
+    val silent: Boolean = false,
 )
 
 /**
@@ -81,6 +83,7 @@ private fun readNotification(buffer: ByteBuffer): TerminalNotification? {
         report = flags and 2 != 0,
         closeReport = flags and 4 != 0,
         focus = flags and 8 == 0,
+        silent = flags and 16 != 0,
         expireMs = buffer.int,
     )
 }

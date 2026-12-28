@@ -34,8 +34,7 @@ private val DEFAULT_TIMEOUT_MS = TimeUnit.DAYS.toMillis(3)
 private val NEVER_TIMEOUT_MS = TimeUnit.DAYS.toMillis(365)
 
 /**
- * Posts the notifications terminal programs ask for, as a heads-up banner over whatever
- * is on screen, the same way desktop terminals do, and mirrors the progress they report.
+ * Posts the notifications terminal programs ask for and mirrors the progress they report.
  * Android tells the cards apart by tag: a kitty id names one card per tab, or per tmux
  * pane, which can move to another tab's window, and a notification without an id always
  * gets a new card. Calls, and [scope], must stay off the main thread, as for
@@ -149,6 +148,7 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
         ensureChannel()
         val texts = listOf(notification.title, notification.body).filter { it.isNotBlank() }
         val card = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSilent(notification.silent)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(if (texts.size == 2) notification.title else tabTitle)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)

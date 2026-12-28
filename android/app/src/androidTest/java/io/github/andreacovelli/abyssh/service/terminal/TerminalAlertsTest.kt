@@ -72,7 +72,8 @@ class TerminalAlertsTest {
 
     @Test
     fun chunksWithTheirOptionsArriveAsOneNotification() {
-        print("\\e]99;i=a:d=0:a=-focus,report:c=1:w=9000;Build\\e\\text\\e]99;i=a:p=body;done; 0 errors\\e\\")
+        print("\\e]99;i=a:d=0:a=-focus,report:c=1:w=9000:s=c2lsZW50;Build\\e\\text")
+        print("\\e]99;i=a:p=body;done; 0 errors\\e\\")
         terminal.requestSnapshot(force = true)
 
         val expected = TerminalNotification(
@@ -83,6 +84,7 @@ class TerminalAlertsTest {
             closeReport = true,
             focus = false,
             expireMs = 9000,
+            silent = true,
         )
         assertEquals(listOf(expected), notifications)
     }
