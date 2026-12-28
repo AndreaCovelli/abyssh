@@ -74,25 +74,20 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
-      # TmuxShellTest runs the tmux commands through these. The cache-seeding run below
-      # needs them too, so a setup-task, which it skips, can't install them.
-      - name: Install login shells
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fish zsh
-
-      - name: Check Android
-        uses: AndreaCovelli/repo-baseline/.github/actions/check@9e0b411baa11ff7100d9443ff421fbb3648606b1 # v3.0.0
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          install-args: java tmux
+          # decide compares a pull request with its base, and a push with an earlier commit.
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+          persist-credentials: false
+
+      # This job records no pass, so main repeats it after a merge: it is the only job that
+      # saves the Gradle cache, and pull requests cannot save one for each other.
+      - name: Decide whether to check Android
+        id: decide
+        uses: AndreaCovelli/repo-baseline/.github/actions/decide@9e0b411baa11ff7100d9443ff421fbb3648606b1 # v3.0.0
+        with:
           task: check:android
-          # A merged PR cannot seed main's cache. On a reused push only a
-          # missing key needs a build. On other runs Gradle runs once.
-          seed-task: check:android
-          cache-path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          cache-key-files: |
-            android/gradle/libs.versions.toml
-            android/gradle/wrapper/gradle-wrapper.properties
           paths: |
             android/**
             !android/app/proguard-*
@@ -103,6 +98,29 @@ jobs:
             mise.toml
             mise.lock
             mise-tasks/check/_default
+
+      # TmuxShellTest runs the tmux commands through these.
+      - name: Install login shells
+        if: steps.decide.outputs.relevant == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fish zsh
+
+      - name: Set up locked tools
+        if: steps.decide.outputs.relevant == 'true'
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.14
+          install_args: java tmux
+          cache_save: ${{ github.event_name == 'push' }}
+
+      - name: Set up Gradle
+        if: steps.decide.outputs.relevant == 'true'
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          add-job-summary: on-failure
+
+      - name: Check Android
+        if: steps.decide.outputs.relevant == 'true'
+        run: mise run check:android
 
   native:
     name: Native
@@ -307,17 +325,13 @@ jobs:
           install_args: java
           cache_save: ${{ github.event_name == 'push' }}
 
-      # The Check job saves this cache on main, under the same key.
-      - name: Restore Gradle caches
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Without its own entry, a job restores the newest one of any job. Only Check saves, so
+      # that is always its cache.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: >-
-            deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('android/gradle/libs.versions.toml',
-            'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: deps-${{ runner.os }}-${{ runner.arch }}-
+          cache-read-only: true
+          add-job-summary: on-failure
 
       # Gradle runs dev34Setup alongside the APK build, including the system
       # image download. Only the emulator binary is needed for the KVM check.
