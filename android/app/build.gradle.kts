@@ -64,8 +64,8 @@ val robolectricRuntimeJars = tasks.register<Sync>("robolectricRuntimeJars") {
 }
 
 val tmuxShellTestTools = providers.environmentVariable("PATH").map { path ->
-    listOf("tmux", "fish", "zsh").map { tool ->
-        path.split(File.pathSeparator).map { File(it, tool) }.firstOrNull(File::isFile)?.canonicalPath ?: "no $tool"
+    listOf("tmux", "script", "infocmp", "tic", "bash", "fish", "zsh").mapNotNull { tool ->
+        path.split(File.pathSeparator).map { File(it, tool) }.firstOrNull(File::canExecute)
     }
 }
 
@@ -218,9 +218,11 @@ android {
                     .withPathSensitivity(PathSensitivity.NONE)
                 test.systemProperty("robolectric.offline", "true")
                 test.systemProperty("robolectric.dependency.dir", robolectricRuntimeDir.get().asFile.absolutePath)
-                // The tools TmuxShellTest runs, so that no earlier result stands for another tmux,
-                // whose path has its version when mise installs it, or for a missing shell.
-                test.inputs.property("tmuxShellTestTools", tmuxShellTestTools)
+                // The tools TmuxShellTest runs, so that no earlier result stands for another tmux
+                // or for a missing shell.
+                test.inputs.files(tmuxShellTestTools)
+                    .withPropertyName("tmuxShellTestTools")
+                    .withPathSensitivity(PathSensitivity.NONE)
                 // Robolectric tests are slow to start; spread them over half the cores.
                 test.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
             }

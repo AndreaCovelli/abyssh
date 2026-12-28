@@ -48,7 +48,10 @@ class TmuxShellTest(private val shell: String) {
 
     @Before
     fun findTools() {
-        val missing = listOf("tmux", "script", "infocmp", "tic", shell).filter { find(it) == null }
+        val missing = listOf("tmux", "script", "infocmp", "tic", shell).filter { find(it) == null }.ifEmpty {
+            // A mise shim is there but can't run without the user's home.
+            listOf("tmux").filterNot { tmux("-V").startsWith("tmux ") }
+        }
         if (System.getenv("CI") != null) assertEquals(emptyList<String>(), missing)
         assumeTrue("Missing $missing", missing.isEmpty())
         // The only terminfo entry the test's processes find, whatever the machine has.
@@ -68,16 +71,15 @@ class TmuxShellTest(private val shell: String) {
     @Test
     fun listsEverySessionByItsOwnName() {
         assertEquals(emptyList<String>(), listedNames())
-        createSessions()
+        val sessions = createSessions()
         val listed = listedNames()
-        // tmux itself doubles the backslash when it names the session.
-        assertEquals(NAMES.map { it.replace("\\", "\\\\") }.toSet(), listed.toSet())
+        assertEquals(sessions.keys, listed.toSet())
         assertEquals(NAMES.size, listed.size)
 
         val command = TmuxControlCommands.listSessionsWithVersion(TmuxMultiplexer.listSessionsCommand())
-        val (version, sessions) = TmuxControlCommands.splitVersion(envelope(command).stdout)
+        val (version, list) = TmuxControlCommands.splitVersion(envelope(command).stdout)
         assertEquals(tmux("-V").trim(), version)
-        assertEquals(listed, TmuxMultiplexer.parseSessions(sessions).map { it.name })
+        assertEquals(listed, TmuxMultiplexer.parseSessions(list).map { it.name })
     }
 
     @Test
@@ -148,8 +150,8 @@ class TmuxShellTest(private val shell: String) {
         val sessions = createSessions()
         Client(plain("other")).awaitAttached()
         val server = tmux("display-message", "-p", "#{socket_path},#{pid},0").trim()
-        val _ = run(plain("a:0"), mapOf("TMUX" to server, "TMUX_PANE" to "%0"))
-        assertEquals(sessions["a:0"], tmux("list-clients", "-F", "#{session_id}").trim())
+        val _ = run(plain("$0"), mapOf("TMUX" to server, "TMUX_PANE" to "%0"))
+        assertEquals(sessions["$0"], tmux("list-clients", "-F", "#{session_id}").trim())
     }
 
     @Test
@@ -218,10 +220,10 @@ class TmuxShellTest(private val shell: String) {
 
     @Test
     fun plainModeFindsTheWindowItsClientShows() = runBlocking {
-        val id = createSessions().getValue("a:0")
+        val id = createSessions().getValue("$0")
         Client(plain("other")).awaitAttached()
         // The marker with the client's process ID comes before anything tmux draws.
-        val output = Client(plain("a:0")).awaitOutput("\u001b[")
+        val output = Client(plain("$0")).awaitOutput("\u001b[")
         val spec = TabSpec(multiplexer = MultiplexerType.Tmux)
         val key = byteArrayOf(1)
         val verified = CompletableDeferred<String>()
@@ -240,10 +242,13 @@ class TmuxShellTest(private val shell: String) {
         assertEquals(expected, withTimeout(TIMEOUT_MS) { verified.await() })
     }
 
-    /** Creates a session for each of [NAMES] and returns their IDs by the names tmux gave them. */
+    /**
+     * Creates a session for each of [NAMES] and returns their IDs by the names tmux gave them:
+     * it doubles a backslash, and before 3.7 turns `:` and `.` into `_`.
+     */
     private fun createSessions(): Map<String, String> = NAMES.associate { name ->
-        val id = tmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", name).trim()
-        name.replace("\\", "\\\\") to id
+        val created = tmux("new-session", "-d", "-P", "-F", "#{session_id} #{session_name}", "-s", name)
+        created.removeSuffix("\n").substringAfter(' ') to created.substringBefore(' ')
     }
 
     private fun sessionIds(): Set<String> =
