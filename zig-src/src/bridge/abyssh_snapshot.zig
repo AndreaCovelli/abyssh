@@ -221,7 +221,9 @@ const AbysshStreamHandler = struct {
             self.clipboardContents(value.kind, value.data);
         }
         if (action == .report_pwd) {
+            // Ghostty's handler would store the raw URL over the decoded path.
             self.reportPwd(value.url);
+            return;
         }
         self.owner.image_cache.vt(&self.owner.terminal, &self.inner, action, value);
     }
@@ -233,7 +235,7 @@ const AbysshStreamHandler = struct {
 
     fn reportPwd(self: *AbysshStreamHandler, url: []const u8) void {
         var decoded: [osc7.max_url_bytes]u8 = undefined;
-        const pwd = osc7.decodeFilePath(url, &decoded) orelse return;
+        const pwd = osc7.reportedPath(url, &decoded) orelse return;
         // Abyssh terminals are remote, so their reported path is useful even when the URL host is not local.
         self.owner.terminal.setPwd(pwd) catch return;
     }

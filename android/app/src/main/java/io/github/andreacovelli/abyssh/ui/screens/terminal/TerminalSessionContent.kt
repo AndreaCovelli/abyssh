@@ -648,9 +648,6 @@ private fun TerminalStatusBadges(
                 color = colors.textMuted,
             )
         }
-        sessionState.pwd?.takeIf { it.isNotBlank() }?.let { pwd ->
-            AbyssText(text = pwd, style = typography.codeSmall, color = colors.textPrimary.copy(alpha = 0.7f))
-        }
     }
 }
 

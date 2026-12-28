@@ -1,15 +1,19 @@
-//! The working directory a shell reports with OSC 7.
+//! The working directory a shell reports with OSC 7, or with the iTerm2 and ConEmu
+//! sequences that Ghostty parses into the same action.
 
 const std = @import("std");
 
 pub const max_url_bytes = 4096;
 
-/// The path in the file URL a shell reports, or null when `url` isn't one with an
-/// absolute path. Ignores the host, which may be remote. Percent escapes decode
-/// byte by byte, and an incomplete one stays as it is.
-pub fn decodeFilePath(url: []const u8, decoded: *[max_url_bytes]u8) ?[]const u8 {
+/// The absolute path in a shell's report, which is a file URL, or the plain path in the
+/// iTerm2 and ConEmu sequences. Empty when the report is, which clears the directory,
+/// and null for anything else. Ignores the URL's host, which may be remote. Percent
+/// escapes in a URL decode byte by byte, and an incomplete one stays as it is.
+pub fn reportedPath(url: []const u8, decoded: *[max_url_bytes]u8) ?[]const u8 {
+    if (url.len > max_url_bytes) return null;
+    if (url.len == 0 or url[0] == '/') return url;
     const prefix = "file://";
-    if (!std.mem.startsWith(u8, url, prefix) or url.len > max_url_bytes) return null;
+    if (!std.mem.startsWith(u8, url, prefix)) return null;
 
     const host_and_path = url[prefix.len..];
     const path_start = std.mem.indexOfScalar(u8, host_and_path, '/') orelse return null;
@@ -51,7 +55,7 @@ fn hexValue(byte: u8) ?u8 {
 
 fn expectPath(expected: ?[]const u8, url: []const u8) !void {
     var decoded: [max_url_bytes]u8 = undefined;
-    try std.testing.expectEqualDeep(expected, decodeFilePath(url, &decoded));
+    try std.testing.expectEqualDeep(expected, reportedPath(url, &decoded));
 }
 
 test "the path of a file URL, whatever its host" {
@@ -72,8 +76,18 @@ test "an incomplete or invalid escape stays as it is" {
     try expectPath("/a%zz", "file://h/a%zz");
 }
 
-test "anything but a file URL with an absolute path has no path" {
-    try expectPath(null, "");
+test "a plain absolute path stays as it is" {
+    try expectPath("/home/u", "/home/u");
+    try expectPath("/a%20b", "/a%20b");
+}
+
+test "an empty report has an empty path" {
+    try expectPath("", "");
+}
+
+test "anything without an absolute path has no path" {
+    try expectPath(null, "home/u");
+    try expectPath(null, "C:\\Users");
     try expectPath(null, "http://host/home");
     try expectPath(null, "file:/home");
     try expectPath(null, "file://host");
