@@ -3,7 +3,7 @@
 //! `add`; the rest is kitty's OSC 99. Ghostty 1.4 parses OSC 99 but drops the
 //! command at the stream layer ("unimplemented OSC callback"), so `feed` reads
 //! the parsed command from the stream each time an OSC ends. It supports i, d, a,
-//! c, e, w, and the title, body, close, and ? values of p. Chunks join under one
+//! c, e, s, w, and the title, body, close, and ? values of p. Chunks join under one
 //! id, a repeat of an id replaces the notification on the Android side, and a
 //! close cancels it.
 
@@ -34,6 +34,7 @@ const Notification = struct {
     focus: bool = true,
     report: bool = false,
     close_report: bool = false,
+    silent: bool = false,
     /// 0 never expires, and -1 leaves it to Android.
     expire_ms: i32 = -1,
     /// The start of a base64 group that a later chunk may finish, and whether it
@@ -57,6 +58,10 @@ const Notification = struct {
             self.report = action.report;
         }
         if (metadataOption(osc.metadata, 'c') != null) self.close_report = osc.readOption(.c);
+        // Both supported sound names are six bytes, so their base64 has no padding.
+        const sound = osc.readOption(.s);
+        if (std.mem.eql(u8, sound, "c2lsZW50")) self.silent = true;
+        if (std.mem.eql(u8, sound, "c3lzdGVt")) self.silent = false;
         if (metadataOption(osc.metadata, 'w') != null) self.expire_ms = osc.readOption(.w);
     }
 
@@ -102,7 +107,8 @@ const Notification = struct {
         report: bool,
         close_report: bool,
         no_focus: bool,
-        _: u4 = 0,
+        silent: bool,
+        _: u3 = 0,
     };
 
     fn encode(self: Notification, writer: *std.Io.Writer) !void {
@@ -111,6 +117,7 @@ const Notification = struct {
             .report = self.report,
             .close_report = self.close_report,
             .no_focus = !self.focus,
+            .silent = self.silent,
         };
         try writer.writeByte(@bitCast(flags));
         for ([_][]const u8{ self.id, self.title.items, self.body.items }) |text| {
@@ -208,7 +215,7 @@ pub const TerminalNotifications = struct {
                 // unfocused and invisible policies aren't.
                 try self.responses.print(
                     a,
-                    "\x1b]99;i={s}:p=?;a=report,focus:c=1:o=always:p=title,body,close,?:w=1\x1b\\",
+                    "\x1b]99;i={s}:p=?;a=report,focus:c=1:o=always:p=title,body,close,?:s=system,silent:w=1\x1b\\",
                     .{replyId(id)},
                 );
             },
@@ -452,6 +459,7 @@ const close_flag = 1;
 const report_flag = 2;
 const close_report_flag = 4;
 const no_focus_flag = 8;
+const silent_flag = 16;
 
 const TestNotification = struct {
     flags: u8 = 0,
@@ -617,7 +625,7 @@ test "base64 split across chunks decodes, whether it was split before or after e
     });
 }
 
-const capabilities = "a=report,focus:c=1:o=always:p=title,body,close,?:w=1\x1b\\";
+const capabilities = "a=report,focus:c=1:o=always:p=title,body,close,?:s=system,silent:w=1\x1b\\";
 
 test "a query is answered with what is implemented" {
     var t: TestTerminal = .init();
@@ -706,6 +714,31 @@ test "options on the first chunk survive later chunks without them" {
     t.feed("\x1b]99;i=F:d=0:a=-focus,report:c=1;Title\x1b\\\x1b]99;i=F:p=body;Body\x1b\\");
     const flags = report_flag | close_report_flag | no_focus_flag;
     try t.expectNotifications(&.{.{ .flags = flags, .id = "F", .title = "Title", .body = "Body" }});
+}
+
+test "silence applies to the whole notification but not to its replacements" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=a:d=0:s=c2lsZW50:a=report;Job\x1b\\\x1b]99;i=a:p=body;Running\x1b\\");
+    t.feed("\x1b]99;i=a;Question\x1b\\");
+    t.feed("\x1b]99;i=a:s=c2lsZW50;Running\x1b\\\x1b]99;i=a:s=c3lzdGVt;Done\x1b\\");
+    try t.expectNotifications(&.{
+        .{ .flags = silent_flag | report_flag, .id = "a", .title = "Job", .body = "Running" },
+        .{ .id = "a", .title = "Question" },
+        .{ .flags = silent_flag, .id = "a", .title = "Running" },
+        .{ .id = "a", .title = "Done" },
+    });
+}
+
+test "only a recognized sound overrides silence on an earlier chunk" {
+    var t: TestTerminal = .init();
+    defer t.deinit();
+    t.feed("\x1b]99;i=a:d=0:s=c2lsZW50;A\x1b\\\x1b]99;i=a:s=c3lzdGVt;B\x1b\\");
+    t.feed("\x1b]99;i=b:d=0:s=c2lsZW50;C\x1b\\\x1b]99;i=b:s=!!!;D\x1b\\");
+    try t.expectNotifications(&.{
+        .{ .id = "a", .title = "AB" },
+        .{ .flags = silent_flag, .id = "b", .title = "CD" },
+    });
 }
 
 test "a later chunk changes the options it carries" {

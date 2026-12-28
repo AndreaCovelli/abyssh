@@ -20,6 +20,7 @@ class TerminalNotificationsTest {
                 notification.report,
                 notification.closeReport,
                 !notification.focus,
+                notification.silent,
             )
             out.writeByte(flags.withIndex().sumOf { (bit, set) -> if (set) 1 shl bit else 0 })
             for (text in listOf(notification.id, notification.title, notification.body)) {
@@ -43,6 +44,7 @@ class TerminalNotificationsTest {
         val notifications = arrayOf(
             TerminalNotification("", "OSC 9 body"),
             named,
+            named.copy(silent = true),
             TerminalNotification("", "", id = "a", close = true),
             TerminalNotification("T", "", focus = false, expireMs = 0),
         )

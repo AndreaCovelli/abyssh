@@ -109,6 +109,37 @@ class TerminalNotifierTest {
     }
 
     @Test
+    fun `a silent update lets the next update of the same card alert again`() {
+        post(kitty("job", "Started"))
+        assertEquals(Notification.GROUP_ALERT_ALL, cards.single().groupAlertBehavior)
+
+        post(kitty("job", "Running").copy(silent = true))
+        val quiet = cards.single()
+        // On Android 14, AndroidX silences the card by letting only the group summary alert.
+        assertFalse(quiet.group.isNullOrEmpty())
+        assertEquals(0, quiet.flags and Notification.FLAG_GROUP_SUMMARY)
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, quiet.groupAlertBehavior)
+
+        post(kitty("job", "Done"))
+        val done = cards.single()
+        assertEquals("Done", done.text(NotificationCompat.EXTRA_TEXT))
+        assertEquals(Notification.GROUP_ALERT_ALL, done.groupAlertBehavior)
+        assertEquals(0, done.flags and Notification.FLAG_ONLY_ALERT_ONCE)
+    }
+
+    @Test
+    fun `a silent update keeps the alert of the waiting version it replaces`() {
+        val silent = kitty("job", "Cleaning up").copy(silent = true)
+        post(TerminalNotification("", "other"), kitty("job", "Failed"), silent, silent.copy(title = "Cleaned up"))
+        val card = cards.single { it.text(NotificationCompat.EXTRA_TEXT) == "Cleaned up" }
+        assertEquals(Notification.GROUP_ALERT_ALL, card.groupAlertBehavior)
+
+        post(TerminalNotification("", "other"), silent, silent.copy(title = "Idle"))
+        val quiet = cards.single { it.text(NotificationCompat.EXTRA_TEXT) == "Idle" }
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, quiet.groupAlertBehavior)
+    }
+
+    @Test
     fun `a pane moved to another tab updates and closes its own card`() {
         val asking = kitty("a", "First").copy(report = true, closeReport = true)
         post(asking, tab = "old", pane = 1)

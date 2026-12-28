@@ -29,16 +29,17 @@ private const val MAX_CARDS = 45
 
 /**
  * Shows and takes down cards in the order they come, at a rate Android accepts. A card
- * that changes while it waits keeps its place, and only its latest version shows. When
- * there are too many, the oldest makes room, unless it is ongoing. A card that goes away
- * or never shows sends its delete intent, so its program doesn't wait for it. Calls may
- * come from any thread but the main one, and [scope] must not run on it either: each
- * waits for Android's notification service, which holds back a program that floods it.
+ * that changes while it waits keeps its place, and only its latest version shows, which
+ * alerts if any version it replaced would have. When there are too many, the oldest makes
+ * room, unless it is ongoing. A card that goes away or never shows sends its delete intent,
+ * so its program doesn't wait for it. Calls may come from any thread but the main one, and
+ * [scope] must not run on it either: each waits for Android's notification service, which
+ * holds back a program that floods it.
  */
 internal class NotificationQueue(private val context: Context, private val scope: CoroutineScope) {
     private sealed interface Change
 
-    private class Show(val ongoing: Boolean, val card: () -> Notification) : Change
+    private class Show(val ongoing: Boolean, val silent: Boolean, val card: () -> Notification) : Change
 
     /** [unshown] is the version of the card that was still waiting, if any. */
     private class Close(val unshown: Show?) : Change
@@ -51,13 +52,17 @@ internal class NotificationQueue(private val context: Context, private val scope
 
     /**
      * Shows [card], built once its turn comes, in place of the last one with this [tag].
-     * An [ongoing] card never makes room for others.
+     * An [ongoing] card never makes room for others. [card] is told whether to be silent: a
+     * [silent] one still alerts in place of a waiting one that would have.
      */
-    fun show(tag: String, ongoing: Boolean = false, card: () -> Notification) = synchronized(waiting) {
-        // A program that closes a card and shows it again still hears of the close.
-        (waiting[tag] as? Close)?.let { takeDown(tag, it) }
-        put(tag, Show(ongoing, card))
-    }
+    fun show(tag: String, ongoing: Boolean = false, silent: Boolean = false, card: (silent: Boolean) -> Notification) =
+        synchronized(waiting) {
+            // A program that closes a card and shows it again still hears of the close.
+            (waiting[tag] as? Close)?.let { takeDown(tag, it) }
+            val replacesAlert = (waiting[tag] as? Show)?.silent == false
+            val staysSilent = silent && !replacesAlert
+            put(tag, Show(ongoing, staysSilent) { card(staysSilent) })
+        }
 
     /** Takes down the card [tag] for its program, which hears of it if it asked to, as when the user does. */
     fun close(tag: String) = synchronized(waiting) {
@@ -65,7 +70,7 @@ internal class NotificationQueue(private val context: Context, private val scope
     }
 
     /** Closes the card [tag] as [close] does, in place of showing [card], its next version. */
-    fun drop(tag: String, card: () -> Notification) = synchronized(waiting) {
+    fun drop(tag: String, card: (silent: Boolean) -> Notification) = synchronized(waiting) {
         show(tag, card = card)
         close(tag)
     }
