@@ -373,9 +373,11 @@ class TerminalSessionRepository internal constructor(
             return true
         }
         if (tab.engine.tmuxControl != null) {
-            return tmuxTabs.switchSession(tab, sessionName) {
+            val switching = tmuxTabs.switchSession(tab, sessionName) {
                 notices.notify(UiText.Resource(R.string.terminal_session_unavailable))
             }
+            if (!switching) notices.waitForTmux()
+            return switching
         }
         val type = tab.spec.multiplexer ?: MultiplexerRegistry.defaultType
         MultiplexerRegistry.forType(type) ?: return false

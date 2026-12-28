@@ -63,6 +63,12 @@ val robolectricRuntimeJars = tasks.register<Sync>("robolectricRuntimeJars") {
     into(robolectricRuntimeDir)
 }
 
+val tmuxShellTestTools = providers.environmentVariable("PATH").map { path ->
+    listOf("tmux", "fish", "zsh").map { tool ->
+        path.split(File.pathSeparator).map { File(it, tool) }.firstOrNull(File::isFile)?.canonicalPath ?: "no $tool"
+    }
+}
+
 android {
     namespace = "io.github.andreacovelli.abyssh"
     compileSdk {
@@ -212,11 +218,9 @@ android {
                     .withPathSensitivity(PathSensitivity.NONE)
                 test.systemProperty("robolectric.offline", "true")
                 test.systemProperty("robolectric.dependency.dir", robolectricRuntimeDir.get().asFile.absolutePath)
-                // mise.lock names the tmux that TmuxShellTest runs. Without it, a result from
-                // the build cache would stand for another tmux.
-                test.inputs.file(rootProject.file("../mise.lock"))
-                    .withPropertyName("miseLock")
-                    .withPathSensitivity(PathSensitivity.NONE)
+                // The tools TmuxShellTest runs, so that no earlier result stands for another tmux,
+                // whose path has its version when mise installs it, or for a missing shell.
+                test.inputs.property("tmuxShellTestTools", tmuxShellTestTools)
                 // Robolectric tests are slow to start; spread them over half the cores.
                 test.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
             }

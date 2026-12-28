@@ -13,6 +13,9 @@ import java.nio.file.Path
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +51,8 @@ class TmuxShellTest(private val shell: String) {
         val missing = listOf("tmux", "script", "infocmp", "tic", shell).filter { find(it) == null }
         if (System.getenv("CI") != null) assertEquals(emptyList<String>(), missing)
         assumeTrue("Missing $missing", missing.isEmpty())
+        // The only terminfo entry the test's processes find, whatever the machine has.
+        addTerminfo("xterm-256color")
     }
 
     @After
@@ -64,9 +69,15 @@ class TmuxShellTest(private val shell: String) {
     fun listsEverySessionByItsOwnName() {
         assertEquals(emptyList<String>(), listedNames())
         createSessions()
+        val listed = listedNames()
         // tmux itself doubles the backslash when it names the session.
-        assertEquals(NAMES.map { it.replace("\\", "\\\\") }.toSet(), listedNames().toSet())
-        assertEquals(NAMES.size, listedNames().size)
+        assertEquals(NAMES.map { it.replace("\\", "\\\\") }.toSet(), listed.toSet())
+        assertEquals(NAMES.size, listed.size)
+
+        val command = TmuxControlCommands.listSessionsWithVersion(TmuxMultiplexer.listSessionsCommand())
+        val (version, sessions) = TmuxControlCommands.splitVersion(envelope(command).stdout)
+        assertEquals(tmux("-V").trim(), version)
+        assertEquals(listed, TmuxMultiplexer.parseSessions(sessions).map { it.name })
     }
 
     @Test
@@ -104,13 +115,32 @@ class TmuxShellTest(private val shell: String) {
         val sessions = createSessions()
         val client = Client(TmuxControlCommands.attach("other", createIfMissing = false))
         client.awaitSession(sessions.getValue("other"))
-        for ((name, id) in sessions - "other") {
+        client.send(TmuxControlCommands.LIST_SESSIONS)
+        val listed = TmuxMultiplexer.parseSessions(client.awaitListedSessions().joinToString("\n")).map { it.name }
+        assertEquals(sessions.keys, listed.toSet())
+        for (name in listed - "other") {
             client.send(TmuxControlCommands.LIST_SESSION_IDS)
             val found = TmuxMultiplexer.parseSessionId(client.awaitListedSessions(), name)
-            assertEquals(name, id, "$$found")
+            assertEquals(name, sessions[name], "$$found")
             client.send(TmuxControlCommands.switchClient(checkNotNull(found)))
-            client.awaitSession(id)
+            client.awaitSession(sessions.getValue(name))
         }
+    }
+
+    @Test
+    fun controlModeStaysWhenTheSelectedSessionIsGone() {
+        val sessions = createSessions()
+        val client = Client(TmuxControlCommands.attach("other", createIfMissing = false))
+        client.awaitSession(sessions.getValue("other"))
+        client.send(TmuxControlCommands.LIST_SESSION_IDS)
+        val listed = client.awaitListedSessions()
+        assertEquals(null, TmuxMultiplexer.parseSessionId(listed, "gone"))
+
+        // One that ends between the lookup and the switch.
+        tmux("kill-session", "-t", sessions.getValue("a"))
+        client.send(TmuxControlCommands.switchClient(checkNotNull(TmuxMultiplexer.parseSessionId(listed, "a"))))
+        client.awaitFailure()
+        assertEquals(sessions["other"], tmux("list-clients", "-F", "#{session_id}").trim())
     }
 
     @Test
@@ -160,10 +190,7 @@ class TmuxShellTest(private val shell: String) {
         }
         assertEquals("xterm-256color", termOf())
 
-        val entry = execute(listOf("infocmp", "-x", "xterm-256color")).lines().filterNot { it.startsWith("#") }
-        val source = directory.resolve("ghostty.ti").toFile()
-        source.writeText((listOf("xterm-ghostty,") + entry.drop(1)).joinToString("\n"))
-        execute(listOf("tic", "-x", "-o", "$home/.terminfo", source.path))
+        addTerminfo("xterm-ghostty")
         assertEquals("xterm-ghostty", termOf())
 
         val bin = Files.createDirectory(directory.resolve("bin"))
@@ -187,6 +214,30 @@ class TmuxShellTest(private val shell: String) {
             run(TmuxImageInventory.COMMAND),
         )
         assertEquals(sessions.size, inventory?.second?.size)
+    }
+
+    @Test
+    fun plainModeFindsTheWindowItsClientShows() = runBlocking {
+        val id = createSessions().getValue("a:0")
+        Client(plain("other")).awaitAttached()
+        // The marker with the client's process ID comes before anything tmux draws.
+        val output = Client(plain("a:0")).awaitOutput("\u001b[")
+        val spec = TabSpec(multiplexer = MultiplexerType.Tmux)
+        val key = byteArrayOf(1)
+        val verified = CompletableDeferred<String>()
+        val images = PlainTmuxImages(
+            spec,
+            key,
+            this,
+            update = { state -> (state as? PlainTmuxImages.State.Verified)?.let { verified.complete(it.prefix) } },
+            query = { run(it) },
+        )
+        val _ = images.read(output.toByteArray())
+
+        val window = tmux("display-message", "-p", "-t", "$id:", "#{window_id}").trim().removePrefix("@").toInt()
+        val identity = tmux("display-message", "-p", "-t", "$id:", TmuxMultiplexer.IDENTITY_FORMAT).trim()
+        val expected = TmuxImageSession.parse(spec, key, identity)?.window(window)
+        assertEquals(expected, withTimeout(TIMEOUT_MS) { verified.await() })
     }
 
     /** Creates a session for each of [NAMES] and returns their IDs by the names tmux gave them. */
@@ -236,9 +287,19 @@ class TmuxShellTest(private val shell: String) {
                 "HOME" to "$home",
                 "SHELL" to checkNotNull(find(shell)).path,
                 "TERM" to "xterm-256color",
+                "TERMINFO_DIRS" to "$home/.terminfo",
                 "TMUX_TMPDIR" to "$directory",
             ) + environment
         }.start()
+
+    /** Gives the test's processes a terminfo entry for [term], a copy of the machine's xterm-256color. */
+    private fun addTerminfo(term: String) {
+        val machine = mapOf("TERMINFO_DIRS" to System.getenv("TERMINFO_DIRS").orEmpty())
+        val entry = execute(listOf("infocmp", "-x", "xterm-256color"), machine).lines().filterNot { it.startsWith("#") }
+        val source = directory.resolve("$term.ti").toFile()
+        source.writeText((listOf("$term,") + entry.drop(1)).joinToString("\n"))
+        execute(listOf("tic", "-x", "-o", "$home/.terminfo", source.path))
+    }
 
     private fun find(tool: String): File? =
         checkNotNull(System.getenv("PATH")).split(':').map { File(it, tool) }.firstOrNull(File::canExecute)
@@ -275,8 +336,10 @@ class TmuxShellTest(private val shell: String) {
             tmux("list-clients", "-F", "#{session_id} #{client_termname}").trim().takeIf { it.startsWith("$") }
         }
 
-        fun awaitOutput(text: String) {
-            await(text) { output.takeIf { text in it } }
+        fun awaitOutput(text: String): String = await(text) { "$output".takeIf { text in it } }
+
+        fun awaitFailure() {
+            await("a failed command") { events.poll()?.takeIf { it is TmuxControlEvent.Reply && it.failed } }
         }
 
         fun awaitSession(id: String) {
