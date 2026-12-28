@@ -67,6 +67,9 @@ class TerminalSessionEngine internal constructor(
     private val hostKeys = tmuxControl?.hostKeys ?: HostKeyVerifier(hostKeyStore)
     val hostKeyPrompt: StateFlow<HostKeyPrompt?> = hostKeys.prompt
 
+    /** Whether the user is looking at this tab, which its programs' notifications may depend on. */
+    internal val attention = TabAttention(scope, dispatcher)
+
     private val connection: TabConnection
     private val terminals: TabTerminals
 
@@ -100,6 +103,7 @@ class TerminalSessionEngine internal constructor(
                         snapshotIntervalMs,
                         echoPredictionMode,
                         kittyImages,
+                        attention = { attention.paidTo(getsKeys = paneId == tmux.panes.activePane) },
                     ).apply { echoPredictions.enabled = true }
                 },
                 control = tmuxControl,
@@ -123,6 +127,7 @@ class TerminalSessionEngine internal constructor(
                 snapshotIntervalMs = snapshotIntervalMs,
                 echoPredictionMode = echoPredictionMode,
                 kittyImages = kittyImages,
+                attention = { attention.paidTo(getsKeys = true) },
             )
             val transports = SessionTransports(hostKeys, localShellService, thread)
             val probe = KeepaliveProbe(scope, dispatcher, transports.ssh) {
@@ -206,6 +211,7 @@ class TerminalSessionEngine internal constructor(
 
     /** The tab gained or lost the focus; its program hears each change once, if it asked for focus events. */
     fun reportFocus(focused: Boolean) {
+        attention.setFocused(focused)
         val view = tmuxView
         if (view != null) {
             // tmux may tell the program itself, which only the control session knows.

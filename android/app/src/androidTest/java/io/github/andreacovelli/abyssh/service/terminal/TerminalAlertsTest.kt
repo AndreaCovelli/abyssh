@@ -36,6 +36,7 @@ class TerminalAlertsTest {
     // The bells each update to the state came with.
     private val bells = mutableListOf<Int>()
     private val scope = CoroutineScope(Dispatchers.Unconfined)
+    private var attention = TerminalAttention.Focused
     private val terminal = TerminalEmulator(
         bridge = GhosttyBridge(),
         scope = scope,
@@ -49,6 +50,7 @@ class TerminalAlertsTest {
         scrollbackLimitBytes = { 0 },
         onPublished = { bells += it },
         snapshotIntervalMs = { 0 },
+        attention = { attention },
     )
 
     @Before
@@ -87,6 +89,23 @@ class TerminalAlertsTest {
             silent = true,
         )
         assertEquals(listOf(expected), notifications)
+    }
+
+    @Test
+    fun aProgramCanNotifyOnlyWhileItsTerminalIsUnfocusedOrInvisible() {
+        fun titlesPosted(): List<String> {
+            notifications.clear()
+            print("\\e]99;o=unfocused;Unfocused\\e\\\\e]99;o=invisible;Invisible\\e\\\\e]99;;Always\\e\\")
+            return notifications.map { it.title }
+        }
+
+        assertEquals(listOf("Unfocused", "Invisible", "Always"), titlesPosted())
+        terminal.addViewer()
+        assertEquals(listOf("Always"), titlesPosted())
+        attention = TerminalAttention.Visible
+        assertEquals(listOf("Unfocused", "Always"), titlesPosted())
+        terminal.removeViewer()
+        assertEquals(listOf("Unfocused", "Invisible", "Always"), titlesPosted())
     }
 
     @Test

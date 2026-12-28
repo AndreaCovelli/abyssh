@@ -40,7 +40,8 @@ internal class TerminalColors(val fg: IntArray?, val bg: IntArray?, val cursor: 
  * it publishes to [state] at most once a frame. Every call must run on the session
  * thread, [dispatcher]. [scrollbackLimitBytes] is read each time a terminal is created,
  * [snapshotIntervalMs], the length of that frame, each time a snapshot is due, and
- * [echoPredictionMode] each time one is published or a key is typed.
+ * [echoPredictionMode] each time one is published or a key is typed. [attention] is what
+ * the user pays the terminal while something shows it.
  */
 internal class TerminalEmulator(
     val bridge: GhosttyBridge,
@@ -56,6 +57,7 @@ internal class TerminalEmulator(
     private val snapshotIntervalMs: () -> Long = { DEFAULT_SNAPSHOT_INTERVAL_MS },
     private val echoPredictionMode: () -> EchoPredictionMode = { EchoPredictionMode.Off },
     kittyImages: KittyImageStore? = null,
+    private val attention: () -> TerminalAttention = { TerminalAttention.Visible },
 ) {
     var handle: Long = 0L
         private set
@@ -81,6 +83,7 @@ internal class TerminalEmulator(
             }
             title
         },
+        attention = { if (viewers.isShown) attention() else TerminalAttention.Hidden },
         publish = publishNotifications,
         // At once, since an image that is still loading holds back every snapshot.
         onProgressChanged = { progress ->

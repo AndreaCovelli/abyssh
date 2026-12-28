@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -94,6 +95,11 @@ internal fun TerminalFilesPane(vm: TerminalViewModel, modifier: Modifier = Modif
     val state by vm.files.state.collectAsStateWithLifecycle()
     val transfers by vm.files.transfers.collectAsStateWithLifecycle()
     val activeTabId by vm.activeTabId.collectAsStateWithLifecycle()
+    val engine = vm.activeTab.collectAsStateWithLifecycle().value?.engine
+    DisposableEffect(engine) {
+        engine?.attention?.setCovered(true)
+        onDispose { engine?.attention?.setCovered(false) }
+    }
     // Saved, because the system's save dialog may take this activity out of memory.
     var pendingDownloadTab by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDownloadPath by rememberSaveable { mutableStateOf<String?>(null) }

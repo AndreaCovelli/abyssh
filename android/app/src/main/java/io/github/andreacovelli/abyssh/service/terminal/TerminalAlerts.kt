@@ -13,8 +13,8 @@ private const val PROGRESS_TIMEOUT_MS = 15_000L
 /**
  * What the programs in a terminal ask to show outside it: notifications, which go to
  * [publish], and progress. [handle] is the native terminal, 0 while none is open, and
- * [readTitle] returns its title, once it has published one that the output just set. Calls
- * run on the session thread, [dispatcher], as does [onProgressChanged], which hears of
+ * [readTitle] returns its title, once it has published one that the output just set.
+ * [attention] says which notifications the user has no need of right now. Calls run on the session thread, [dispatcher], as does [onProgressChanged], which hears of
  * every change but the terminal's closing.
  */
 internal class TerminalAlerts(
@@ -23,6 +23,7 @@ internal class TerminalAlerts(
     private val dispatcher: CoroutineDispatcher,
     private val handle: () -> Long,
     private val readTitle: () -> String?,
+    private val attention: () -> TerminalAttention,
     private val publish: (List<TerminalNotification>) -> Unit,
     private val onProgressChanged: (TerminalProgress?) -> Unit,
 ) {
@@ -42,7 +43,10 @@ internal class TerminalAlerts(
         val previous = progress
         reports?.let { update(TerminalProgress.next(previous, it)?.copy(title = title)) }
         if (progress != previous) onProgressChanged(progress)
-        notifications?.let { publish(decodeTerminalNotifications(it)) }
+        if (notifications == null) return
+        val attention = attention()
+        val wanted = decodeTerminalNotifications(notifications).mapNotNull { it.forAttention(attention) }
+        if (wanted.isNotEmpty()) publish(wanted)
     }
 
     /** Reads what [data] asks for without drawing it. The terminal must be open. */

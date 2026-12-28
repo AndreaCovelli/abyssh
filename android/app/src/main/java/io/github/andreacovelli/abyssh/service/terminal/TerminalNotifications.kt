@@ -8,8 +8,8 @@ import java.nio.ByteBuffer
  * earlier one with the same [id], or with [closeReport] stands for one that will never
  * show, [report] asks to hear of a tap, [closeReport] asks to
  * hear when it goes away, [focus] opens its tab on a tap, [silent] suppresses sound,
- * vibration and the banner for this post only, and [expireMs] takes it away
- * after that long: 0 means never, and -1 leaves it to the app.
+ * vibration and the banner for this post only, [occasion] says when to show it, and
+ * [expireMs] takes it away after that long: 0 means never, and -1 leaves it to the app.
  */
 internal data class TerminalNotification(
     val title: String,
@@ -21,7 +21,28 @@ internal data class TerminalNotification(
     val focus: Boolean = true,
     val expireMs: Int = -1,
     val silent: Boolean = false,
-)
+    val occasion: Occasion = Occasion.Always,
+) {
+    /** When a program wants its notification shown: always, or only while its terminal isn't focused, or not visible. */
+    enum class Occasion { Always, Unfocused, Invisible }
+
+    /**
+     * What to post while the user pays the terminal [attention], or null for nothing. One
+     * that isn't wanted now will never show, so a program that asked to hear when it goes
+     * away hears of it at once.
+     */
+    fun forAttention(attention: TerminalAttention): TerminalNotification? {
+        val wanted = when (occasion) {
+            Occasion.Always -> true
+            Occasion.Unfocused -> attention != TerminalAttention.Focused
+            Occasion.Invisible -> attention == TerminalAttention.Hidden
+        }
+        return if (wanted || close) this else copy(close = true).takeIf { closeReport }
+    }
+}
+
+/** Whether the user sees a terminal, and whether it also has the focus. */
+internal enum class TerminalAttention { Hidden, Visible, Focused }
 
 /**
  * The progress a terminal program last reported (OSC 9;4), null once it removes it.
@@ -84,6 +105,11 @@ private fun readNotification(buffer: ByteBuffer): TerminalNotification? {
         closeReport = flags and 4 != 0,
         focus = flags and 8 == 0,
         silent = flags and 16 != 0,
+        occasion = when {
+            flags and 32 != 0 -> TerminalNotification.Occasion.Unfocused
+            flags and 64 != 0 -> TerminalNotification.Occasion.Invisible
+            else -> TerminalNotification.Occasion.Always
+        },
         expireMs = buffer.int,
     )
 }

@@ -84,7 +84,10 @@ internal class TmuxWindowPanes(
     private val panes = mutableMapOf<Int, Pane>()
     private val compositor = TmuxWindowCompositor()
     private var layout: TmuxWindowLayout? = null
-    private var activePane: Int? = null
+
+    /** The pane keys go to, or null before the window has a layout. */
+    var activePane: Int? = null
+        private set
 
     // The tmux session the panes' programs run in, as [TabConnection.runId] names it, or null
     // before [showLayout], and the process tmux started in each pane.
