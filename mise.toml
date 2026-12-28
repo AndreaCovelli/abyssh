@@ -4,6 +4,8 @@ lockfile = true
 [tools]
 java = "temurin-21.0.13+9.0.LTS"
 zig = "0.17.0"
+# The JVM tests run the generated tmux commands with it.
+tmux = "3.8a"
 gitleaks = "8.30.1"
 "github:kjanat/actionlint" = "v1.17.1"
 "github:rvben/rumdl" = "v0.4.2"

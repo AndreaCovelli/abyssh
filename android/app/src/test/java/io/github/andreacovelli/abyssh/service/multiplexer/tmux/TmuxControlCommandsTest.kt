@@ -1,5 +1,6 @@
 package io.github.andreacovelli.abyssh.service.multiplexer.tmux
 
+import io.github.andreacovelli.abyssh.service.multiplexer.TmuxMultiplexer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,18 +13,23 @@ class TmuxControlCommandsTest {
         val pickTerm = "if infocmp xterm-ghostty >/dev/null 2>&1; " +
             "then term=xterm-ghostty; else term=xterm-256color; fi; "
         assertEquals(
-            "exec sh -c '${pickTerm}exec env TERM=\$term tmux -CC new-session -A -s \"\$1\"' sh 'it'\\''s'",
+            "exec sh -c '${pickTerm}exec env TERM=\$term tmux -u -CC new-session -A -s \"\$1\"' sh 'it'\\''s'",
             TmuxControlCommands.attach("it's", createIfMissing = true),
         )
-        assertEquals(
-            "exec sh -c '${pickTerm}exec env TERM=\$term tmux -CC attach-session -t \"\$1\"' sh '=work'",
-            TmuxControlCommands.attach("work", createIfMissing = false),
+        val existing = TmuxControlCommands.attach("work", createIfMissing = false)
+        assertTrue(
+            existing,
+            existing.endsWith("${pickTerm}exec env TERM=\$term tmux -u -CC attach-session -t \"\$id\"' sh 'work'"),
         )
     }
 
     @Test
-    fun switchClientQuotesTheSessionNameForTmux() {
-        assertEquals("switch-client -t '=it'\\''s'", TmuxControlCommands.switchClient("it's"))
+    fun switchClientTargetsTheIdOfTheExactName() {
+        val lines = listOf("$0 other", "$3 $0", "$4 work ")
+        assertEquals(3, TmuxMultiplexer.parseSessionId(lines, "$0"))
+        assertEquals(4, TmuxMultiplexer.parseSessionId(lines, "work "))
+        assertNull(TmuxMultiplexer.parseSessionId(lines, "work"))
+        assertEquals("switch-client -t '$3'", TmuxControlCommands.switchClient(3))
     }
 
     @Test

@@ -272,18 +272,22 @@ internal fun TerminalMultiplexerPanel(vm: TerminalViewModel, onDismiss: () -> Un
     // tmux control mode reports when sessions come and go, so the open panel keeps up.
     LaunchedEffect(vm.multiplexer) { vm.multiplexer.reloadSessionsOnChange() }
     val type = spec.multiplexer ?: MultiplexerRegistry.defaultType
-    MultiplexerSessionPanel(
-        title = stringResource(R.string.multiplexer_sessions_on, type.label, spec.tabLabel),
-        rows = multiplexerSessionRows(state.sessions, spec.multiplexerSessionName),
-        loading = state.sessionsLoading,
-        creating = state.sessionCreating,
-        error = state.sessionsError?.asString(),
-        openTabCount = vm.multiplexer::openTabCount,
-        onRefresh = vm.multiplexer::listSessionsForActiveHost,
-        onNew = { vm.multiplexer.createNextSession(onOpened = onDismiss) },
-        onAttach = { name -> vm.multiplexer.switchToSession(name, state.sessionsSourceTabId) },
-        onEnd = { name -> vm.multiplexer.endSession(name, state.sessionsSourceTabId) },
-        onDismiss = onDismiss,
-        modifier = modifier,
-    )
+    // Another host's tab can become active while the panel asks whether to end a session;
+    // the question goes away then rather than end a session on that host.
+    key(spec.sessionKey) {
+        MultiplexerSessionPanel(
+            title = stringResource(R.string.multiplexer_sessions_on, type.label, spec.tabLabel),
+            rows = multiplexerSessionRows(state.sessions, spec.multiplexerSessionName),
+            loading = state.sessionsLoading,
+            creating = state.sessionCreating,
+            error = state.sessionsError?.asString(),
+            openTabCount = vm.multiplexer::openTabCount,
+            onRefresh = vm.multiplexer::listSessionsForActiveHost,
+            onNew = { vm.multiplexer.createNextSession(onOpened = onDismiss) },
+            onAttach = { name -> vm.multiplexer.switchToSession(name, state.sessionsSourceTabId) },
+            onEnd = { name -> vm.multiplexer.endSession(name, state.sessionsSourceTabId) },
+            onDismiss = onDismiss,
+            modifier = modifier,
+        )
+    }
 }

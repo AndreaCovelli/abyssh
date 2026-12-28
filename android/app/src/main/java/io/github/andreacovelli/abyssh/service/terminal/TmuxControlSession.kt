@@ -285,9 +285,20 @@ internal class TmuxControlSession(
         if (attached) windows.selectPane(view, paneId)
     }
 
-    /** Shows session [name] instead; its windows replace this session's tabs. */
-    fun switchSession(name: String) = onThread {
-        if (attached) link.send(TmuxControlCommands.switchClient(name))
+    /**
+     * Shows session [name] instead; its windows replace this session's tabs. Runs
+     * [onUnavailable] on the main thread when tmux can't, as when the session is gone.
+     */
+    fun switchSession(name: String, onUnavailable: () -> Unit) = onThread {
+        if (!attached) return@onThread
+        link.send(TmuxControlCommands.LIST_SESSION_IDS) { listed ->
+            val id = TmuxMultiplexer.parseSessionId(listed.lines, name)
+            if (id == null) {
+                post { onUnavailable() }
+            } else {
+                link.send(TmuxControlCommands.switchClient(id)) { if (it.failed) post { onUnavailable() } }
+            }
+        }
     }
 
     /**

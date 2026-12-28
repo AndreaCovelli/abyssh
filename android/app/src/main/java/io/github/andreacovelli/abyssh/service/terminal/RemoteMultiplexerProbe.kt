@@ -16,7 +16,6 @@ import io.github.andreacovelli.abyssh.service.multiplexer.MultiplexerSessionAllo
 import io.github.andreacovelli.abyssh.service.multiplexer.RemoteMultiplexerSession
 import io.github.andreacovelli.abyssh.service.multiplexer.TmuxMultiplexer
 import io.github.andreacovelli.abyssh.service.multiplexer.posixShell
-import io.github.andreacovelli.abyssh.service.multiplexer.shellQuote
 import io.github.andreacovelli.abyssh.service.multiplexer.tmux.TmuxControlCommands
 import io.github.andreacovelli.abyssh.service.ssh.HostKeyPolicy
 import io.github.andreacovelli.abyssh.service.ssh.NativeSshService
@@ -129,14 +128,9 @@ internal class RemoteMultiplexerProbe(
     fun killSession(spec: TabSpec, name: String): TmuxImageSession? {
         val type = spec.multiplexer ?: error("No multiplexer selected")
         val multiplexer = supportedMultiplexer(type, spec.transport)
-        // The exec channel only carries stdout, so the error message is sent there too.
-        val identify = if (type == MultiplexerType.Tmux) {
-            "tmux display-message -p -t ${shellQuote("=$name:")} '${TmuxImageSession.FORMAT}' 2>/dev/null; "
-        } else {
-            ""
-        }
         var key: ByteArray? = null
-        val result = runCommand(spec, "$identify${multiplexer.killSessionCommand(name)} 2>&1") { key = it.serverKey }
+        // The exec channel only carries stdout, so the error message is sent there too.
+        val result = runCommand(spec, "${multiplexer.killSessionCommand(name)} 2>&1") { key = it.serverKey }
         val firstLine = result.stdout.substringBefore('\n')
         val session = TmuxImageSession.parse(spec, key, firstLine)
         if (!result.isSuccess) {
@@ -337,5 +331,6 @@ internal fun parseCommandEnvelope(output: String): MultiplexerCommandResult {
         EXIT_MARKER.find(output)
             ?: return MultiplexerCommandResult(EXIT_NO_MARKER, output, "Missing command exit marker")
     val exitCode = marker.groupValues.getOrNull(1)?.toIntOrNull() ?: EXIT_NO_MARKER
-    return MultiplexerCommandResult(exitCode, output.substring(0, marker.range.first).trimEnd(), "")
+    // Only the line break goes: a session name at the end can have trailing spaces.
+    return MultiplexerCommandResult(exitCode, output.substring(0, marker.range.first).removeSuffix("\n"), "")
 }
