@@ -89,9 +89,16 @@ class TerminalNotificationsTest {
     }
 
     @Test
-    fun `a close request counts on every occasion`() {
-        val close = TerminalNotification("", "", "a", close = true, occasion = TerminalNotification.Occasion.Invisible)
-        assertEquals(TerminalAttention.entries, TerminalAttention.entries.filter(close::isWanted))
+    fun `a notification dropped in a flood is reported only on the occasion its program chose`() {
+        val dropped = TerminalNotification(
+            title = "",
+            body = "",
+            id = "a",
+            close = true,
+            closeReport = true,
+            occasion = TerminalNotification.Occasion.Invisible,
+        )
+        assertEquals(listOf(TerminalAttention.Hidden), TerminalAttention.entries.filter(dropped::isWanted))
     }
 
     @Test

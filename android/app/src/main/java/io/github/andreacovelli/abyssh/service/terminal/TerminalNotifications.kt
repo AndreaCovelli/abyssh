@@ -29,9 +29,10 @@ internal data class TerminalNotification(
     /**
      * Whether to post this while the user pays the terminal [attention]. As in kitty, a
      * request that isn't wanted has no effect at all: the last one with the same [id] stays,
-     * and the program hears nothing, or it could tell when the user looks at it.
+     * and the program hears nothing, or it could tell when the user looks at it. That goes
+     * for one that will never show too, while a request to close has no [occasion].
      */
-    fun isWanted(attention: TerminalAttention): Boolean = close || when (occasion) {
+    fun isWanted(attention: TerminalAttention): Boolean = when (occasion) {
         Occasion.Always -> true
         Occasion.Unfocused -> attention != TerminalAttention.Focused
         Occasion.Invisible -> attention == TerminalAttention.Hidden

@@ -298,8 +298,8 @@ pub const TerminalNotifications = struct {
 
     /// Adds a close request, or a finished notification in place of the first when there
     /// are too many. A dropped notification whose program asked to hear when it closes
-    /// becomes a close with that option: the app reports it, and takes down the version
-    /// on screen, if any.
+    /// becomes a close with its options: the app reports it, and takes down the version
+    /// on screen, if any, unless the program didn't want it shown now.
     fn pushReady(self: *TerminalNotifications, notification: Notification) !void {
         try self.ready.append(self.allocator, notification);
         if (notification.close) return;
@@ -537,13 +537,13 @@ test "a full queue drops the oldest notification" {
     try t.expectNotifications(&expected);
 }
 
-test "a full queue keeps every close, and closes the notifications it drops" {
+test "a full queue keeps every close, and closes the notifications it drops on their occasion" {
     var t: TestTerminal = .init();
     defer t.deinit();
-    t.feed("\x1b]99;i=up:p=close;\x1b\\\x1b]99;i=a:c=1;Dropped\x1b\\\x1b]99;c=1;Dropped\x1b\\\x1b]99;i=b:c=1;Old\x1b\\\x1b]99;i=b:c=1;New\x1b\\");
+    t.feed("\x1b]99;i=up:p=close:c=1:o=invisible;\x1b\\\x1b]99;i=a:c=1:o=invisible;Dropped\x1b\\\x1b]99;c=1;Dropped\x1b\\\x1b]99;i=b:c=1;Old\x1b\\\x1b]99;i=b:c=1;New\x1b\\");
     var expected: [max_ready + 3]TestNotification = undefined;
     expected[0] = .{ .flags = close_flag, .id = "up" };
-    expected[1] = .{ .flags = close_flag | close_report_flag, .id = "a" };
+    expected[1] = .{ .flags = close_flag | close_report_flag | if_invisible_flag, .id = "a" };
     expected[2] = .{ .flags = close_flag | close_report_flag };
     expected[3] = .{ .flags = close_report_flag, .id = "b", .title = "New" };
     for (expected[4..]) |*notification| {
