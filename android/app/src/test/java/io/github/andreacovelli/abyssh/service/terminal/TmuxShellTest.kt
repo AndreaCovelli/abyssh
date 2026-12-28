@@ -294,6 +294,8 @@ class TmuxShellTest(private val shell: String) {
                 "TERM" to "xterm-256color",
                 "TERMINFO_DIRS" to "$home/.terminfo",
                 "TMUX_TMPDIR" to "$directory",
+                // Keeps fish from reading every man page into the new home, which outlives the test.
+                "FISH_UNIT_TESTS_RUNNING" to "1",
             ) + environment
         }.start()
 
