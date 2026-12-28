@@ -63,9 +63,9 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
                 activated = notification.report,
                 closed = notification.closeReport,
             )
-            val card = { card(tag, tabTitle, notification, tapped) }
+            val card = { silent: Boolean -> card(tag, tabTitle, notification, tapped, silent) }
             when {
-                !notification.close -> queue.show(tag, card = card)
+                !notification.close -> queue.show(tag, silent = notification.silent, card = card)
 
                 // Stands for a card dropped in a flood, which the queue needs for its report.
                 notification.closeReport -> queue.drop(tag, card)
@@ -137,18 +137,20 @@ internal class TerminalNotifier(private val context: Context, scope: CoroutineSc
 
     /**
      * The card of [notification]. Android cuts a title off after a line, so a notification
-     * with only one text shows it below [tabTitle], where it can expand.
+     * with only one text shows it below [tabTitle], where it can expand. The queue decides
+     * whether it is [silent].
      */
     private fun card(
         tag: String,
         tabTitle: String,
         notification: TerminalNotification,
         tapped: KittyReport,
+        silent: Boolean,
     ): Notification {
         ensureChannel()
         val texts = listOf(notification.title, notification.body).filter { it.isNotBlank() }
         val card = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSilent(notification.silent)
+            .setSilent(silent)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(if (texts.size == 2) notification.title else tabTitle)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)

@@ -128,6 +128,18 @@ class TerminalNotifierTest {
     }
 
     @Test
+    fun `a silent update keeps the alert of the waiting version it replaces`() {
+        val silent = kitty("job", "Cleaning up").copy(silent = true)
+        post(TerminalNotification("", "other"), kitty("job", "Failed"), silent, silent.copy(title = "Cleaned up"))
+        val card = cards.single { it.text(NotificationCompat.EXTRA_TEXT) == "Cleaned up" }
+        assertEquals(Notification.GROUP_ALERT_ALL, card.groupAlertBehavior)
+
+        post(TerminalNotification("", "other"), silent, silent.copy(title = "Idle"))
+        val quiet = cards.single { it.text(NotificationCompat.EXTRA_TEXT) == "Idle" }
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, quiet.groupAlertBehavior)
+    }
+
+    @Test
     fun `a pane moved to another tab updates and closes its own card`() {
         val asking = kitty("a", "First").copy(report = true, closeReport = true)
         post(asking, tab = "old", pane = 1)
