@@ -106,7 +106,7 @@ internal class SessionConnection(
             if (failure == null) {
                 onOpened(spec)
             } else {
-                state.value = SessionState(status = SessionStatus.Error, sessionKey = sessionKey, error = failure)
+                state.update { it.copy(status = SessionStatus.Error, error = failure) }
             }
         }
     }
@@ -220,7 +220,8 @@ internal class SessionConnection(
             (spec.plainTmuxSessionName == null || plainImages?.launched == true)
         // Not their notifications: nothing says yet whether the session is still the same one.
         emulator.alerts.forget()
-        emulator.open(carry = carry, imagePrefix = emulator.imagePrefix.takeIf { carry })
+        // Don't let a resize or a returning viewer publish the blank grid over the last screen.
+        emulator.open(carry = carry, imagePrefix = emulator.imagePrefix.takeIf { carry }, drawn = false)
         runId = UUID.randomUUID().toString()
         openedSpec = spec
         emulator.echoPredictions.enabled = spec.transport == Transport.SSH || spec.transport == Transport.TailscaleSSH
@@ -249,6 +250,7 @@ internal class SessionConnection(
     private fun onOpened(spec: TabSpec) {
         attempts.opened()
         state.update { it.copy(status = SessionStatus.Connected, error = null, reconnectAttempt = 0) }
+        emulator.drawn = true
         emulator.requestSnapshot(force = true)
         // The view may have changed size while the transport was opening.
         resizer.sync()

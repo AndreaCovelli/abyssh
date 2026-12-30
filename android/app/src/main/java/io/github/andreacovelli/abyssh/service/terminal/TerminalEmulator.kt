@@ -131,7 +131,8 @@ internal class TerminalEmulator(
     private val imageReader = ImageSnapshotReader(bridge)
     private val persistence = kittyImages?.let { KittyImagePersistence(it, bridge) }
 
-    private var drawn = true
+    /** False for a hidden tmux pane or until a new connection can replace the last screen. */
+    var drawn = true
 
     val isOpen: Boolean get() = handle != 0L
 
@@ -143,7 +144,7 @@ internal class TerminalEmulator(
      * [carry], the new terminal keeps the old one's Kitty images, progress, and unfinished
      * notifications, for a remote session that outlived the old terminal, as tmux does: its
      * programs believe the terminal still has their images, so they never send them again.
-     * Unless [drawn], only [alerts] reads the output, and nothing shows until the next open.
+     * While [drawn] is false, only [alerts] reads the output.
      */
     fun open(
         carry: Boolean = false,
@@ -298,7 +299,7 @@ internal class TerminalEmulator(
         scope.launch(dispatcher) {
             delay((interval - elapsed).coerceAtLeast(1L))
             snapshotScheduled = false
-            if (!isOpen) return@launch
+            if (!isDrawn) return@launch
             emitSnapshot()
             lastSnapshotAtMs = monotonicMillis()
         }

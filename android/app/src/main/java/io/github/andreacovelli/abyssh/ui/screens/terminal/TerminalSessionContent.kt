@@ -101,7 +101,7 @@ private const val WAITING_FOOTER_ALPHA = 0.38f
  * accessory bar, and in list mode the command palette. While it opens, [waiting] takes
  * the terminal's place with everything around it laid out and the keyboard up, so the
  * terminal's size is known before the far end is given one, and nothing is resized when
- * the terminal shows. [snapshot] is read only once [waiting] is null.
+ * the terminal shows. A retry can show the previous screen behind [waiting].
  */
 @Composable
 internal fun TerminalSessionContent(
