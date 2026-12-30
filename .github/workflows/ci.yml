@@ -268,8 +268,8 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" mise run native "-Dtarget=$JNI_TARGET"
 
-      - name: Save emulator library on main
-        if: github.event_name == 'push' && steps.library.outcome == 'success' && steps.library.outputs.cache-hit != 'true'
+      - name: Save emulator library
+        if: steps.library.outcome == 'success' && steps.library.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.LIBRARY }}
