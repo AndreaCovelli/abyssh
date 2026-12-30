@@ -46,6 +46,58 @@ class DeviceTest(unittest.TestCase):
 ROOT = Path(__file__).resolve().parents[2]
 
 
+class PrepareDeviceTest(unittest.TestCase):
+    def prepare(self, statuses, gradle="exit 0", build="debug"):
+        with tempfile.TemporaryDirectory() as root:
+            def command(name, body):
+                path = Path(root) / name
+                path.write_text("#!/bin/bash\n" + body + "\n")
+                path.chmod(0o755)
+
+            # Return one job result per poll. An unexpected poll fails the test.
+            Path(root, "statuses").write_text("\n".join(statuses) + "\n")
+            command("gh", 'read -r result < statuses || exit 2; sed -i 1d statuses; echo "$result"')
+            command("sleep", "/bin/sleep 0.05")
+            command("gradlew", 'echo "$@" >> tasks\n' + gradle)
+            run = subprocess.run(
+                ["bash", ROOT / ".github/ci/prepare-device.sh"],
+                cwd=root,
+                env={
+                    **os.environ,
+                    "PATH": root + os.pathsep + os.environ["PATH"],
+                    "BUILD": build,
+                    "GITHUB_REPOSITORY": "owner/repo",
+                    "GITHUB_RUN_ID": "123",
+                },
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            tasks = Path(root, "tasks")
+            return run.returncode, tasks.read_text().splitlines() if tasks.exists() else []
+
+    def test_ready_library_skips_preparation(self):
+        self.assertEqual(self.prepare(["success"]), (0, []))
+
+    def test_build_once_while_waiting(self):
+        for build, task in (
+            ("debug", "mergeProjectDexDebug"),
+            ("minified", "minifyMinifiedAndroidTestWithR8"),
+        ):
+            code, tasks = self.prepare(["", "pending", "success"], build=build)
+            self.assertEqual(code, 0)
+            self.assertEqual(len(tasks), 1)
+            self.assertIn(task, tasks[0].split())
+
+    def test_native_failure_stops_gradle(self):
+        code, _ = self.prepare(["pending", "failure"], "exec /bin/sleep 30")
+        self.assertEqual(code, 1)
+
+    def test_gradle_failure_fails_preparation(self):
+        code, _ = self.prepare(["pending", "success"], "exit 7")
+        self.assertEqual(code, 7)
+
+
 class JniNamesTest(unittest.TestCase):
     def test_private_external_fun(self):
         with tempfile.TemporaryDirectory() as root:

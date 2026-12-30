@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  # On main, check and decide look up earlier runs and the passes they recorded.
+  # Device jobs wait for the native job. On main, check and decide also look up earlier runs.
   actions: read
   contents: read
 
@@ -153,18 +153,15 @@ jobs:
             mise.lock
             mise-tasks/check/native
 
-  # Decide here which device builds to test, so that no emulator job starts for
-  # nothing, and build the library they share.
-  native-x86_64:
-    name: Native x86_64
+  # Start the emulator builds and the native library together, but only for
+  # variants whose tests are due. A reused push may still need to seed the cache.
+  device-builds:
+    name: Select device builds
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     outputs:
       builds: ${{ steps.builds.outputs.builds }}
-    env:
-      NDK_VERSION: 28.2.13676358
-      JNI_TARGET: x86_64-linux-android
-      LIBRARY: android/app/src/main/jniLibs/x86_64/libabyssh_jni.so
+      library: ${{ steps.builds.outputs.library }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -187,6 +184,7 @@ jobs:
             !android/app/src/test/**
             .gitattributes
             .github/ci/device-results.py
+            .github/ci/prepare-device.sh
             .github/workflows/ci.yml
             mise.toml
             mise.lock
@@ -208,6 +206,7 @@ jobs:
             !android/app/src/test/**
             .gitattributes
             .github/ci/device-results.py
+            .github/ci/prepare-device.sh
             .github/workflows/ci.yml
             mise.toml
             mise.lock
@@ -225,13 +224,27 @@ jobs:
               "library=\(any(.relevant == "true" or .reused == "true"))"
           ' >> "$GITHUB_OUTPUT"
 
+  native-x86_64:
+    name: Native x86_64
+    needs: device-builds
+    if: needs.device-builds.outputs.library == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    env:
+      NDK_VERSION: 28.2.13676358
+      JNI_TARGET: x86_64-linux-android
+      LIBRARY: android/app/src/main/jniLibs/x86_64/libabyssh_jni.so
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       # Git's object names cover the contents and names of all files. Manual runs
       # and force pushes build the library again.
       - name: Key the emulator library
         id: key
-        if: >-
-          steps.builds.outputs.library == 'true' &&
-          github.event_name != 'workflow_dispatch' && !github.event.forced
+        if: github.event_name != 'workflow_dispatch' && !github.event.forced
         run: |
           inputs=$(git ls-tree HEAD zig-src mise.toml mise.lock .gitattributes | git hash-object --stdin)
           echo "key=jni-$JNI_TARGET-$RUNNER_OS-$RUNNER_ARCH-$NDK_VERSION-$inputs" >> "$GITHUB_OUTPUT"
@@ -244,10 +257,10 @@ jobs:
         with:
           path: ${{ env.LIBRARY }}
           key: ${{ steps.key.outputs.key }}
-          lookup-only: ${{ steps.builds.outputs.builds == '[]' }}
+          lookup-only: ${{ needs.device-builds.outputs.builds == '[]' }}
 
       - name: Set up locked tools
-        if: steps.builds.outputs.library == 'true' && steps.library.outputs.cache-hit != 'true'
+        if: steps.library.outputs.cache-hit != 'true'
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           version: 2026.12.14
@@ -255,7 +268,7 @@ jobs:
           cache_save: ${{ github.event_name == 'push' }}
 
       - name: Restore Zig packages and build runner
-        if: steps.builds.outputs.library == 'true' && steps.library.outputs.cache-hit != 'true'
+        if: steps.library.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *zig-cache
@@ -263,7 +276,7 @@ jobs:
           restore-keys: deps-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build the x86_64 native library
-        if: steps.builds.outputs.library == 'true' && steps.library.outputs.cache-hit != 'true'
+        if: steps.library.outputs.cache-hit != 'true'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" >/dev/null
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION" mise run native "-Dtarget=$JNI_TARGET"
@@ -276,7 +289,7 @@ jobs:
           key: ${{ steps.library.outputs.cache-primary-key }}
 
       - name: Upload the native library
-        if: steps.builds.outputs.builds != '[]'
+        if: needs.device-builds.outputs.builds != '[]'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-x86_64
@@ -289,27 +302,19 @@ jobs:
   # renaming what the native code looks up over JNI.
   device:
     name: Device (${{ matrix.build }})
-    needs: native-x86_64
-    if: needs.native-x86_64.outputs.builds != '[]'
+    needs: device-builds
+    if: needs.device-builds.outputs.builds != '[]'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    permissions:
-      contents: read
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.native-x86_64.outputs.builds) }}
+        include: ${{ fromJSON(needs.device-builds.outputs.builds) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Download the native library
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: native-x86_64
-          path: android/app/src/main/jniLibs/x86_64
 
       # The emulator and system image need the space. Without the NDK, AGP packages the
       # native library unstripped, which is fine for tests.
@@ -325,24 +330,37 @@ jobs:
           install_args: java
           cache_save: ${{ github.event_name == 'push' }}
 
-      # Without its own entry, a job restores the newest one of any job. Only Check saves, so
-      # that is always its cache.
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-        with:
-          cache-read-only: true
-          add-job-summary: on-failure
+      - parallel:
+          # Only Check saves the Gradle cache. Both device jobs restore it.
+          - name: Set up Gradle
+            uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+            with:
+              cache-read-only: true
+              add-job-summary: on-failure
 
-      # Gradle runs dev34Setup alongside the APK build, including the system
-      # image download. Only the emulator binary is needed for the KVM check.
-      - name: Install the emulator and check KVM
-        timeout-minutes: 5
-        run: |
-          if [[ ! -x "$ANDROID_HOME/emulator/emulator" ]]; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" >/dev/null
-          fi
-          sudo chmod 666 /dev/kvm
-          "$ANDROID_HOME/emulator/emulator" -accel-check
+          # dev34Setup downloads the system image later.
+          - name: Install the emulator and check KVM
+            timeout-minutes: 5
+            run: |
+              if [[ ! -x "$ANDROID_HOME/emulator/emulator" ]]; then
+                "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" >/dev/null
+              fi
+              sudo chmod 666 /dev/kvm
+              "$ANDROID_HOME/emulator/emulator" -accel-check
+
+      - name: Prepare the device build while the native library compiles
+        working-directory: android
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ matrix.build }}
+        run: bash ../.github/ci/prepare-device.sh
+
+      - name: Download the native library
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-x86_64
+          path: android/app/src/main/jniLibs/x86_64
 
       # SshConnectionTest logs in to this server and adds a key it makes to authorized_keys.
       # The server runs as the runner user with keys made for this job, and listens on
@@ -468,7 +486,7 @@ jobs:
 
   validate:
     name: Validate
-    needs: [docs, actions, check, native, native-x86_64, device, secrets]
+    needs: [docs, actions, check, native, device-builds, native-x86_64, device, secrets]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 3
