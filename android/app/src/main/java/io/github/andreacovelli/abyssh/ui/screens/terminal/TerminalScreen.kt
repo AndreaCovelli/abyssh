@@ -30,6 +30,7 @@ import io.github.andreacovelli.abyssh.service.terminal.SessionStatus
 import io.github.andreacovelli.abyssh.service.terminal.TabSession
 import io.github.andreacovelli.abyssh.service.terminal.sessionLabel
 import io.github.andreacovelli.abyssh.ui.terminal.AbysshKeyBindings
+import io.github.andreacovelli.abyssh.ui.terminal.TerminalCanvas
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -72,7 +73,8 @@ fun TerminalScreen(
     val hasTabsToShow = if (stripMode && !route.localShell) tabs.isNotEmpty() else routeTabs.isNotEmpty()
     TerminalRouteEffects(vm, route, launcher, newSession, hasTabsToShow, onBack)
     TerminalSwitcherEffects(vm, overlay, routeTabs, activeTabId, activeTab)
-    TerminalNoticeEffects(sessionState.status, sessionState.error, multiplexer.preflightError, vm.notices)
+    val connection = TerminalConnectionStatus(sessionState, multiplexer, activeTabId)
+    TerminalNoticeEffects(connection, vm.notices)
 
     TerminalPassphraseDialog(launcher, onBack)
     MultiplexerSessionChooserDialog(vm, onBack)
@@ -90,16 +92,29 @@ fun TerminalScreen(
         }
     val screenModifier = modifier.windowInsetsPadding(WindowInsets.safeDrawing)
     val routeTab = activeTab?.takeIf { route.owns(it.spec) }
-    val preparing = multiplexer.preflightLoading || multiplexer.sessionChoice != null
-    val status = if (preparing) SessionStatus.Connecting else sessionState.status
-    val showsTerminal = activeTab != null && status != SessionStatus.Disconnected && status != SessionStatus.Error
+    val status = connection.status
+    val showsTerminal = activeTab != null && status.isLive
+    session.keepCurrent()
+    val lastScreen: (@Composable () -> Unit)? = if (connection.showLastScreen && session.hasSnapshot) {
+        {
+            TerminalCanvas(
+                snapshot = session.snapshot,
+                fontSizeSp = fontSizeSp,
+                ligatures = settings.ligatures,
+                fitSnapshotToWidth = true,
+                enableGestures = false,
+            )
+        }
+    } else {
+        null
+    }
     val abysshKeys = rememberAbysshKeys(vm, repo, settings, overlay, endSession, showsTerminal, onOpenSettings)
     Box(Modifier.fillMaxSize()) {
         when {
-            status == SessionStatus.Disconnected || status == SessionStatus.Error -> TerminalDisconnectedContent(
+            !status.isLive -> TerminalDisconnectedContent(
                 vm = vm,
-                error = sessionState.error,
-                multiplexer = multiplexer,
+                connection = connection,
+                lastScreen = lastScreen,
                 tabStrip = tabStrip,
                 showNoSessions = stripMode && tabs.isEmpty(),
                 onNewConnection = onNewConnection,
@@ -113,7 +128,7 @@ fun TerminalScreen(
             else -> TerminalSessionContent(
                 vm = vm,
                 sessionState = sessionState,
-                snapshot = session.snapshot.also { session.keepCurrent() },
+                snapshot = session.snapshot,
                 waiting = when {
                     status == SessionStatus.Connecting -> TerminalWaiting(
                         message = stringResource(
@@ -121,7 +136,8 @@ fun TerminalScreen(
                             connectingLabel(multiplexer, stripMode, activeTab, routeTab),
                         ),
                         centered = false,
-                        onCancel = if (preparing) {
+                        lastScreen = lastScreen,
+                        onCancel = if (connection.preparing) {
                             { vm.multiplexer.dismissRecovery(onBack) }
                         } else {
                             vm::cancelConnect
@@ -306,29 +322,19 @@ private fun TerminalSwitcherEffects(
     }
 }
 
-/** Toasts a connection that just failed, a multiplexer check that failed, and the repository's [notices]. */
+/** Errors on the recovery screen already have the user's attention. */
 @Composable
-private fun TerminalNoticeEffects(
-    status: SessionStatus,
-    error: UiText?,
-    preflightError: UiText?,
-    notices: Flow<UiText>,
-) {
+internal fun TerminalNoticeEffects(connection: TerminalConnectionStatus, notices: Flow<UiText>) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    var lastStatus by remember { mutableStateOf<SessionStatus?>(null) }
-    LaunchedEffect(status, error) {
-        val previous = lastStatus
-        lastStatus = status
-        if (status == SessionStatus.Error && previous != SessionStatus.Error) {
-            val message = error?.resolve(resources) ?: resources.getString(R.string.terminal_connection_failed)
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-        }
+    val visible by rememberUpdatedState(connection.message?.resolve(resources))
+    fun showUnlessVisible(notice: UiText?) {
+        val message = notice?.resolve(resources) ?: return
+        if (message != visible) Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
-    LaunchedEffect(preflightError) {
-        if (preflightError != null) Toast.makeText(context, preflightError.resolve(resources), Toast.LENGTH_LONG).show()
-    }
+    LaunchedEffect(connection.failure) { showUnlessVisible(connection.failure) }
+    LaunchedEffect(connection.multiplexer.preflightError) { showUnlessVisible(connection.multiplexer.preflightError) }
     LaunchedEffect(notices) {
-        notices.collect { notice -> Toast.makeText(context, notice.resolve(resources), Toast.LENGTH_LONG).show() }
+        notices.collect { showUnlessVisible(it) }
     }
 }
